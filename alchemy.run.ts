@@ -1,5 +1,6 @@
 import * as Alchemy from "alchemy";
 import * as Cloudflare from "alchemy/Cloudflare";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 
 export default Alchemy.Stack(
@@ -9,7 +10,24 @@ export default Alchemy.Stack(
     state: Cloudflare.state(),
   },
   Effect.gen(function* () {
-    const site = yield* Cloudflare.Website.Vite("Website");
+    const database = yield* Cloudflare.D1.Database("AuthDB", {
+      migrationsDir: "./drizzle",
+    });
+    const site = yield* Cloudflare.Website.StaticSite("Website", {
+      command: "bun run build",
+      outdir: "dist",
+      main: "./src/worker.ts",
+      assets: {
+        runWorkerFirst: true,
+        notFoundHandling: "single-page-application",
+      },
+      env: {
+        DB: database,
+        AUTH_ORIGIN: Cloudflare.Worker.URL,
+        BETTER_AUTH_SECRET: yield* Config.redacted("BETTER_AUTH_SECRET"),
+        LOCAL_TEST_ACCOUNT: "0",
+      },
+    });
     return { url: site.url };
   }),
 );

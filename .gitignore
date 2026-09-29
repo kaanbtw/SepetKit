@@ -1,6 +1,8 @@
 node_modules/
 dist/
 .alchemy/
+.wrangler/
+.dev.vars
 .env
 .env.*
 !.env.example

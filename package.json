@@ -3,18 +3,24 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "bun run db:local && bun run build && wrangler dev --local --config wrangler.dev.jsonc --ip 127.0.0.1 --port 8787",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "preview": "vite preview",
+    "db:generate": "drizzle-kit generate",
+    "db:local": "wrangler d1 migrations apply sepet-local-auth --local --config wrangler.dev.jsonc",
+    "seed:local": "bun run scripts/seed-test-user.ts",
     "infra:plan": "alchemy plan"
   },
   "dependencies": {
+    "@better-auth/drizzle-adapter": "1.7.6",
+    "better-auth": "1.7.6",
+    "drizzle-orm": "0.45.3",
     "effect": "4.0.0-beta.107",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20260929.1",
     "@effect/platform-bun": "4.0.0-beta.107",
     "@effect/platform-node": "4.0.0-beta.107",
     "@effect/platform-node-shared": "4.0.0-beta.107",
@@ -24,9 +30,11 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.1",
     "alchemy": "2.0.0-beta.72",
+    "drizzle-kit": "0.31.11",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2",
-    "vite": "^8.3.1"
+    "vite": "^8.3.1",
+    "wrangler": "^4.143.1"
   },
   "overrides": {
     "effect": "4.0.0-beta.107",
