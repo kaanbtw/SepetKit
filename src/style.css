@@ -144,3 +144,24 @@
 @media (prefers-reduced-motion: reduce) {
   .merchant-button { transition: none; }
 }
+
+.merchant-editor-panel { margin-top: 24px; }
+.merchant-editor-hint, .merchant-editor-status p, .merchant-editor-confirmation p { color: var(--merchant-muted); font-size: 13px; line-height: 1.7; margin: 0; overflow-wrap: anywhere; }
+.merchant-editor-status { margin-top: 20px; }
+.merchant-editor-status .merchant-error { color: #ffbdad; }
+.merchant-editor-confirmation { margin-top: 28px; padding-top: 28px; border-top: 1px solid var(--merchant-accent); }
+.merchant-editor-confirmation h3 { margin: 12px 0; font-family: Georgia, "Palatino Linotype", serif; font-size: 28px; font-weight: 400; line-height: 1.25; }
+.merchant-editor-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 22px 0; }
+.merchant-editor-summary div { min-width: 0; }
+.merchant-editor-summary dt { color: var(--merchant-muted); font-size: 11px; }
+.merchant-editor-summary dd { margin: 5px 0 0; font-size: 15px; overflow-wrap: anywhere; }
+.merchant-editor-products { list-style: none; padding: 0; margin: 0 0 20px; max-height: 280px; overflow-y: auto; border: 1px solid var(--merchant-line); }
+.merchant-editor-products li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 12px; padding: 12px; border-bottom: 1px solid var(--merchant-line); font-size: 13px; }
+.merchant-editor-products li:last-child { border-bottom: 0; }
+.merchant-editor-products strong { overflow-wrap: anywhere; font-weight: 600; }
+.merchant-editor-products small { grid-column: 1 / -1; color: var(--merchant-muted); }
+
+@media (max-width: 520px) {
+  .merchant-editor-products li { grid-template-columns: minmax(0, 1fr); }
+  .merchant-editor-confirmation h3 { font-size: 24px; }
+}

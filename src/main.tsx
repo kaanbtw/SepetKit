@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { authClient } from "./auth-client";
 import { StatusBadge } from "./ui/StatusBadge";
 import type { Currency, MerchantResponse, MerchantView, PreviewResponse } from "./merchant";
+import { createEditorRelay, type EditorRelay, type RelayState } from "./editor-relay";
 import "./style.css";
 
 type AuthPage = "login" | "register";
@@ -273,6 +274,104 @@ function MerchantForm({
   );
 }
 
+function EditorSection({
+  merchant,
+  relay,
+  state,
+  publishedRevision,
+  disabled,
+}: {
+  merchant: MerchantView;
+  relay: EditorRelay;
+  state: RelayState;
+  publishedRevision: number | null;
+  disabled: boolean;
+}) {
+  const guidance: Record<string, string> = {
+    framed_dashboard: "Siteyi düzenlemek ve değişiklikleri yayımlamak için Sepet panelini doğrudan ayrı bir sekmede açın. Başka bir sayfanın içindeki panelden düzenleme başlatılamaz.",
+    popup_blocked: "Tarayıcı yeni pencereyi engelledi. Bu panel için açılır pencerelere izin verin, sonra Siteyi düzenle düğmesine yeniden basın.",
+    popup_unavailable: "Editör penceresi açılamadı. Tarayıcı ayarlarınızı kontrol edip yeniden deneyin.",
+    popup_closed: "Editör penceresi kapandı veya site güvenlik ilkesi pencere bağlantısını ayırdı. Kaydedilmemiş değişiklikler kaybolabilir. Siteyi düzenle ile yeniden açın.",
+    opener_unavailable: "Site ile bu panel arasındaki pencere bağlantısı kurulamadı. İki pencereyi açık tutun. Sitenizin Cross-Origin-Opener-Policy ayarı bu bağlantıya izin vermelidir.",
+    connection_timeout: "Editör bağlantısı zaman aşımına uğradı. Sepet kodunun kayıtlı sitenizde yüklendiğini kontrol edin. İki pencereyi açık tutun; sitenizin pencere güvenlik ilkesi bağlantıyı engelliyorsa düzeltip yeniden açın.",
+    connection_lost: "Editör sunucuya ulaşamadı. Bağlantınızı kontrol edin ve Siteyi düzenle ile yeniden açın. Önceden kaydedilmiş taslak korunur.",
+    expired: "15 dakikalık düzenleme oturumunun süresi doldu. Siteyi düzenle ile yeni bir oturum açın.",
+    unauthenticated: "Oturumunuz sona erdi. Yeniden giriş yaptıktan sonra editörü bu panelden açın.",
+    editor_forbidden: "Düzenleme yetkisi artık geçerli değil. Doğru mağaza hesabıyla giriş yapıp editörü yeniden açın.",
+    stale_site: "Kayıtlı site bilgileri değişti. Güncel mağaza bilgileri için bu paneli yenileyin, sonra editörü yeniden açın.",
+    invalid_response: "Sunucudan güvenli bir editör yanıtı alınamadı. Paneli yenileyip tekrar deneyin.",
+    request_limit: "Editör bağlantısı çok fazla istek gönderdiği için kapatıldı. Siteyi düzenle ile yeniden açın.",
+  };
+  const bindingCounts = new Map<string, number>();
+  if (state.kind === "publication-requested") {
+    for (const binding of state.document.bindings) {
+      bindingCounts.set(binding.productId, (bindingCounts.get(binding.productId) ?? 0) + 1);
+    }
+  }
+
+  return (
+    <section className="merchant-panel merchant-editor-panel" aria-labelledby="editor-title">
+      <div className="merchant-section-heading">
+        <span className="merchant-eyebrow">04 / Ürünleri ve düğmeleri düzenle</span>
+        <h2 id="editor-title">Siteyi düzenle.</h2>
+        <p>Sitenizde ürünleri tanımlayın, mevcut düğmeleri ürünlere bağlayın veya yeni Sepete ekle düğmeleri yerleştirin. Taslağı kaydetmek ziyaretçilerin gördüğü sürümü değiştirmez.</p>
+      </div>
+      <p className="merchant-editor-hint">Bu paneli açık tutun. Düzenleme yetkisi yalnızca giriş yaptığınız bu oturuma bağlıdır ve en fazla 15 dakika sürer. Editör bağlantısını kopyalamak düzenleme yetkisini paylaşmaz.</p>
+      <div className="merchant-verify-actions">
+        <button type="button" className="merchant-button merchant-button--primary"
+          disabled={disabled || state.kind === "connecting" || state.kind === "publishing"} onClick={() => relay.open({ merchant })}>
+          {state.kind === "connecting" ? "Editör açılıyor…" : state.kind === "connected" || state.kind === "publication-requested" ? "Editörü yeniden aç" : "Siteyi düzenle"}
+        </button>
+        {(state.kind === "connecting" || state.kind === "connected" || state.kind === "publication-requested" || state.kind === "publishing") &&
+          <button type="button" className="merchant-button merchant-button--outline" onClick={() => relay.stop()}>
+            Düzenlemeyi bitir
+          </button>}
+      </div>
+      <div className="merchant-editor-status" aria-live="polite">
+        {state.kind === "idle" && <p>Editör yeni pencerede açılır. Önce yukarıdaki Sepet kodunu sitenize ekleyin. Paylaşılabilir kurulum önizlemesi özel taslağınızı göstermez.</p>}
+        {state.kind === "connecting" && <p>Site penceresi açılıyor ve mağaza sahibinin oturumu doğrulanıyor. Editör görünmezse Sepet kodunu, açılır pencere iznini ve sitenizin pencere güvenlik ayarlarını kontrol edin.</p>}
+        {state.kind === "connected" && <p>Editör bağlantısı açık. Taslağı sitenizde kaydedin. Yayınlamak için editörde Publish Changes düğmesine basın ve bu panelde ilgili sürümü ayrıca onaylayın. Yayın sonucunu editör penceresinde görebilirsiniz.</p>}
+        {state.kind === "publishing" && <p>Kaydedilmiş sürüm {state.revision} yayınlanıyor…</p>}
+        {publishedRevision !== null && <p>Sürüm {publishedRevision} yayınlandı. Ziyaretçiler sonraki sayfa yüklemesinde bu sürümü görür.</p>}
+        {state.kind === "error" && <p role="alert" className="merchant-error">{guidance[state.reason] ?? "Editör açılamadı. Oturumunuzu ve site bağlantısını kontrol edip bu panelden yeniden açın."}</p>}
+      </div>
+      {state.kind === "publication-requested" && (
+        <div className="merchant-editor-confirmation" role="region" aria-labelledby="editor-confirm-title">
+          <span className="merchant-detail-label">YAYIN ONAYI BEKLİYOR</span>
+          <h3 id="editor-confirm-title">Taslak sürüm {state.revision} yayınlansın mı?</h3>
+          <p>Bu onay yalnızca aşağıdaki kaydedilmiş sürümü yayınlar. Daha sonra kaydedilen başka bir taslak otomatik olarak yayınlanmaz. Ziyaretçiler yayınlandığında bu ürünleri ve düğme eşlemelerini görür.</p>
+          <dl className="merchant-editor-summary">
+            <div><dt>Mağaza</dt><dd>{state.document.storeName}</dd></div>
+            <div><dt>Para birimi</dt><dd>{state.document.currency}</dd></div>
+            <div><dt>Ürün</dt><dd>{state.document.products.length}</dd></div>
+            <div><dt>Düğme eşlemesi</dt><dd>{state.document.bindings.length}</dd></div>
+          </dl>
+          {state.document.products.length > 0 ? (
+            <ul className="merchant-editor-products" aria-label="Yayınlanacak ürünler ve düğme sayıları">
+              {state.document.products.map((product) => (
+                <li key={product.id}>
+                  <strong>{product.name}</strong>
+                  <span>{new Intl.NumberFormat("tr-TR", { style: "currency", currency: state.document.currency }).format(product.priceMinor / 100)}</span>
+                  <small>{bindingCounts.get(product.id) ?? 0} düğme</small>
+                </li>
+              ))}
+            </ul>
+          ) : <p>Bu sürümde ürün yok. Önceki ürünler ve düğme eşlemeleri ziyaretçilerden kaldırılır.</p>}
+          <p className="merchant-editor-hint">Editör penceresinden gelen istek yayın onayı değildir. Yayın yalnızca aşağıdaki onay düğmesine siz bastığınızda yapılır.</p>
+          <div className="merchant-verify-actions">
+            <button type="button" className="merchant-button merchant-button--primary" disabled={disabled}
+              onClick={(event) => { if (event.isTrusted) relay.confirmPublication(); }}>
+              Publish Changes · Sürüm {state.revision} yayınla
+            </button>
+            <button type="button" className="merchant-button merchant-button--outline"
+              onClick={() => relay.cancelPublication()}>Yayını iptal et</button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function Home({ username }: { username: string }) {
   const [state, setState] = useState<MerchantState>({ kind: "loading" });
   const [reload, setReload] = useState(0);
@@ -280,6 +379,15 @@ function Home({ username }: { username: string }) {
   const [verification, setVerification] = useState<Verification>("idle");
   const [preview, setPreview] = useState<PreviewState>({ kind: "idle" });
   const [publication, setPublication] = useState<PublicationState>({ kind: "idle" });
+  const [editorState, setEditorState] = useState<RelayState>({ kind: "idle" });
+  const [editorPublishedRevision, setEditorPublishedRevision] = useState<number | null>(null);
+  const [editorRelay] = useState(() => createEditorRelay({
+    onState: setEditorState,
+    onPublished: (revision) => {
+      setEditorPublishedRevision(revision);
+      setReload((value) => value + 1);
+    },
+  }));
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState("");
   const [loggingOut, setLoggingOut] = useState(false);
@@ -290,6 +398,12 @@ function Home({ username }: { username: string }) {
   const actionsDisabled = actionPending || editing || loggingOut;
   const staleRevision = (preview.kind === "error" && preview.reason === "stale") ||
     (publication.kind === "error" && publication.reason === "stale");
+
+  useEffect(() => () => editorRelay.stop(), [editorRelay]);
+
+  useEffect(() => {
+    editorRelay.stop();
+  }, [editorRelay, merchant?.id, merchant?.siteRevision, merchant?.websiteUrl]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -323,6 +437,7 @@ function Home({ username }: { username: string }) {
 
   function reloadMerchant() {
     if (actionsDisabled) return;
+    editorRelay.stop();
     setPreview({ kind: "idle" });
     setPublication({ kind: "idle" });
     setVerification("idle");
@@ -383,6 +498,7 @@ function Home({ username }: { username: string }) {
 
   async function logout() {
     if (loggingOut || actionPending) return;
+    editorRelay.stop();
     setLoggingOut(true);
     setLogoutError("");
     try {
@@ -481,6 +597,7 @@ function Home({ username }: { username: string }) {
             {showForm && <MerchantForm key={merchant?.id ?? "new"} merchant={merchant}
               onCancel={merchant ? () => setEditing(false) : undefined}
               onSaved={(data) => {
+                editorRelay.stop();
                 setState({ kind: "ready", data }); setEditing(false); setVerification("idle");
                 setPreview({ kind: "idle" }); setPublication({ kind: "idle" }); setCopied(false); setCopyError("");
               }} />}
@@ -502,7 +619,7 @@ function Home({ username }: { username: string }) {
                   <div><span className="merchant-detail-label">Mağaza sitesi</span><strong>{merchant.websiteUrl}</strong></div>
                   <div><span className="merchant-detail-label">Para birimi</span><strong>{merchant.currency}</strong></div>
                   <button type="button" className="merchant-text-button" disabled={actionsDisabled}
-                    onClick={() => { setEditing(true); setCopied(false); setCopyError(""); }}>
+                    onClick={() => { editorRelay.stop(); setEditing(true); setCopied(false); setCopyError(""); }}>
                     Bilgileri düzenle
                   </button>
                 </div>
@@ -512,7 +629,7 @@ function Home({ username }: { username: string }) {
                     <span>01 / Kopyala</span>
                   </div>
                   <p>Kodu sitenizin HTML dosyasında kapanış <code>&lt;/body&gt;</code> etiketinden hemen önce yerleştirin.</p>
-                  {merchant.status === "draft" && <p>Taslakta kod arka planda bağlantı sinyali gönderir; ziyaretçilere Sepet’i göstermez. Sepet’i yalnızca özel önizleme bağlantısıyla görebilirsiniz.</p>}
+                  {merchant.status === "draft" && <p>Taslakta kod arka planda bağlantı sinyali gönderir; ziyaretçilere Sepet’i göstermez. Kurulum önizlemesi yalnızca mevcut yayın sürümünü gösterir. Özel ürün ve düğme taslağınız Siteyi düzenle ile açılır.</p>}
                   <div className="merchant-code-wrap">
                     <pre><code>{state.data.embedCode}</code></pre>
                     <button type="button" className="merchant-button merchant-button--copy" disabled={!state.data.embedCode}
@@ -545,7 +662,7 @@ function Home({ username }: { username: string }) {
                 <div className="merchant-publication" aria-labelledby="publication-title">
                   <span className="merchant-detail-label">03 / ÖNİZLE VE YAYINLA</span>
                   <h3 id="publication-title">{merchant.status === "live" ? "Mağazan yayında." : "Önce kendin gör, sonra yayınla."}</h3>
-                  <p>Özel bağlantı Sepet’i kayıtlı sitende açar. Bağlantı 30 dakika geçerlidir; bağlantıya sahip herkes bu süre içinde önizlemeyi görebilir. Yalnızca güvendiğin kişilerle paylaş. Önizleme oluşturmak mağazanı yayına almaz.</p>
+                  <p>Özel bağlantı Sepet’i kayıtlı sitende mevcut yayın sürümüyle açar; ürün ve düğme taslağını göstermez. Bağlantı 30 dakika geçerlidir; bağlantıya sahip herkes bu süre içinde önizlemeyi görebilir. Yalnızca güvendiğin kişilerle paylaş. Önizleme oluşturmak veya kurulumu yayına almak özel taslağı yayınlamaz.</p>
                   <div className="merchant-verify-actions">
                     <button type="button" className="merchant-button merchant-button--outline"
                       disabled={actionsDisabled || staleRevision} onClick={() => void createPreview()}>
@@ -589,6 +706,10 @@ function Home({ username }: { username: string }) {
                 </div>
               </section>
             )}
+            {state.kind === "ready" && merchant && !editing && (
+              <EditorSection merchant={merchant} relay={editorRelay} state={editorState} publishedRevision={editorPublishedRevision}
+                disabled={actionsDisabled || staleRevision} />
+            )}
           </div>
         </div>
         <footer className="merchant-footer"><span>Sepet</span><span>Mağazanız için sakin bir başlangıç.</span></footer>
@@ -629,7 +750,7 @@ function App() {
     );
   }
 
-  if (isHome && session) return <Home username={session.user.name} />;
+  if (isHome && session) return <Home key={session.session.id} username={session.user.name} />;
   return <AuthForm page={page} refreshSession={refetch} />;
 }
 

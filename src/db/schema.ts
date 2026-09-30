@@ -1,5 +1,6 @@
 import { relations, sql } from "drizzle-orm";
 import { sqliteTable, text, integer, index, check } from "drizzle-orm/sqlite-core";
+import type { StoreDocument } from "../editor-document";
 
 export const user = sqliteTable("user", {
   id: text("id").primaryKey(),
@@ -33,6 +34,14 @@ export const merchant = sqliteTable("merchant", {
   status: text("status", { enum: ["draft", "live"] }).notNull().default("draft"),
   publishedAt: integer("published_at"),
   siteRevision: integer("site_revision").notNull().default(1),
+  draftDocument: text("draft_document", { mode: "json" }).$type<StoreDocument>().notNull()
+    .default({ version: 1, storeName: "Sepet", currency: "TRY", products: [], bindings: [] }),
+  draftRevision: integer("draft_revision").notNull().default(1),
+  liveDocument: text("live_document", { mode: "json" }).$type<StoreDocument>().notNull()
+    .default({ version: 1, storeName: "Sepet", currency: "TRY", products: [], bindings: [] }),
+  liveRevision: integer("live_revision").notNull().default(0),
+  liveSiteRevision: integer("live_site_revision").notNull().default(1),
+  liveConfigPublishedAt: integer("live_config_published_at", { mode: "timestamp_ms" }),
   lastSeenAt: integer("last_seen_at"),
   verifiedAt: integer("verified_at"),
   createdAt: integer("created_at").notNull(),

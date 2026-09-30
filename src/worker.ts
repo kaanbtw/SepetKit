@@ -2,6 +2,10 @@ import type { D1Database, RateLimit } from "@cloudflare/workers-types";
 import { hashPassword, verifyPassword } from "better-auth/crypto";
 import { createAuth } from "./auth";
 import type { Currency, MerchantResponse, MerchantView } from "./merchant";
+import { handleEditorRequest, livePublication } from "./editor";
+import type { LiveDocumentRow } from "./editor";
+import { canonicalDocument, documentByteLimit, emptyStoreDocument } from "./editor-document";
+import { signToken, verifyToken } from "./token";
 
 interface Env {
   DB: D1Database;
@@ -104,25 +108,7 @@ type MerchantRow = MerchantView & { siteOrigin: string };
 
 const merchantColumns = "id, name, website_url AS websiteUrl, site_origin AS siteOrigin, currency, last_seen_at AS lastSeenAt, verified_at AS verifiedAt, status, published_at AS publishedAt, site_revision AS siteRevision";
 const merchantIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const textEncoder = new TextEncoder();
 const previewLifetimeMs = 30 * 60 * 1000;
-let cachedSecret: string | undefined;
-let cachedKey: Promise<CryptoKey> | undefined;
-
-function signingKey(secret: string): Promise<CryptoKey> {
-  if (cachedSecret !== secret || !cachedKey) {
-    cachedSecret = secret;
-    cachedKey = crypto.subtle.importKey("raw", textEncoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
-  }
-  return cachedKey;
-}
-
-async function signToken(message: string, secret: string): Promise<string> {
-  const signature = await crypto.subtle.sign("HMAC", await signingKey(secret), textEncoder.encode(message));
-  let token = "";
-  for (const byte of new Uint8Array(signature)) token += byte.toString(16).padStart(2, "0");
-  return token;
-}
 
 function embedToken(id: string, siteOrigin: string, secret: string): Promise<string> {
   return signToken(`sepet-embed-v1:${id}:${siteOrigin}`, secret);
@@ -144,13 +130,7 @@ async function verifyPreview(
   const now = Date.now();
   if (!Number.isSafeInteger(revision) || !Number.isSafeInteger(expiresAt) ||
     revision !== merchant.siteRevision || expiresAt <= now || expiresAt > now + previewLifetimeMs) return null;
-  const signature = new Uint8Array(32);
-  for (let index = 0; index < signature.length; index++) {
-    signature[index] = Number.parseInt(match[3].slice(index * 2, index * 2 + 2), 16);
-  }
-  const valid = await crypto.subtle.verify(
-    "HMAC", await signingKey(secret), signature, textEncoder.encode(previewMessage(merchant, expiresAt)),
-  );
+  const valid = await verifyToken(previewMessage(merchant, expiresAt), match[3], secret);
   return valid && expiresAt > Date.now() ? expiresAt : null;
 }
 
@@ -317,20 +297,47 @@ async function handleMerchant(request: Request, env: Env, url: URL): Promise<Res
   const details = parseMerchant(input, env);
   if (!details) return new Response("Invalid merchant", { status: 400 });
   const now = Date.now();
-  await env.DB.prepare(
-    `INSERT INTO merchant (id, owner_user_id, name, website_url, site_origin, currency, last_seen_at, verified_at, status, published_at, site_revision, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, 'draft', NULL, 1, ?, ?)
+  const baseline = canonicalDocument(emptyStoreDocument(details.name, details.currency));
+  const draftDocumentSql = `CASE
+    WHEN merchant.site_origin != excluded.site_origin THEN json_set(merchant.draft_document,
+      '$.storeName', CASE WHEN merchant.name != excluded.name THEN excluded.name ELSE json_extract(merchant.draft_document, '$.storeName') END,
+      '$.currency', CASE WHEN merchant.currency != excluded.currency THEN excluded.currency ELSE json_extract(merchant.draft_document, '$.currency') END,
+      '$.bindings', json('[]'))
+    WHEN merchant.name != excluded.name OR merchant.currency != excluded.currency THEN json_set(merchant.draft_document,
+      '$.storeName', CASE WHEN merchant.name != excluded.name THEN excluded.name ELSE json_extract(merchant.draft_document, '$.storeName') END,
+      '$.currency', CASE WHEN merchant.currency != excluded.currency THEN excluded.currency ELSE json_extract(merchant.draft_document, '$.currency') END)
+    ELSE merchant.draft_document END`;
+  const saved = await env.DB.prepare(
+    `INSERT INTO merchant (id, owner_user_id, name, website_url, site_origin, currency, last_seen_at, verified_at, status, published_at,
+       site_revision, draft_document, live_document, live_site_revision, created_at, updated_at)
+     SELECT ?, ?, ?, ?, ?, ?, NULL, NULL, 'draft', NULL, 1, ?, ?, 1, ?, ?
+     WHERE EXISTS (SELECT 1 FROM session WHERE id = ? AND user_id = ? AND expires_at > CAST(unixepoch('subsecond') * 1000 AS INTEGER))
      ON CONFLICT(owner_user_id) DO UPDATE SET
        name = excluded.name, website_url = excluded.website_url,
        last_seen_at = CASE WHEN merchant.site_origin = excluded.site_origin THEN merchant.last_seen_at ELSE NULL END,
        verified_at = CASE WHEN merchant.site_origin = excluded.site_origin THEN merchant.verified_at ELSE NULL END,
        status = CASE WHEN merchant.site_origin = excluded.site_origin THEN merchant.status ELSE 'draft' END,
        published_at = CASE WHEN merchant.site_origin = excluded.site_origin THEN merchant.published_at ELSE NULL END,
+       draft_document = ${draftDocumentSql},
+       draft_revision = merchant.draft_revision + CASE WHEN merchant.site_origin != excluded.site_origin OR merchant.name != excluded.name OR merchant.currency != excluded.currency THEN 1 ELSE 0 END,
+       live_document = CASE WHEN merchant.site_origin = excluded.site_origin THEN merchant.live_document ELSE excluded.live_document END,
+       live_revision = CASE WHEN merchant.site_origin = excluded.site_origin THEN merchant.live_revision ELSE 0 END,
+       live_site_revision = CASE WHEN merchant.site_origin = excluded.site_origin THEN merchant.live_site_revision ELSE merchant.site_revision + 1 END,
+       live_config_published_at = CASE WHEN merchant.site_origin = excluded.site_origin THEN merchant.live_config_published_at ELSE NULL END,
        site_revision = CASE WHEN merchant.site_origin = excluded.site_origin THEN merchant.site_revision ELSE merchant.site_revision + 1 END,
-       site_origin = excluded.site_origin, currency = excluded.currency, updated_at = excluded.updated_at`,
+       site_origin = excluded.site_origin, currency = excluded.currency, updated_at = excluded.updated_at
+     WHERE EXISTS (SELECT 1 FROM session WHERE id = ? AND user_id = ? AND expires_at > CAST(unixepoch('subsecond') * 1000 AS INTEGER))
+       AND length(CAST((${draftDocumentSql}) AS BLOB)) <= ${documentByteLimit}
+     RETURNING ${merchantColumns}`,
   ).bind(crypto.randomUUID(), session.user.id, details.name, details.websiteUrl,
-    details.siteOrigin, details.currency, now, now).run();
-  return merchantResponse(await merchantForOwner(env, session.user.id), env);
+    details.siteOrigin, details.currency, baseline, baseline, now, now,
+    session.session.id, session.user.id, session.session.id, session.user.id).first<MerchantRow>();
+  if (!saved) {
+    const active = await env.DB.prepare("SELECT id FROM session WHERE id = ? AND user_id = ? AND expires_at > CAST(unixepoch('subsecond') * 1000 AS INTEGER)")
+      .bind(session.session.id, session.user.id).first<{ id: string }>();
+    return new Response(active ? "Invalid merchant document" : "Unauthorized", { status: active ? 400 : 401 });
+  }
+  return merchantResponse(saved, env);
 }
 
 async function embedSeen(request: Request, env: Env): Promise<Response> {
@@ -351,18 +358,22 @@ async function embedSeen(request: Request, env: Env): Promise<Response> {
   const { success } = await env.EMBED_RATE_LIMIT.limit({ key: id });
   if (!success) return new Response("Rate limited", { status: 429 });
   const seen = await env.DB.prepare(
-    "UPDATE merchant SET last_seen_at = ? WHERE id = ? AND site_origin = ? RETURNING id, site_origin AS siteOrigin, name, currency, status, site_revision AS siteRevision",
-  ).bind(Date.now(), id, origin).first<Pick<MerchantRow, "id" | "siteOrigin" | "name" | "currency" | "status" | "siteRevision">>();
+    `UPDATE merchant SET last_seen_at = ? WHERE id = ? AND site_origin = ?
+     RETURNING id, site_origin AS siteOrigin, name, currency, status, site_revision AS siteRevision,
+       live_document AS liveDocument, live_revision AS liveRevision, live_site_revision AS liveSiteRevision,
+       live_config_published_at AS liveConfigPublishedAt`,
+  ).bind(Date.now(), id, origin).first<Pick<MerchantRow, "id" | "siteOrigin" | "name" | "currency" | "status" | "siteRevision"> & LiveDocumentRow>();
   if (!seen) return new Response("Not found", { status: 404 });
   const preview = match[3];
   const expiresAt = preview === undefined ? null : await verifyPreview(preview, seen, env.BETTER_AUTH_SECRET);
   const previewTtlMs = expiresAt === null ? 0 : expiresAt - Date.now();
+  const live = livePublication(seen);
   const visibility = preview !== undefined
     ? expiresAt !== null && previewTtlMs > 0
-      ? { mode: "preview", name: seen.name, currency: seen.currency, previewExpiresAt: expiresAt, previewTtlMs }
+      ? { mode: "preview", name: live.document.storeName, currency: live.document.currency, live, previewExpiresAt: expiresAt, previewTtlMs }
       : { mode: "hidden" }
     : seen.status === "live"
-      ? { mode: "live", name: seen.name, currency: seen.currency }
+      ? { mode: "live", name: live.document.storeName, currency: live.document.currency, live }
       : { mode: "hidden" };
   return Response.json(visibility, {
     headers: {
@@ -386,6 +397,9 @@ export default {
       const response = await embedSeen(request, env);
       response.headers.set("Cache-Control", "no-store");
       return response;
+    }
+    if (url.pathname === "/api/merchant/editor-session" || url.pathname.startsWith("/api/merchant/editor/")) {
+      return handleEditorRequest(request, env);
     }
     if (["/api/merchant", "/api/merchant/verify", "/api/merchant/preview", "/api/merchant/publish"].includes(url.pathname)) {
       const response = await handleMerchant(request, env, url);

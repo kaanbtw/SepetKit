@@ -29,6 +29,13 @@
       "when": 1790751651013,
       "tag": "0003_public_lady_mastermind",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1790768918032,
+      "tag": "0004_secret_cobalt_man",
+      "breakpoints": true
     }
   ]
 }

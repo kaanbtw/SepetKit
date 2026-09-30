@@ -16,6 +16,8 @@ Bun.serve({
 <body style="margin:0;padding:4rem;font:18px system-ui;background:#f2f0ea;color:#17221c">
   <h1>Demo mağaza</h1>
   <p>Bu sayfa Sepet entegrasyonunu farklı bir origin üzerinde çalıştırır.</p>
+  <button id="buy-button" type="button">Mevcut satın alma butonu</button>
+  <section id="add-point"><h2>Yeni sepete ekle noktası</h2><p>Editörde bu alanı seçerek yeni bir buton ekleyin.</p></section>
   <script src="${appOrigin}/embed.js" data-sepet-merchant="${merchantId}" data-sepet-token="${token}" defer></script>
 </body>
 </html>`, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });

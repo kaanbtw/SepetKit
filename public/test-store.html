@@ -90,7 +90,7 @@
       </symbol>
     </defs>
   </svg>
-  <div class="notice">TEST MAĞAZASI · Gerçek sipariş veya ödeme alınmaz.</div>
+  <div class="notice">YEREL DEMO · Ürünler örnektir; gerçek sipariş veya ödeme alınmaz.</div>
   <div class="wrap">
     <header>
       <a class="brand" href="#">toprak atölye.</a>
@@ -118,7 +118,7 @@
             <p class="description">Kiremit tonlarında, sade bir silüet.</p>
             <div class="product-bottom">
               <span class="price">₺850,00</span>
-              <button type="button" class="add" id="add-vase" data-product-id="vase" aria-label="Dal vazo ürününü sepete ekle">Sepete ekle</button>
+              <button type="button" class="add" id="buy-button" data-product-id="vase" aria-label="Dal vazo ürününü sepete ekle">Sepete ekle</button>
             </div>
           </article>
           <article class="product" data-product-id="cup">
@@ -140,14 +140,42 @@
             </div>
           </article>
         </div>
+        <div id="add-point" tabindex="0" style="border:1px dashed var(--accent);padding:20px;margin-top:24px">
+          <strong>Yeni buton deneme alanı · #add-point</strong>
+          <p class="description">Düzenleyicide bir ürün oluşturup bu alanın önüne, arkasına veya içine gerçek bir Sepete ekle butonu yerleştirebilirsiniz.</p>
+        </div>
       </section>
       <section class="about" id="hakkinda" aria-labelledby="about-title">
         <h2 id="about-title">Bir test alanı.</h2>
-        <p>Bu mağaza tek bir HTML dosyasıdır. Ürünler statiktir. Sepete ekle butonları hiçbir işlem yapmaz. Backend, sepet sistemi veya ödeme yoktur. Sepet entegrasyonunu denemek için bu dosyayı statik olarak yayınlayıp kurulum kodunu kapanış body etiketinden önce ekleyebilirsin.</p>
+        <p>Bu yerel demo statik örnek ürünler gösterir; ürünler Sepet kataloğuna otomatik aktarılmaz. Düzenleyiciden kendi ürününüzü ve fiyatını oluşturun, mevcut <strong>#buy-button</strong> butonunu eşleyin veya <strong>#add-point</strong> alanına yeni bir buton yerleştirin. Taslak sadece yetkili düzenleyicide görünür. Yayından sonra ziyaretçinin sayfayı yeniden yüklemesi gerekir. Sepet sayfa belleğindedir; ödeme veya sipariş alınmaz.</p>
       </section>
     </main>
     <footer>Toprak Atölye · Sepet için örnek mağaza. Ürünler ve fiyatlar test verisidir.</footer>
-    <script src="http://127.0.0.1:8787/embed.js" data-sepet-merchant="da57307d-6ea7-4aee-be26-0c976336a3c2" data-sepet-token="363017b74ff8486151a294f99f3c7a2a1ab785bc13842cdcee00958b788fbdf5" defer></script>
+    <script id="merchantembed">
+      (() => {
+        if (!["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) return;
+        const params = new URLSearchParams(location.search);
+        const merchant = params.get("merchant");
+        const embedToken = params.get("embedToken");
+        const embedOrigin = params.get("embedOrigin");
+        const override = params.has("merchant") || params.has("embedToken") || params.has("embedOrigin");
+        const origin = "http://127.0.0.1:8787";
+        let merchantId = "da57307d-6ea7-4aee-be26-0c976336a3c2";
+        let token = "363017b74ff8486151a294f99f3c7a2a1ab785bc13842cdcee00958b788fbdf5";
+        if (override) {
+          if (params.getAll("merchant").length !== 1 || params.getAll("embedToken").length !== 1 || params.getAll("embedOrigin").length !== 1 || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(merchant || "") || !/^[0-9a-f]{64}$/.test(embedToken || "")) return;
+          if (embedOrigin !== origin) return;
+          merchantId = merchant;
+          token = embedToken;
+        }
+        const embed = document.createElement("script");
+        embed.src = new URL("/embed.js", origin).href;
+        embed.dataset.sepetMerchant = merchantId;
+        embed.dataset.sepetToken = token;
+        embed.defer = true;
+        document.body.append(embed);
+      })();
+    </script>
   </div>
 </body>
 </html>
