@@ -1,5 +1,5 @@
 import { relations, sql } from "drizzle-orm";
-import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, index, check } from "drizzle-orm/sqlite-core";
 
 export const user = sqliteTable("user", {
   id: text("id").primaryKey(),
@@ -30,11 +30,17 @@ export const merchant = sqliteTable("merchant", {
   websiteUrl: text("website_url").notNull(),
   siteOrigin: text("site_origin").notNull(),
   currency: text("currency", { enum: ["TRY", "USD", "EUR"] }).notNull(),
+  status: text("status", { enum: ["draft", "live"] }).notNull().default("draft"),
+  publishedAt: integer("published_at"),
+  siteRevision: integer("site_revision").notNull().default(1),
   lastSeenAt: integer("last_seen_at"),
   verifiedAt: integer("verified_at"),
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
-});
+}, (table) => [
+  check("merchant_status", sql`${table.status} IN ('draft', 'live')`),
+  check("merchant_site_revision", sql`${table.siteRevision} >= 1`),
+]);
 
 export const session = sqliteTable(
   "session",

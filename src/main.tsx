@@ -3,19 +3,21 @@ import type { FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { authClient } from "./auth-client";
 import { StatusBadge } from "./ui/StatusBadge";
+import type { Currency, MerchantResponse, MerchantView, PreviewResponse } from "./merchant";
 import "./style.css";
 
 type AuthPage = "login" | "register";
-type Currency = "TRY" | "USD" | "EUR";
-type MerchantView = {
-  id: string;
-  name: string;
-  websiteUrl: string;
-  currency: Currency;
-  lastSeenAt: number | null;
-  verifiedAt: number | null;
-};
-type MerchantResponse = { merchant: MerchantView | null; embedCode: string | null };
+type ActionError = "failed" | "stale" | "setup";
+type PreviewState =
+  | { kind: "idle" }
+  | { kind: "pending" }
+  | { kind: "ready"; data: PreviewResponse }
+  | { kind: "expired" }
+  | { kind: "error"; reason: "failed" | "stale" };
+type PublicationState =
+  | { kind: "idle" }
+  | { kind: "pending" }
+  | { kind: "error"; reason: ActionError };
 type MerchantState =
   | { kind: "loading" }
   | { kind: "error" }
@@ -29,7 +31,13 @@ function isMerchant(value: unknown): value is MerchantView {
     "websiteUrl" in value && typeof value.websiteUrl === "string" &&
     "currency" in value && (value.currency === "TRY" || value.currency === "USD" || value.currency === "EUR") &&
     "lastSeenAt" in value && (value.lastSeenAt === null || typeof value.lastSeenAt === "number") &&
-    "verifiedAt" in value && (value.verifiedAt === null || typeof value.verifiedAt === "number");
+    "verifiedAt" in value && (value.verifiedAt === null || typeof value.verifiedAt === "number") &&
+    "status" in value && (value.status === "draft" || value.status === "live") &&
+    "publishedAt" in value && (value.publishedAt === null ||
+      (typeof value.publishedAt === "number" && Number.isSafeInteger(value.publishedAt) &&
+        value.publishedAt > 0 && value.publishedAt <= 8640000000000000)) &&
+    "siteRevision" in value && typeof value.siteRevision === "number" &&
+    Number.isSafeInteger(value.siteRevision) && value.siteRevision > 0;
 }
 
 function isMerchantResponse(value: unknown): value is MerchantResponse {
@@ -44,6 +52,35 @@ async function readMerchantResponse(response: Response): Promise<MerchantRespons
   const data: unknown = await response.json();
   if (!isMerchantResponse(data)) throw new Error("Invalid merchant response");
   return data;
+}
+
+function isPreviewResponse(value: unknown, merchant: MerchantView): value is PreviewResponse {
+  if (value === null || typeof value !== "object" ||
+    !("previewUrl" in value) || typeof value.previewUrl !== "string" ||
+    !("expiresAt" in value) || typeof value.expiresAt !== "number" ||
+    !Number.isSafeInteger(value.expiresAt) || value.expiresAt <= Date.now() ||
+    value.expiresAt > Date.now() + 30 * 60 * 1000) return false;
+  try {
+    const previewUrl = new URL(value.previewUrl);
+    const websiteUrl = new URL(merchant.websiteUrl);
+    const tokens = previewUrl.searchParams.getAll("commerce_preview");
+    const token = tokens[0];
+    if ((previewUrl.protocol !== "https:" && previewUrl.protocol !== "http:") ||
+      previewUrl.username || previewUrl.password || tokens.length !== 1 || typeof token !== "string" ||
+      !new RegExp(`^sp1\\.${merchant.siteRevision}\\.${value.expiresAt}\\.[a-f0-9]{64}$`).test(token)) return false;
+    previewUrl.searchParams.delete("commerce_preview");
+    websiteUrl.searchParams.delete("commerce_preview");
+    return previewUrl.href === websiteUrl.href;
+  } catch {
+    return false;
+  }
+}
+
+async function readActionError(response: Response): Promise<ActionError> {
+  if (response.status !== 409) return "failed";
+  const data: unknown = await response.json();
+  return data !== null && typeof data === "object" && "error" in data &&
+    data.error === "setup_not_verified" ? "setup" : "stale";
 }
 
 function AuthForm({
@@ -241,16 +278,24 @@ function Home({ username }: { username: string }) {
   const [reload, setReload] = useState(0);
   const [editing, setEditing] = useState(false);
   const [verification, setVerification] = useState<Verification>("idle");
+  const [preview, setPreview] = useState<PreviewState>({ kind: "idle" });
+  const [publication, setPublication] = useState<PublicationState>({ kind: "idle" });
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState("");
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState("");
+  const merchant = state.kind === "ready" ? state.data.merchant : null;
+  const showForm = state.kind === "ready" && (merchant === null || editing);
+  const actionPending = verification === "checking" || preview.kind === "pending" || publication.kind === "pending";
+  const actionsDisabled = actionPending || editing || loggingOut;
+  const staleRevision = (preview.kind === "error" && preview.reason === "stale") ||
+    (publication.kind === "error" && publication.reason === "stale");
 
   useEffect(() => {
     const controller = new AbortController();
     void (async () => {
       try {
-        const response = await fetch("/api/merchant", { credentials: "same-origin", signal: controller.signal });
+        const response = await fetch("/api/merchant", { credentials: "same-origin", cache: "no-store", signal: controller.signal });
         const data = await readMerchantResponse(response);
         if (!controller.signal.aborted) setState({ kind: "ready", data });
       } catch {
@@ -260,8 +305,84 @@ function Home({ username }: { username: string }) {
     return () => controller.abort();
   }, [reload]);
 
+  useEffect(() => {
+    if (preview.kind !== "ready") return;
+    const expiresAt = preview.data.expiresAt;
+    const expire = () => {
+      if (Date.now() >= expiresAt) setPreview({ kind: "expired" });
+    };
+    const timer = window.setTimeout(expire, Math.max(0, expiresAt - Date.now()));
+    window.addEventListener("focus", expire);
+    document.addEventListener("visibilitychange", expire);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", expire);
+      document.removeEventListener("visibilitychange", expire);
+    };
+  }, [preview]);
+
+  function reloadMerchant() {
+    if (actionsDisabled) return;
+    setPreview({ kind: "idle" });
+    setPublication({ kind: "idle" });
+    setVerification("idle");
+    setState({ kind: "loading" });
+    setReload((value) => value + 1);
+  }
+
+  async function createPreview() {
+    if (!merchant || actionsDisabled || staleRevision) return;
+    setPreview({ kind: "pending" });
+    try {
+      const response = await fetch("/api/merchant/preview", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ siteRevision: merchant.siteRevision }),
+      });
+      if (!response.ok) {
+        setPreview({ kind: "error", reason: response.status === 409 ? "stale" : "failed" });
+        return;
+      }
+      const data: unknown = await response.json();
+      if (!isPreviewResponse(data, merchant)) throw new Error("Invalid preview response");
+      setPreview({ kind: "ready", data });
+    } catch {
+      setPreview({ kind: "error", reason: "failed" });
+    }
+  }
+
+  async function publish() {
+    if (!merchant || merchant.status !== "draft" || merchant.verifiedAt === null ||
+      actionsDisabled || staleRevision ||
+      (publication.kind === "error" && publication.reason === "setup")) return;
+    setPublication({ kind: "pending" });
+    try {
+      const response = await fetch("/api/merchant/publish", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ siteRevision: merchant.siteRevision }),
+      });
+      if (!response.ok) {
+        setPublication({ kind: "error", reason: await readActionError(response) });
+        return;
+      }
+      const data = await readMerchantResponse(response);
+      if (!data.merchant || data.merchant.id !== merchant.id ||
+        data.merchant.siteRevision !== merchant.siteRevision || data.merchant.status !== "live" ||
+        data.merchant.publishedAt === null) throw new Error("Invalid publication response");
+      setState({ kind: "ready", data });
+      setPublication({ kind: "idle" });
+    } catch {
+      setPublication({ kind: "error", reason: "failed" });
+    }
+  }
+
   async function logout() {
-    if (loggingOut) return;
+    if (loggingOut || actionPending) return;
     setLoggingOut(true);
     setLogoutError("");
     try {
@@ -279,7 +400,7 @@ function Home({ username }: { username: string }) {
   }
 
   async function verify() {
-    if (state.kind !== "ready" || !state.data.merchant || verification === "checking") return;
+    if (state.kind !== "ready" || !merchant || actionsDisabled || staleRevision) return;
     setVerification("checking");
     try {
       const response = await fetch("/api/merchant/verify", { method: "POST", credentials: "same-origin" });
@@ -289,8 +410,15 @@ function Home({ username }: { username: string }) {
         typeof result.verified !== "boolean" || !("merchant" in result) || !isMerchant(result.merchant)) {
         throw new Error("Invalid verification response");
       }
+      if (result.merchant.id !== merchant.id || result.merchant.siteRevision !== merchant.siteRevision) {
+        setPublication({ kind: "error", reason: "stale" });
+        setPreview({ kind: "idle" });
+        setVerification("idle");
+        return;
+      }
       setState({ kind: "ready", data: { ...state.data, merchant: result.merchant } });
       setVerification(result.verified ? "verified" : "missing");
+      setPublication({ kind: "idle" });
     } catch {
       setVerification("error");
     }
@@ -307,9 +435,6 @@ function Home({ username }: { username: string }) {
     }
   }
 
-  const merchant = state.kind === "ready" ? state.data.merchant : null;
-  const showForm = state.kind === "ready" && (merchant === null || editing);
-
   return (
     <main className="merchant-shell">
       <div className="merchant-layout">
@@ -317,7 +442,7 @@ function Home({ username }: { username: string }) {
           <a href="/" className="merchant-brand" aria-label="Sepet ana sayfa">sepet<span>.</span></a>
           <div className="merchant-account">
             <span>{username}</span>
-            <button type="button" onClick={logout} disabled={loggingOut} className="merchant-logout">
+            <button type="button" onClick={logout} disabled={loggingOut || actionPending} className="merchant-logout">
               {loggingOut ? "Çıkılıyor…" : "Çıkış yap"}
             </button>
           </div>
@@ -332,11 +457,16 @@ function Home({ username }: { username: string }) {
               <li className={showForm || !merchant ? "merchant-step merchant-step--active" : "merchant-step merchant-step--done"}>
                 <span className="merchant-step-number">01</span><span>Mağaza bilgileri</span>
               </li>
-              <li className={!showForm && merchant ? "merchant-step merchant-step--active" : "merchant-step"}>
+              <li className={merchant?.verifiedAt != null ? "merchant-step merchant-step--done" :
+                !showForm && merchant ? "merchant-step merchant-step--active" : "merchant-step"}>
                 <span className="merchant-step-number">02</span><span>Siteye bağla</span>
               </li>
+              <li className={merchant?.status === "live" ? "merchant-step merchant-step--done" :
+                !showForm && merchant?.verifiedAt != null ? "merchant-step merchant-step--active" : "merchant-step"}>
+                <span className="merchant-step-number">03</span><span>Önizle ve yayınla</span>
+              </li>
             </ol>
-            <span className="merchant-rail-note">Kurulum / 02 adım</span>
+            <span className="merchant-rail-note">Kurulum / 03 adım</span>
           </aside>
           <div className="merchant-workspace">
             {state.kind === "loading" && <section className="merchant-panel merchant-state" role="status">Mağaza bilgileri yükleniyor…</section>}
@@ -345,27 +475,33 @@ function Home({ username }: { username: string }) {
                 <h2>Mağaza bilgileri alınamadı.</h2>
                 <p>Bağlantınızı kontrol edip tekrar deneyin.</p>
                 <button type="button" className="merchant-button merchant-button--primary"
-                  onClick={() => { setState({ kind: "loading" }); setReload((value) => value + 1); }}>Tekrar dene</button>
+                  onClick={reloadMerchant}>Tekrar dene</button>
               </section>
             )}
             {showForm && <MerchantForm key={merchant?.id ?? "new"} merchant={merchant}
               onCancel={merchant ? () => setEditing(false) : undefined}
-              onSaved={(data) => { setState({ kind: "ready", data }); setEditing(false); setVerification("idle"); setCopied(false); setCopyError(""); }} />}
+              onSaved={(data) => {
+                setState({ kind: "ready", data }); setEditing(false); setVerification("idle");
+                setPreview({ kind: "idle" }); setPublication({ kind: "idle" }); setCopied(false); setCopyError("");
+              }} />}
             {state.kind === "ready" && merchant && !editing && (
               <section className="merchant-panel" aria-labelledby="integration-title">
                 <div className="merchant-section-heading">
                   <span className="merchant-eyebrow">02 / Siteye bağla</span>
                   <div className="merchant-title-row">
                     <h2 id="integration-title">{merchant.name} hazır.</h2>
-                    <StatusBadge verified={verification === "verified"}
-                      label={verification === "verified" ? "Bağlantı doğrulandı" : "Doğrulama bekleniyor"} />
+                    <span className={`merchant-status-badge merchant-status-badge--${merchant.status === "live" ? "verified" : "pending"}`}>
+                      {merchant.status === "live" ? "Yayında" : "Taslak"}
+                    </span>
+                    <StatusBadge verified={merchant.verifiedAt !== null}
+                      label={merchant.verifiedAt !== null ? "Bağlantı doğrulandı" : "Doğrulama bekleniyor"} />
                   </div>
                   <p>Sitenize tek satırlık kodu ekleyin, ardından gerçek bağlantıyı test edin.</p>
                 </div>
                 <div className="merchant-site-row">
                   <div><span className="merchant-detail-label">Mağaza sitesi</span><strong>{merchant.websiteUrl}</strong></div>
                   <div><span className="merchant-detail-label">Para birimi</span><strong>{merchant.currency}</strong></div>
-                  <button type="button" className="merchant-text-button" disabled={verification === "checking"}
+                  <button type="button" className="merchant-text-button" disabled={actionsDisabled}
                     onClick={() => { setEditing(true); setCopied(false); setCopyError(""); }}>
                     Bilgileri düzenle
                   </button>
@@ -376,6 +512,7 @@ function Home({ username }: { username: string }) {
                     <span>01 / Kopyala</span>
                   </div>
                   <p>Kodu sitenizin HTML dosyasında kapanış <code>&lt;/body&gt;</code> etiketinden hemen önce yerleştirin.</p>
+                  {merchant.status === "draft" && <p>Taslakta kod arka planda bağlantı sinyali gönderir; ziyaretçilere Sepet’i göstermez. Sepet’i yalnızca özel önizleme bağlantısıyla görebilirsiniz.</p>}
                   <div className="merchant-code-wrap">
                     <pre><code>{state.data.embedCode}</code></pre>
                     <button type="button" className="merchant-button merchant-button--copy" disabled={!state.data.embedCode}
@@ -389,11 +526,11 @@ function Home({ username }: { username: string }) {
                   <div>
                     <span className="merchant-detail-label">02 / BAĞLANTIYI KONTROL ET</span>
                     <h3>Siteni aç, sonra test et.</h3>
-                    <p>Yeni sekmede mağazanı açıp sayfayı yükle. Koddan gelen son sinyali kontrol edeceğiz.</p>
+                    <p>Yeni sekmede mağazanı açıp sayfayı yükle. Koddan gelen son sinyali kontrol edeceğiz. Bağlantıyı doğrulamak mağazanı yayına almaz.</p>
                   </div>
                   <div className="merchant-verify-actions">
                     <a className="merchant-button merchant-button--outline" href={merchant.websiteUrl} target="_blank" rel="noopener noreferrer">Siteyi aç ↗</a>
-                    <button type="button" className="merchant-button merchant-button--primary" disabled={verification === "checking"}
+                    <button type="button" className="merchant-button merchant-button--primary" disabled={actionsDisabled || staleRevision}
                       onClick={() => void verify()}>{verification === "checking" ? "Kontrol ediliyor…" : "Bağlantıyı test et"}</button>
                   </div>
                   <div className="merchant-verification-message" aria-live="polite">
@@ -403,6 +540,51 @@ function Home({ username }: { username: string }) {
                     {verification === "checking" && <p>Son site sinyali aranıyor…</p>}
                     {verification === "idle" && merchant.verifiedAt !== null && <p>Son doğrulama: {new Date(merchant.verifiedAt).toLocaleString("tr-TR")}. Güncel bağlantıyı tekrar test edebilirsiniz.</p>}
                     {verification === "idle" && merchant.verifiedAt === null && <p>Yalnızca sitenizden gelen yeni bir sinyal bağlantıyı doğrular.</p>}
+                  </div>
+                </div>
+                <div className="merchant-publication" aria-labelledby="publication-title">
+                  <span className="merchant-detail-label">03 / ÖNİZLE VE YAYINLA</span>
+                  <h3 id="publication-title">{merchant.status === "live" ? "Mağazan yayında." : "Önce kendin gör, sonra yayınla."}</h3>
+                  <p>Özel bağlantı Sepet’i kayıtlı sitende açar. Bağlantı 30 dakika geçerlidir; bağlantıya sahip herkes bu süre içinde önizlemeyi görebilir. Yalnızca güvendiğin kişilerle paylaş. Önizleme oluşturmak mağazanı yayına almaz.</p>
+                  <div className="merchant-verify-actions">
+                    <button type="button" className="merchant-button merchant-button--outline"
+                      disabled={actionsDisabled || staleRevision} onClick={() => void createPreview()}>
+                      {preview.kind === "pending" ? "Bağlantı oluşturuluyor…" : preview.kind === "ready" || preview.kind === "expired" ? "Yeni önizleme bağlantısı oluştur" : "Önizleme bağlantısı oluştur"}
+                    </button>
+                    {merchant.status === "draft" && <button type="button" className="merchant-button merchant-button--primary"
+                      disabled={actionsDisabled || staleRevision || merchant.verifiedAt === null ||
+                        (publication.kind === "error" && publication.reason === "setup")}
+                      aria-describedby="publication-hint" onClick={() => void publish()}>
+                      {publication.kind === "pending" ? "Yayına alınıyor…" : "Yayına al"}
+                    </button>}
+                  </div>
+                  <div className="merchant-publication-message" aria-live="polite">
+                    {preview.kind === "pending" && <p>Özel önizleme bağlantısı hazırlanıyor…</p>}
+                    {preview.kind === "ready" && <div className="merchant-preview-link">
+                      <a className="merchant-button merchant-button--outline" href={preview.data.previewUrl}
+                        target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
+                        onClick={(event) => {
+                          if (Date.now() >= preview.data.expiresAt) {
+                            event.preventDefault();
+                            setPreview({ kind: "expired" });
+                          }
+                        }}>Önizlemeyi aç</a>
+                      <p>Yeni sekmede açılır. Son geçerlilik <time dateTime={new Date(preview.data.expiresAt).toISOString()}>{new Date(preview.data.expiresAt).toLocaleString("tr-TR")}</time>.</p>
+                    </div>}
+                    {preview.kind === "expired" && <p>Önizleme bağlantısının süresi doldu. Yukarıdan yeni bir bağlantı oluşturabilirsiniz.</p>}
+                    {preview.kind === "error" && preview.reason === "failed" && <p role="alert" className="merchant-error">Önizleme bağlantısı oluşturulamadı. Bağlantınızı kontrol edip tekrar deneyin.</p>}
+                    {publication.kind === "pending" && <p>Yayın durumu kaydediliyor…</p>}
+                    {publication.kind === "error" && publication.reason === "failed" && <p role="alert" className="merchant-error">Mağaza yayına alınamadı. Tekrar deneyin veya durumu kontrol etmek için mağaza bilgilerini yenileyin.</p>}
+                    {publication.kind === "error" && publication.reason === "setup" && <p role="alert" className="merchant-error">Sunucuda doğrulanmış bir kurulum bulunamadı. Mağaza bilgilerini yenileyin, sitenizi açın ve bağlantıyı tekrar test edin.</p>}
+                    {staleRevision && <p role="alert" className="merchant-error">Site bilgileri başka bir işlemde değişti. Güncel mağaza bilgilerini yenileyip yeniden deneyin.</p>}
+                    {(staleRevision || publication.kind === "error") && <button type="button"
+                      className="merchant-text-button" disabled={actionsDisabled} onClick={reloadMerchant}>Mağaza bilgilerini yenile</button>}
+                    {merchant.status === "draft" && <p id="publication-hint">
+                      {merchant.verifiedAt === null ? "Yayınlamak için önce site bağlantısını doğrulayın." : "Yayına al düğmesine bastığınızda Sepet tüm ziyaretçilere görünür."}
+                    </p>}
+                    {merchant.status === "live" && <p className="merchant-live-confirmation">Sepet artık ziyaretçilerine görünür.
+                      {merchant.publishedAt !== null && <> Yayına alınma <time dateTime={new Date(merchant.publishedAt).toISOString()}>{new Date(merchant.publishedAt).toLocaleString("tr-TR")}</time>.</>}
+                      {" "}Daha önce açılmış taslak sayfaları Sepet’i görmek için yeniden yükleyin.</p>}
                   </div>
                 </div>
               </section>

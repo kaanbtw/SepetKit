@@ -1,6 +1,7 @@
 import type { D1Database, RateLimit } from "@cloudflare/workers-types";
 import { hashPassword, verifyPassword } from "better-auth/crypto";
 import { createAuth } from "./auth";
+import type { Currency, MerchantResponse, MerchantView } from "./merchant";
 
 interface Env {
   DB: D1Database;
@@ -99,34 +100,58 @@ async function seedTestAccount(request: Request, env: Env): Promise<Response> {
   return new Response("Test account created", { status: 201 });
 }
 
-type Currency = "TRY" | "USD" | "EUR";
-
-type MerchantView = {
-  id: string;
-  name: string;
-  websiteUrl: string;
-  currency: Currency;
-  lastSeenAt: number | null;
-  verifiedAt: number | null;
-};
-
 type MerchantRow = MerchantView & { siteOrigin: string };
 
-const merchantColumns = "id, name, website_url AS websiteUrl, site_origin AS siteOrigin, currency, last_seen_at AS lastSeenAt, verified_at AS verifiedAt";
+const merchantColumns = "id, name, website_url AS websiteUrl, site_origin AS siteOrigin, currency, last_seen_at AS lastSeenAt, verified_at AS verifiedAt, status, published_at AS publishedAt, site_revision AS siteRevision";
 const merchantIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const textEncoder = new TextEncoder();
+const previewLifetimeMs = 30 * 60 * 1000;
 let cachedSecret: string | undefined;
 let cachedKey: Promise<CryptoKey> | undefined;
 
-async function embedToken(id: string, siteOrigin: string, secret: string): Promise<string> {
+function signingKey(secret: string): Promise<CryptoKey> {
   if (cachedSecret !== secret || !cachedKey) {
     cachedSecret = secret;
-    cachedKey = crypto.subtle.importKey("raw", textEncoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    cachedKey = crypto.subtle.importKey("raw", textEncoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
   }
-  const signature = await crypto.subtle.sign("HMAC", await cachedKey, textEncoder.encode(`sepet-embed-v1:${id}:${siteOrigin}`));
+  return cachedKey;
+}
+
+async function signToken(message: string, secret: string): Promise<string> {
+  const signature = await crypto.subtle.sign("HMAC", await signingKey(secret), textEncoder.encode(message));
   let token = "";
   for (const byte of new Uint8Array(signature)) token += byte.toString(16).padStart(2, "0");
   return token;
+}
+
+function embedToken(id: string, siteOrigin: string, secret: string): Promise<string> {
+  return signToken(`sepet-embed-v1:${id}:${siteOrigin}`, secret);
+}
+
+function previewMessage(merchant: Pick<MerchantRow, "id" | "siteOrigin" | "siteRevision">, expiresAt: number): string {
+  return `sepet-preview-v1:${merchant.id}:${merchant.siteOrigin}:${merchant.siteRevision}:${expiresAt}`;
+}
+
+async function verifyPreview(
+  token: string,
+  merchant: Pick<MerchantRow, "id" | "siteOrigin" | "siteRevision">,
+  secret: string,
+): Promise<number | null> {
+  const match = /^sp1\.([1-9]\d*)\.([1-9]\d*)\.([0-9a-f]{64})$/.exec(token);
+  if (!match || match[0] !== token) return null;
+  const revision = Number(match[1]);
+  const expiresAt = Number(match[2]);
+  const now = Date.now();
+  if (!Number.isSafeInteger(revision) || !Number.isSafeInteger(expiresAt) ||
+    revision !== merchant.siteRevision || expiresAt <= now || expiresAt > now + previewLifetimeMs) return null;
+  const signature = new Uint8Array(32);
+  for (let index = 0; index < signature.length; index++) {
+    signature[index] = Number.parseInt(match[3].slice(index * 2, index * 2 + 2), 16);
+  }
+  const valid = await crypto.subtle.verify(
+    "HMAC", await signingKey(secret), signature, textEncoder.encode(previewMessage(merchant, expiresAt)),
+  );
+  return valid && expiresAt > Date.now() ? expiresAt : null;
 }
 
 async function readBoundedText(request: Request, limit: number): Promise<string | null> {
@@ -174,6 +199,7 @@ function parseMerchant(input: unknown, env: Env): {
   if ((site.protocol !== "https:" && !(local && site.protocol === "http:")) ||
     site.username || site.password || site.hash || !site.hostname ||
     (!local && !isPublicHost(site.hostname))) return null;
+  site.searchParams.delete("commerce_preview");
   return { name, websiteUrl: site.href, siteOrigin: site.origin, currency: input.currency };
 }
 
@@ -197,8 +223,8 @@ function isPublicHost(host: string): boolean {
 }
 
 function merchantView(row: MerchantRow): MerchantView {
-  const { id, name, websiteUrl, currency, lastSeenAt, verifiedAt } = row;
-  return { id, name, websiteUrl, currency, lastSeenAt, verifiedAt };
+  const { id, name, websiteUrl, currency, lastSeenAt, verifiedAt, status, publishedAt, siteRevision } = row;
+  return { id, name, websiteUrl, currency, lastSeenAt, verifiedAt, status, publishedAt, siteRevision };
 }
 
 async function merchantResponse(row: MerchantRow | null, env: Env): Promise<Response> {
@@ -206,7 +232,7 @@ async function merchantResponse(row: MerchantRow | null, env: Env): Promise<Resp
   const embedCode = row
     ? `<script src="${new URL("/embed.js", env.AUTH_ORIGIN).href}" data-sepet-merchant="${row.id}" data-sepet-token="${await embedToken(row.id, row.siteOrigin, env.BETTER_AUTH_SECRET)}" defer></script>`
     : null;
-  return Response.json({ merchant, embedCode }, { headers: { "Cache-Control": "no-store" } });
+  return Response.json({ merchant, embedCode } satisfies MerchantResponse, { headers: { "Cache-Control": "no-store" } });
 }
 
 async function merchantForOwner(env: Env, ownerId: string): Promise<MerchantRow | null> {
@@ -217,7 +243,7 @@ async function merchantForOwner(env: Env, ownerId: string): Promise<MerchantRow 
 async function handleMerchant(request: Request, env: Env, url: URL): Promise<Response> {
   if (url.origin !== env.AUTH_ORIGIN) return new Response("Not found", { status: 404 });
   const isMerchant = url.pathname === "/api/merchant";
-  if ((!isMerchant && url.pathname !== "/api/merchant/verify") ||
+  if ((!isMerchant && !["/api/merchant/verify", "/api/merchant/preview", "/api/merchant/publish"].includes(url.pathname)) ||
     (isMerchant ? request.method !== "GET" && request.method !== "POST" : request.method !== "POST")) {
     return new Response("Not found", { status: 404 });
   }
@@ -228,21 +254,21 @@ async function handleMerchant(request: Request, env: Env, url: URL): Promise<Res
     .api.getSession({ headers: request.headers });
   if (!session) return new Response("Unauthorized", { status: 401 });
   if (request.method === "GET") return merchantResponse(await merchantForOwner(env, session.user.id), env);
-  if (!isMerchant) {
+  if (url.pathname === "/api/merchant/verify") {
     const existing = await merchantForOwner(env, session.user.id);
     if (!existing) return new Response("Merchant not found", { status: 404 });
     const now = Date.now();
     const verified = existing.lastSeenAt !== null &&
       existing.lastSeenAt <= now && now - existing.lastSeenAt <= 120_000;
     if (verified) {
-      await env.DB.prepare("UPDATE merchant SET verified_at = ?, updated_at = ? WHERE owner_user_id = ? AND site_origin = ? AND last_seen_at = ?")
-        .bind(now, now, session.user.id, existing.siteOrigin, existing.lastSeenAt).run();
+      await env.DB.prepare("UPDATE merchant SET verified_at = ?, updated_at = ? WHERE owner_user_id = ? AND site_origin = ? AND site_revision = ? AND last_seen_at = ?")
+        .bind(now, now, session.user.id, existing.siteOrigin, existing.siteRevision, existing.lastSeenAt).run();
     }
     const row = await merchantForOwner(env, session.user.id);
     if (!row) return new Response("Merchant not found", { status: 404 });
     return Response.json({
       merchant: merchantView(row),
-      verified: verified && row.verifiedAt === now,
+      verified: verified && row.siteRevision === existing.siteRevision && row.verifiedAt === now,
     }, { headers: { "Cache-Control": "no-store" } });
   }
   if (request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
@@ -260,16 +286,47 @@ async function handleMerchant(request: Request, env: Env, url: URL): Promise<Res
   } catch {
     return new Response("Invalid JSON", { status: 400 });
   }
+  if (!isMerchant) {
+    if (!input || typeof input !== "object" || !("siteRevision" in input) ||
+      typeof input.siteRevision !== "number" || !Number.isSafeInteger(input.siteRevision) ||
+      input.siteRevision < 1) return new Response("Invalid revision", { status: 400 });
+    const revision = input.siteRevision;
+    if (url.pathname === "/api/merchant/publish") {
+      const now = Date.now();
+      const published = await env.DB.prepare(
+        `UPDATE merchant SET status = 'live', published_at = ?, updated_at = ?
+         WHERE owner_user_id = ? AND site_revision = ? AND verified_at IS NOT NULL AND status = 'draft'
+         RETURNING ${merchantColumns}`,
+      ).bind(now, now, session.user.id, revision).first<MerchantRow>();
+      if (published) return merchantResponse(published, env);
+      const existing = await merchantForOwner(env, session.user.id);
+      if (!existing) return new Response("Merchant not found", { status: 404 });
+      if (existing.siteRevision !== revision) return Response.json({ error: "stale_revision" }, { status: 409 });
+      if (existing.status === "live") return merchantResponse(existing, env);
+      return Response.json({ error: "setup_not_verified" }, { status: 409 });
+    }
+    const existing = await merchantForOwner(env, session.user.id);
+    if (!existing) return new Response("Merchant not found", { status: 404 });
+    if (existing.siteRevision !== revision) return Response.json({ error: "stale_revision" }, { status: 409 });
+    const expiresAt = Date.now() + previewLifetimeMs;
+    const signature = await signToken(previewMessage(existing, expiresAt), env.BETTER_AUTH_SECRET);
+    const previewUrl = new URL(existing.websiteUrl);
+    previewUrl.searchParams.set("commerce_preview", `sp1.${revision}.${expiresAt}.${signature}`);
+    return Response.json({ previewUrl: previewUrl.href, expiresAt });
+  }
   const details = parseMerchant(input, env);
   if (!details) return new Response("Invalid merchant", { status: 400 });
   const now = Date.now();
   await env.DB.prepare(
-    `INSERT INTO merchant (id, owner_user_id, name, website_url, site_origin, currency, last_seen_at, verified_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)
+    `INSERT INTO merchant (id, owner_user_id, name, website_url, site_origin, currency, last_seen_at, verified_at, status, published_at, site_revision, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, 'draft', NULL, 1, ?, ?)
      ON CONFLICT(owner_user_id) DO UPDATE SET
        name = excluded.name, website_url = excluded.website_url,
        last_seen_at = CASE WHEN merchant.site_origin = excluded.site_origin THEN merchant.last_seen_at ELSE NULL END,
        verified_at = CASE WHEN merchant.site_origin = excluded.site_origin THEN merchant.verified_at ELSE NULL END,
+       status = CASE WHEN merchant.site_origin = excluded.site_origin THEN merchant.status ELSE 'draft' END,
+       published_at = CASE WHEN merchant.site_origin = excluded.site_origin THEN merchant.published_at ELSE NULL END,
+       site_revision = CASE WHEN merchant.site_origin = excluded.site_origin THEN merchant.site_revision ELSE merchant.site_revision + 1 END,
        site_origin = excluded.site_origin, currency = excluded.currency, updated_at = excluded.updated_at`,
   ).bind(crypto.randomUUID(), session.user.id, details.name, details.websiteUrl,
     details.siteOrigin, details.currency, now, now).run();
@@ -283,21 +340,31 @@ async function embedSeen(request: Request, env: Env): Promise<Response> {
   }
   let payload: string | null;
   try {
-    payload = await readBoundedText(request, 160);
+    payload = await readBoundedText(request, 512);
   } catch (error) {
     return new Response("Invalid request", { status: error instanceof RangeError ? 413 : 400 });
   }
-  const match = /^([0-9a-f-]{36}):([0-9a-f]{64})$/.exec(payload ?? "");
+  const match = /^([0-9a-f-]{36}):([0-9a-f]{64})(?::([\s\S]*))?$/.exec(payload ?? "");
   if (!match || !merchantIdPattern.test(match[1])) return new Response("Invalid merchant", { status: 400 });
   const [, id, token] = match;
   if (token !== await embedToken(id, origin, env.BETTER_AUTH_SECRET)) return new Response("Not found", { status: 404 });
   const { success } = await env.EMBED_RATE_LIMIT.limit({ key: id });
   if (!success) return new Response("Rate limited", { status: 429 });
   const seen = await env.DB.prepare(
-    "UPDATE merchant SET last_seen_at = ? WHERE id = ? AND site_origin = ? RETURNING name, currency",
-  ).bind(Date.now(), id, origin).first<{ name: string; currency: Currency }>();
+    "UPDATE merchant SET last_seen_at = ? WHERE id = ? AND site_origin = ? RETURNING id, site_origin AS siteOrigin, name, currency, status, site_revision AS siteRevision",
+  ).bind(Date.now(), id, origin).first<Pick<MerchantRow, "id" | "siteOrigin" | "name" | "currency" | "status" | "siteRevision">>();
   if (!seen) return new Response("Not found", { status: 404 });
-  return Response.json(seen, {
+  const preview = match[3];
+  const expiresAt = preview === undefined ? null : await verifyPreview(preview, seen, env.BETTER_AUTH_SECRET);
+  const previewTtlMs = expiresAt === null ? 0 : expiresAt - Date.now();
+  const visibility = preview !== undefined
+    ? expiresAt !== null && previewTtlMs > 0
+      ? { mode: "preview", name: seen.name, currency: seen.currency, previewExpiresAt: expiresAt, previewTtlMs }
+      : { mode: "hidden" }
+    : seen.status === "live"
+      ? { mode: "live", name: seen.name, currency: seen.currency }
+      : { mode: "hidden" };
+  return Response.json(visibility, {
     headers: {
       "Access-Control-Allow-Origin": origin,
       "Vary": "Origin",
@@ -309,12 +376,21 @@ async function embedSeen(request: Request, env: Env): Promise<Response> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname === "/embed.js" && request.method === "GET") return env.ASSETS.fetch(request);
-    if (url.pathname === "/api/embed/seen" && request.method === "POST") {
-      return embedSeen(request, env);
+    if (url.pathname === "/embed.js" && request.method === "GET") {
+      const asset = await env.ASSETS.fetch(request);
+      const headers = new Headers(asset.headers);
+      headers.set("Cache-Control", "no-cache, must-revalidate");
+      return new Response(asset.body, { status: asset.status, statusText: asset.statusText, headers });
     }
-    if (url.pathname === "/api/merchant" || url.pathname === "/api/merchant/verify") {
-      return handleMerchant(request, env, url);
+    if (url.pathname === "/api/embed/seen" && request.method === "POST") {
+      const response = await embedSeen(request, env);
+      response.headers.set("Cache-Control", "no-store");
+      return response;
+    }
+    if (["/api/merchant", "/api/merchant/verify", "/api/merchant/preview", "/api/merchant/publish"].includes(url.pathname)) {
+      const response = await handleMerchant(request, env, url);
+      response.headers.set("Cache-Control", "no-store");
+      return response;
     }
     if (url.pathname === "/api/dev/seed" && request.method === "POST") {
       return seedTestAccount(request, env);
