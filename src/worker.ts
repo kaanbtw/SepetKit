@@ -1,9 +1,10 @@
-import type { D1Database } from "@cloudflare/workers-types";
+import type { D1Database, RateLimit } from "@cloudflare/workers-types";
 import { hashPassword, verifyPassword } from "better-auth/crypto";
 import { createAuth } from "./auth";
 
 interface Env {
   DB: D1Database;
+  EMBED_RATE_LIMIT: RateLimit;
   ASSETS: { fetch(request: Request): Promise<Response> };
   AUTH_ORIGIN: string;
   BETTER_AUTH_SECRET: string;
@@ -98,9 +99,223 @@ async function seedTestAccount(request: Request, env: Env): Promise<Response> {
   return new Response("Test account created", { status: 201 });
 }
 
+type Currency = "TRY" | "USD" | "EUR";
+
+type MerchantView = {
+  id: string;
+  name: string;
+  websiteUrl: string;
+  currency: Currency;
+  lastSeenAt: number | null;
+  verifiedAt: number | null;
+};
+
+type MerchantRow = MerchantView & { siteOrigin: string };
+
+const merchantColumns = "id, name, website_url AS websiteUrl, site_origin AS siteOrigin, currency, last_seen_at AS lastSeenAt, verified_at AS verifiedAt";
+const merchantIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const textEncoder = new TextEncoder();
+let cachedSecret: string | undefined;
+let cachedKey: Promise<CryptoKey> | undefined;
+
+async function embedToken(id: string, siteOrigin: string, secret: string): Promise<string> {
+  if (cachedSecret !== secret || !cachedKey) {
+    cachedSecret = secret;
+    cachedKey = crypto.subtle.importKey("raw", textEncoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  }
+  const signature = await crypto.subtle.sign("HMAC", await cachedKey, textEncoder.encode(`sepet-embed-v1:${id}:${siteOrigin}`));
+  let token = "";
+  for (const byte of new Uint8Array(signature)) token += byte.toString(16).padStart(2, "0");
+  return token;
+}
+
+async function readBoundedText(request: Request, limit: number): Promise<string | null> {
+  if (Number(request.headers.get("content-length") ?? 0) > limit) throw new RangeError();
+  const reader = request.body?.getReader();
+  if (!reader) return null;
+  const bytes = new Uint8Array(limit);
+  let length = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (length + value.byteLength > limit) throw new RangeError();
+      bytes.set(value, length);
+      length += value.byteLength;
+    }
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length));
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function parseMerchant(input: unknown, env: Env): {
+  name: string;
+  websiteUrl: string;
+  siteOrigin: string;
+  currency: Currency;
+} | null {
+  if (!input || typeof input !== "object" ||
+    !("name" in input) || typeof input.name !== "string" ||
+    !("websiteUrl" in input) || typeof input.websiteUrl !== "string" ||
+    !("currency" in input) ||
+    (input.currency !== "TRY" && input.currency !== "USD" && input.currency !== "EUR")) return null;
+  const name = input.name.trim();
+  if (!name || name.length > 120 || /[\u0000-\u001f\u007f]/.test(name) ||
+    input.websiteUrl.length > 2048) return null;
+  let site: URL;
+  try {
+    site = new URL(input.websiteUrl);
+  } catch {
+    return null;
+  }
+  const local = env.LOCAL_TEST_ACCOUNT === "1" &&
+    (site.hostname === "localhost" || site.hostname === "127.0.0.1");
+  if ((site.protocol !== "https:" && !(local && site.protocol === "http:")) ||
+    site.username || site.password || site.hash || !site.hostname ||
+    (!local && !isPublicHost(site.hostname))) return null;
+  return { name, websiteUrl: site.href, siteOrigin: site.origin, currency: input.currency };
+}
+
+function isPublicHost(host: string): boolean {
+  if (host.startsWith("[") || !host.includes(".")) return false;
+  const labels = host.split(".");
+  if (labels.some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) return false;
+  const suffix = labels[labels.length - 1];
+  if (["local", "localhost", "internal", "test", "invalid", "example"].includes(suffix)) return false;
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+    const [a, b, c] = labels.map(Number);
+    return a > 0 && a < 224 && a !== 10 && a !== 127 &&
+      !(a === 100 && b >= 64 && b <= 127) &&
+      !(a === 169 && b === 254) &&
+      !(a === 172 && b >= 16 && b <= 31) &&
+      !(a === 192 && (b === 168 || (b === 0 && c === 0) || (b === 0 && c === 2))) &&
+      !(a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) &&
+      !(a === 203 && b === 0 && c === 113);
+  }
+  return /^[a-z]{2,63}$/.test(suffix) || suffix.startsWith("xn--");
+}
+
+function merchantView(row: MerchantRow): MerchantView {
+  const { id, name, websiteUrl, currency, lastSeenAt, verifiedAt } = row;
+  return { id, name, websiteUrl, currency, lastSeenAt, verifiedAt };
+}
+
+async function merchantResponse(row: MerchantRow | null, env: Env): Promise<Response> {
+  const merchant = row ? merchantView(row) : null;
+  const embedCode = row
+    ? `<script src="${new URL("/embed.js", env.AUTH_ORIGIN).href}" data-sepet-merchant="${row.id}" data-sepet-token="${await embedToken(row.id, row.siteOrigin, env.BETTER_AUTH_SECRET)}" defer></script>`
+    : null;
+  return Response.json({ merchant, embedCode }, { headers: { "Cache-Control": "no-store" } });
+}
+
+async function merchantForOwner(env: Env, ownerId: string): Promise<MerchantRow | null> {
+  return env.DB.prepare(`SELECT ${merchantColumns} FROM merchant WHERE owner_user_id = ?`)
+    .bind(ownerId).first<MerchantRow>();
+}
+
+async function handleMerchant(request: Request, env: Env, url: URL): Promise<Response> {
+  if (url.origin !== env.AUTH_ORIGIN) return new Response("Not found", { status: 404 });
+  const isMerchant = url.pathname === "/api/merchant";
+  if ((!isMerchant && url.pathname !== "/api/merchant/verify") ||
+    (isMerchant ? request.method !== "GET" && request.method !== "POST" : request.method !== "POST")) {
+    return new Response("Not found", { status: 404 });
+  }
+  if (request.method === "POST" && request.headers.get("origin") !== env.AUTH_ORIGIN) {
+    return new Response("Forbidden", { status: 403 });
+  }
+  const session = await createAuth(env.DB, env.AUTH_ORIGIN, env.BETTER_AUTH_SECRET)
+    .api.getSession({ headers: request.headers });
+  if (!session) return new Response("Unauthorized", { status: 401 });
+  if (request.method === "GET") return merchantResponse(await merchantForOwner(env, session.user.id), env);
+  if (!isMerchant) {
+    const existing = await merchantForOwner(env, session.user.id);
+    if (!existing) return new Response("Merchant not found", { status: 404 });
+    const now = Date.now();
+    const verified = existing.lastSeenAt !== null &&
+      existing.lastSeenAt <= now && now - existing.lastSeenAt <= 120_000;
+    if (verified) {
+      await env.DB.prepare("UPDATE merchant SET verified_at = ?, updated_at = ? WHERE owner_user_id = ? AND site_origin = ? AND last_seen_at = ?")
+        .bind(now, now, session.user.id, existing.siteOrigin, existing.lastSeenAt).run();
+    }
+    const row = await merchantForOwner(env, session.user.id);
+    if (!row) return new Response("Merchant not found", { status: 404 });
+    return Response.json({
+      merchant: merchantView(row),
+      verified: verified && row.verifiedAt === now,
+    }, { headers: { "Cache-Control": "no-store" } });
+  }
+  if (request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
+    return new Response("Expected JSON", { status: 415 });
+  }
+  let raw: string | null;
+  try {
+    raw = await readBoundedText(request, 4096);
+  } catch (error) {
+    return new Response("Invalid request", { status: error instanceof RangeError ? 413 : 400 });
+  }
+  let input: unknown;
+  try {
+    input = JSON.parse(raw ?? "");
+  } catch {
+    return new Response("Invalid JSON", { status: 400 });
+  }
+  const details = parseMerchant(input, env);
+  if (!details) return new Response("Invalid merchant", { status: 400 });
+  const now = Date.now();
+  await env.DB.prepare(
+    `INSERT INTO merchant (id, owner_user_id, name, website_url, site_origin, currency, last_seen_at, verified_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)
+     ON CONFLICT(owner_user_id) DO UPDATE SET
+       name = excluded.name, website_url = excluded.website_url,
+       last_seen_at = CASE WHEN merchant.site_origin = excluded.site_origin THEN merchant.last_seen_at ELSE NULL END,
+       verified_at = CASE WHEN merchant.site_origin = excluded.site_origin THEN merchant.verified_at ELSE NULL END,
+       site_origin = excluded.site_origin, currency = excluded.currency, updated_at = excluded.updated_at`,
+  ).bind(crypto.randomUUID(), session.user.id, details.name, details.websiteUrl,
+    details.siteOrigin, details.currency, now, now).run();
+  return merchantResponse(await merchantForOwner(env, session.user.id), env);
+}
+
+async function embedSeen(request: Request, env: Env): Promise<Response> {
+  const origin = request.headers.get("origin");
+  if (!origin || request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "text/plain") {
+    return new Response("Forbidden", { status: 403 });
+  }
+  let payload: string | null;
+  try {
+    payload = await readBoundedText(request, 160);
+  } catch (error) {
+    return new Response("Invalid request", { status: error instanceof RangeError ? 413 : 400 });
+  }
+  const match = /^([0-9a-f-]{36}):([0-9a-f]{64})$/.exec(payload ?? "");
+  if (!match || !merchantIdPattern.test(match[1])) return new Response("Invalid merchant", { status: 400 });
+  const [, id, token] = match;
+  if (token !== await embedToken(id, origin, env.BETTER_AUTH_SECRET)) return new Response("Not found", { status: 404 });
+  const { success } = await env.EMBED_RATE_LIMIT.limit({ key: id });
+  if (!success) return new Response("Rate limited", { status: 429 });
+  const seen = await env.DB.prepare(
+    "UPDATE merchant SET last_seen_at = ? WHERE id = ? AND site_origin = ? RETURNING name, currency",
+  ).bind(Date.now(), id, origin).first<{ name: string; currency: Currency }>();
+  if (!seen) return new Response("Not found", { status: 404 });
+  return Response.json(seen, {
+    headers: {
+      "Access-Control-Allow-Origin": origin,
+      "Vary": "Origin",
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === "/embed.js" && request.method === "GET") return env.ASSETS.fetch(request);
+    if (url.pathname === "/api/embed/seen" && request.method === "POST") {
+      return embedSeen(request, env);
+    }
+    if (url.pathname === "/api/merchant" || url.pathname === "/api/merchant/verify") {
+      return handleMerchant(request, env, url);
+    }
     if (url.pathname === "/api/dev/seed" && request.method === "POST") {
       return seedTestAccount(request, env);
     }

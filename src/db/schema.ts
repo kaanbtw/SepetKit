@@ -20,6 +20,22 @@ export const user = sqliteTable("user", {
   displayUsername: text("display_username"),
 });
 
+export const merchant = sqliteTable("merchant", {
+  id: text("id").primaryKey(),
+  ownerUserId: text("owner_user_id")
+    .notNull()
+    .unique()
+    .references(() => user.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  websiteUrl: text("website_url").notNull(),
+  siteOrigin: text("site_origin").notNull(),
+  currency: text("currency", { enum: ["TRY", "USD", "EUR"] }).notNull(),
+  lastSeenAt: integer("last_seen_at"),
+  verifiedAt: integer("verified_at"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
 export const session = sqliteTable(
   "session",
   {
@@ -99,11 +115,18 @@ export const rateLimit = sqliteTable("rate_limit", {
 export const userRelations = relations(user, ({ many }) => ({
   sessions: many(session),
   accounts: many(account),
+  merchants: many(merchant),
 }));
-
 export const sessionRelations = relations(session, ({ one }) => ({
   user: one(user, {
     fields: [session.userId],
+    references: [user.id],
+  }),
+}));
+
+export const merchantRelations = relations(merchant, ({ one }) => ({
+  owner: one(user, {
+    fields: [merchant.ownerUserId],
     references: [user.id],
   }),
 }));

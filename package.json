@@ -9,13 +9,15 @@
     "db:generate": "drizzle-kit generate",
     "db:local": "wrangler d1 migrations apply sepet-local-auth --local --config wrangler.dev.jsonc",
     "seed:local": "bun run scripts/seed-test-user.ts",
-    "infra:plan": "alchemy plan"
+    "infra:plan": "alchemy plan --stage prod",
+    "infra:deploy": "alchemy deploy --stage prod"
   },
   "dependencies": {
     "@better-auth/drizzle-adapter": "1.7.6",
     "better-auth": "1.7.6",
     "drizzle-orm": "0.45.3",
     "effect": "4.0.0-beta.107",
+    "lucide-react": "^1.48.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"
   },

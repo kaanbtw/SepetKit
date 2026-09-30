@@ -15,6 +15,11 @@
     "database_id": "00000000-0000-4000-8000-000000000001",
     "migrations_dir": "drizzle"
   }],
+  "ratelimits": [{
+    "name": "EMBED_RATE_LIMIT",
+    "namespace_id": "87653421",
+    "simple": { "limit": 300, "period": 60 }
+  }],
   "vars": {
     "AUTH_ORIGIN": "http://127.0.0.1:8787"
   }

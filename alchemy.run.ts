@@ -23,6 +23,10 @@ export default Alchemy.Stack(
       },
       env: {
         DB: database,
+        EMBED_RATE_LIMIT: Cloudflare.RateLimit("EmbedBeacon", {
+          namespaceId: 87653421,
+          simple: { limit: 300, period: 60 },
+        }),
         AUTH_ORIGIN: Cloudflare.Worker.URL,
         BETTER_AUTH_SECRET: yield* Config.redacted("BETTER_AUTH_SECRET"),
         LOCAL_TEST_ACCOUNT: "0",

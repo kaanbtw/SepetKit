@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Toprak Atölye | Test mağazası</title>
+  <style>
+    :root { --paper: #f5f0e7; --ink: #302b25; --muted: #6b6258; --accent: #94432d; --line: #d7cbbc; --tile: #e8dfd1; --white: #fffaf2; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font-family: "Trebuchet MS", sans-serif; }
+    button, a { -webkit-tap-highlight-color: transparent; }
+    button { font: inherit; cursor: pointer; }
+    a { color: inherit; }
+    :focus-visible { outline: 3px solid var(--accent); outline-offset: 5px; }
+    .notice { padding: 9px 20px; background: var(--ink); color: var(--paper); text-align: center; font-size: 12px; letter-spacing: .04em; }
+    .wrap { width: min(1180px, calc(100% - 48px)); margin: auto; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 26px 0; border-bottom: 1px solid var(--line); }
+    .brand { font: bold 27px Georgia, serif; text-decoration: none; letter-spacing: -.06em; }
+    nav { display: flex; align-items: center; gap: 28px; font-size: 14px; }
+    nav a { text-decoration: none; }
+    .hero { display: grid; grid-template-columns: 1.25fr 1fr; gap: 50px; align-items: center; padding: 60px 0; }
+    .eyebrow { text-transform: uppercase; letter-spacing: .16em; font-size: 11px; font-weight: bold; color: var(--accent); }
+    h1 { font: normal clamp(54px, 6.7vw, 88px)/1.02 Georgia, serif; letter-spacing: -.055em; margin: 24px 0; }
+    h1 em { color: var(--accent); font-weight: normal; }
+    .intro { max-width: 370px; color: var(--muted); font-size: 15px; line-height: 1.8; }
+    .collection-link { display: inline-block; margin-top: 16px; padding-bottom: 8px; border-bottom: 1px solid var(--accent); text-decoration: none; font-size: 14px; }
+    .hero-art { background: var(--tile); position: relative; min-height: 370px; display: grid; place-items: center; border-radius: 48% 48% 2px 2px; }
+    .hero-art svg { width: 78%; height: 310px; }
+    .art-caption { position: absolute; bottom: 20px; right: 24px; font-size: 11px; letter-spacing: .12em; }
+    .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; border-top: 1px solid var(--line); padding: 26px 0; }
+    h2 { margin: 0; font: normal 32px Georgia, serif; letter-spacing: -.03em; }
+    .section-head span { color: var(--muted); font-size: 13px; }
+    .products { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
+    .product-art { height: 260px; display: grid; place-items: center; background: var(--tile); }
+    .product-art svg { width: 72%; height: 210px; }
+    .product:nth-child(2) .product-art { background: #e1e3d8; }
+    .product:nth-child(3) .product-art { background: #ecddd3; }
+    .product h3 { margin: 19px 0 7px; font: normal 24px Georgia, serif; }
+    .description { margin: 0 0 18px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+    .product-bottom { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .price { font-size: 16px; font-weight: bold; white-space: nowrap; }
+    .add { border: 1px solid var(--accent); padding: 11px 15px; background: var(--accent); color: var(--white); border-radius: 2px; }
+    .add:hover { background: var(--ink); border-color: var(--ink); }
+    .about { display: grid; grid-template-columns: 1fr 2fr; gap: 40px; margin-top: 64px; padding: 32px 0; border-top: 1px solid var(--line); }
+    .about p { margin: 0; max-width: 650px; line-height: 1.8; color: var(--muted); font-size: 14px; }
+    footer { padding: 26px 0; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+    @media (max-width: 700px) {
+      .wrap { width: calc(100% - 32px); }
+      header { padding: 20px 0; }
+      nav { gap: 12px; }
+      nav a { display: none; }
+      .brand { font-size: 24px; }
+      .hero { grid-template-columns: 1fr; padding: 36px 0; gap: 30px; }
+      .hero-art { min-height: 280px; }
+      .hero-art svg { height: 240px; }
+      .products { grid-template-columns: 1fr; gap: 32px; }
+      .section-head { align-items: center; }
+      .section-head span { text-align: right; }
+      .about { grid-template-columns: 1fr; gap: 18px; margin-top: 40px; }
+    }
+  </style>
+</head>
+<body>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute">
+    <defs>
+      <symbol id="vase" viewBox="0 0 280 280">
+        <ellipse cx="140" cy="251" rx="79" ry="9" fill="#302b25" opacity=".1"/>
+        <path d="M115 65h50l-5 54c0 20 46 40 46 81 0 33-25 48-66 48s-66-15-66-48c0-41 46-61 46-81z" fill="#ac6348"/>
+        <path d="M123 70l-3 49c0 20-33 46-33 79 0 25 19 37 40 40" fill="none" stroke="#ca8f6c" stroke-width="9" opacity=".65"/>
+        <ellipse cx="140" cy="65" rx="25" ry="7" fill="#7b402e"/>
+        <path d="M140 63c-7-27-22-60-43-76m43 74c10-34 28-53 54-67" fill="none" stroke="#59604c" stroke-width="3"/>
+        <path d="M110 16c-25 4-35-8-37-20 23-8 38 3 37 20m43 14c24 0 34-15 33-28-25-4-37 9-33 28" fill="#7b8468"/>
+      </symbol>
+      <symbol id="cup" viewBox="0 0 280 280">
+        <ellipse cx="139" cy="235" rx="82" ry="9" fill="#302b25" opacity=".1"/>
+        <path d="M190 113h13c49 0 47 77-5 77h-13" fill="none" stroke="#b1ad92" stroke-width="18"/>
+        <path d="M68 103h131l-8 105c-2 32-112 32-115 0z" fill="#c3bea6"/>
+        <path d="M84 118l6 87" fill="none" stroke="#d9d4be" stroke-width="11"/>
+        <ellipse cx="133" cy="104" rx="65" ry="15" fill="#e3dcc7"/>
+        <ellipse cx="133" cy="105" rx="53" ry="9" fill="#736450"/>
+      </symbol>
+      <symbol id="bowl" viewBox="0 0 280 280">
+        <ellipse cx="140" cy="224" rx="72" ry="9" fill="#302b25" opacity=".1"/>
+        <path d="M38 126h204c-9 64-45 96-102 96s-93-32-102-96" fill="#bf826c"/>
+        <ellipse cx="140" cy="126" rx="102" ry="24" fill="#dba58b"/>
+        <ellipse cx="140" cy="126" rx="87" ry="16" fill="#a26550"/>
+        <path d="M59 150c8 24 20 39 40 48" fill="none" stroke="#dba58b" stroke-width="8"/>
+      </symbol>
+    </defs>
+  </svg>
+  <div class="notice">TEST MAĞAZASI · Gerçek sipariş veya ödeme alınmaz.</div>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="#">toprak atölye.</a>
+      <nav aria-label="Mağaza">
+        <a href="#koleksiyon">Koleksiyon</a>
+        <a href="#hakkinda">Atölye</a>
+      </nav>
+    </header>
+    <main>
+      <section class="hero" aria-labelledby="hero-title">
+        <div>
+          <p class="eyebrow">Gündelik hayat için seramik</p>
+          <h1 id="hero-title">Küçük şeyler.<br><em>Güzel ritüeller.</em></h1>
+          <p class="intro">Bir fincan kahve, masada bir dal, birlikte paylaşılan bir sofra. Evine eşlik edecek sade parçalar.</p>
+          <a class="collection-link" href="#koleksiyon">Koleksiyonu keşfet ↗</a>
+        </div>
+        <div class="hero-art" aria-hidden="true"><svg><use href="#vase"/></svg><span class="art-caption">TOPRAK / 01</span></div>
+      </section>
+      <section id="koleksiyon" aria-labelledby="collection-title">
+        <div class="section-head"><h2 id="collection-title">Atölyeden seçkiler</h2><span>03 parça / Demo koleksiyon</span></div>
+        <div class="products" id="products">
+          <article class="product" data-product-id="vase">
+            <div class="product-art" aria-hidden="true"><svg><use href="#vase"/></svg></div>
+            <h3>Dal vazo</h3>
+            <p class="description">Kiremit tonlarında, sade bir silüet.</p>
+            <div class="product-bottom">
+              <span class="price">₺850,00</span>
+              <button type="button" class="add" id="add-vase" data-product-id="vase" aria-label="Dal vazo ürününü sepete ekle">Sepete ekle</button>
+            </div>
+          </article>
+          <article class="product" data-product-id="cup">
+            <div class="product-art" aria-hidden="true"><svg><use href="#cup"/></svg></div>
+            <h3>Sabah fincanı</h3>
+            <p class="description">Kahve molasına eşlik eden toprak tonları.</p>
+            <div class="product-bottom">
+              <span class="price">₺420,00</span>
+              <button type="button" class="add" id="add-cup" data-product-id="cup" aria-label="Sabah fincanı ürününü sepete ekle">Sepete ekle</button>
+            </div>
+          </article>
+          <article class="product" data-product-id="bowl">
+            <div class="product-art" aria-hidden="true"><svg><use href="#bowl"/></svg></div>
+            <h3>Sofra kasesi</h3>
+            <p class="description">Küçük sofralar için geniş bir kase.</p>
+            <div class="product-bottom">
+              <span class="price">₺640,00</span>
+              <button type="button" class="add" id="add-bowl" data-product-id="bowl" aria-label="Sofra kasesi ürününü sepete ekle">Sepete ekle</button>
+            </div>
+          </article>
+        </div>
+      </section>
+      <section class="about" id="hakkinda" aria-labelledby="about-title">
+        <h2 id="about-title">Bir test alanı.</h2>
+        <p>Bu mağaza tek bir HTML dosyasıdır. Ürünler statiktir. Sepete ekle butonları hiçbir işlem yapmaz. Backend, sepet sistemi veya ödeme yoktur. Sepet entegrasyonunu denemek için bu dosyayı statik olarak yayınlayıp kurulum kodunu kapanış body etiketinden önce ekleyebilirsin.</p>
+      </section>
+    </main>
+    <footer>Toprak Atölye · Sepet için örnek mağaza. Ürünler ve fiyatlar test verisidir.</footer>
+    <script src="http://127.0.0.1:8787/embed.js" data-sepet-merchant="da57307d-6ea7-4aee-be26-0c976336a3c2" data-sepet-token="363017b74ff8486151a294f99f3c7a2a1ab785bc13842cdcee00958b788fbdf5" defer></script>
+  </div>
+</body>
+</html>
