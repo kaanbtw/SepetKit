@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import type { Draft, EditorPublishResponse, EditorReadResponse, EditorSessionResponse, LivePublication, StoreDocument } from "../src/editor-document";
 import { signToken } from "../src/token";
+import type { MerchantResponse, MerchantView } from "../src/merchant";
+import type { DraftSummary } from "../src/editor-document";
 
 const origin = "http://127.0.0.1:8787";
 const siteOrigin = "http://localhost:8795";
 type Account = Readonly<{ cookie: string; username: string; password: string }>;
-type Merchant = Readonly<{ id: string; siteRevision: number }>;
-type Setup = Readonly<{ merchant: Merchant; embedCode: string }>;
+type Merchant = Pick<MerchantView, "id" | "siteRevision" | "status" | "publishedAt">;
+type Setup = Readonly<{ merchant: Merchant; embedCode: string; draftSummary: DraftSummary }>;
 
 async function request(path: string, body: unknown, account?: Account, requestOrigin = origin): Promise<Response> {
   return fetch(`${origin}${path}`, {
@@ -35,6 +37,12 @@ async function register(): Promise<Account> {
 
 async function setup(account: Account, name = "Editor API check", websiteUrl = `${siteOrigin}/`): Promise<Setup> {
   return json<Setup>(await request("/api/merchant", { name, websiteUrl, currency: "TRY" }, account), 200, "Save merchant setup");
+}
+
+async function ownerSnapshot(account: Account): Promise<MerchantResponse> {
+  return json<MerchantResponse>(await fetch(`${origin}/api/merchant`, {
+    headers: { Cookie: account.cookie },
+  }), 200, "Read saved draft readiness as authenticated owner");
 }
 
 async function issue(account: Account, merchant: Merchant): Promise<EditorSessionResponse> {
@@ -74,6 +82,7 @@ async function publicView(installation: string, site = siteOrigin, preview?: str
   });
   const value = await json<{ mode: string; live?: LivePublication }>(response, 200, "Read ordinary public snapshot");
   assert.equal("draft" in value, false, "Public response never discloses private draft");
+  assert.equal("draftSummary" in value, false, "Public response never discloses private draft readiness");
   assert.equal("token" in value, false, "Public response never discloses editor token");
   return value;
 }
@@ -96,6 +105,7 @@ async function signedVariant(token: string, changes: Readonly<Record<string, unk
 }
 
 const owner = await register();
+assert.deepEqual(await ownerSnapshot(owner), { merchant: null, embedCode: null, draftSummary: null });
 const initialSetup = await setup(owner);
 const installation = install(initialSetup);
 const session = await issue(owner, initialSetup.merchant);
@@ -150,13 +160,25 @@ for (const invalid of [
     token: session.token, expectedDraftRevision: state.draft.revision, document: invalid,
   }, owner)).status, 400, "Invalid prices/references/duplicate IDs/unknown fields are rejected");
 }
+state = await save(owner, session.token, state.draft, { ...firstDocument, bindings: [] });
+assert.deepEqual((await ownerSnapshot(owner)).draftSummary, {
+  draftRevision: state.draft.revision, productCount: 1, bindingCount: 0, hasSavedMapping: false,
+}, "A saved product without a button mapping is not reported as a saved mapping");
 state = await save(owner, session.token, state.draft, firstDocument);
 const firstRevision = state.draft.revision;
+const mappedSnapshot = await ownerSnapshot(owner);
+assert.deepEqual(mappedSnapshot.draftSummary, {
+  draftRevision: firstRevision, productCount: 1, bindingCount: 1, hasSavedMapping: true,
+}, "Owner readiness reflects the validated saved mapping");
+assert.equal(mappedSnapshot.merchant?.status, "draft", "Saving mapping does not publish installation");
+assert.equal(mappedSnapshot.merchant?.publishedAt, null, "Saving mapping does not create a publication timestamp");
 assert.equal((await publicView(installation)).mode, "hidden", "Saving does not activate installation");
 await expectError(await request("/api/merchant/editor/publish", { token: session.token, expectedDraftRevision: firstRevision }, owner), 409, "installation_not_verified");
-const verified = await json<{ verified: boolean }>(await request("/api/merchant/verify", {}, owner), 200, "Verify an actual embed-seen signal");
+const verified = await json<{ verified: boolean; draftSummary: DraftSummary }>(await request("/api/merchant/verify", {}, owner), 200, "Verify an actual embed-seen signal");
 assert.equal(verified.verified, true);
-assert.equal((await request("/api/merchant/publish", { siteRevision: initialSetup.merchant.siteRevision }, owner)).status, 200, "Existing install publication remains supported");
+assert.deepEqual(verified.draftSummary, mappedSnapshot.draftSummary, "Verification returns current saved mapping readiness");
+const installed = await json<MerchantResponse>(await request("/api/merchant/publish", { siteRevision: initialSetup.merchant.siteRevision }, owner), 200, "Existing install publication remains supported");
+assert.deepEqual(installed.draftSummary, mappedSnapshot.draftSummary, "Installation publication retains coherent draft readiness");
 let live = await publicView(installation);
 assert.equal(live.mode, "live");
 assert.equal(live.live?.document.products.length, 0, "Install publication does not promote saved editor draft");
@@ -225,6 +247,20 @@ const fresh = await issue(owner, returned.merchant);
 state = await read(owner, fresh.token);
 assert.equal(state.draft.document.products[0]?.id, productId, "Origin changes preserve private catalog IDs");
 assert.equal(state.draft.document.bindings.length, 0, "Origin changes invalidate DOM bindings");
+assert.deepEqual(returned.draftSummary, {
+  draftRevision: state.draft.revision, productCount: 1, bindingCount: 0, hasSavedMapping: false,
+}, "Origin reset retains products but requires a new saved mapping");
+state = await save(owner, fresh.token, state.draft, {
+  ...state.draft.document,
+  bindings: [{ kind: "existing", id: existingId, productId, target: { pathname: "/", selector: "#buy-button" } }],
+});
+assert.equal((await ownerSnapshot(owner)).draftSummary?.hasSavedMapping, true);
+state = await save(owner, fresh.token, state.draft, { ...state.draft.document, bindings: [] });
+const deletedSnapshot = await ownerSnapshot(owner);
+assert.deepEqual(deletedSnapshot.draftSummary, {
+  draftRevision: state.draft.revision, productCount: 1, bindingCount: 0, hasSavedMapping: false,
+}, "Deleting the final saved mapping regresses current readiness");
+assert.equal(deletedSnapshot.merchant?.status, "draft", "Readiness changes do not publish installation");
 assert.equal(state.live.document.products.length, 0, "A-B-A does not revive old live config");
 assert.equal((await publicView(install(returned))).mode, "hidden", "Origin changes require installation verification/publication again");
 

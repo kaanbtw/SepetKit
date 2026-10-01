@@ -11,10 +11,20 @@ export type StoreDocument = Readonly<{
   bindings: readonly Binding[];
 }>;
 export type Draft = Readonly<{ siteRevision: number; revision: number; document: StoreDocument }>;
+export type DraftSummary = Readonly<{ draftRevision: number; productCount: number; bindingCount: number; hasSavedMapping: boolean }>;
 export type LivePublication = Readonly<{ siteRevision: number; revision: number; publishedAt: number | null; document: StoreDocument }>;
 export type EditorReadResponse = Readonly<{ draft: Draft; live: LivePublication; expiresAt: number }>;
 export type EditorSessionResponse = Readonly<{ token: string; merchantId: string; siteOrigin: string; websiteUrl: string; expiresAt: number }>;
 export type EditorPublishResponse = EditorReadResponse & Readonly<{ outcome: "published" | "already-published" }>;
+
+export function summarizeDraft({ revision, document }: Pick<Draft, "revision" | "document">): DraftSummary {
+  return {
+    draftRevision: revision,
+    productCount: document.products.length,
+    bindingCount: document.bindings.length,
+    hasSavedMapping: document.bindings.some((binding) => document.products.some((product) => product.id === binding.productId)),
+  };
+}
 
 export const documentByteLimit = 128 * 1024;
 const encoder = new TextEncoder();

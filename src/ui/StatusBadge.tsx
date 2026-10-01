@@ -1,12 +1,15 @@
-import { CircleCheck, CircleDashed } from "lucide-react";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { CheckmarkCircle01Icon, CircleIcon } from "@hugeicons/core-free-icons";
+import { Badge } from "@/components/ui/badge";
 
-// Adapted from Spectrum UI Status Badge (Apache-2.0): https://ui.spectrumhq.in/docs/status-badge
 export function StatusBadge({ verified, label }: { verified: boolean; label: string }) {
-  const Icon = verified ? CircleCheck : CircleDashed;
   return (
-    <span className={`merchant-status-badge ${verified ? "merchant-status-badge--verified" : "merchant-status-badge--pending"}`}>
-      <Icon size={14} strokeWidth={2} aria-hidden="true" />
+    <Badge
+      variant="secondary"
+      className={verified ? "bg-success-soft text-success-foreground" : undefined}
+    >
+      <HugeiconsIcon icon={verified ? CheckmarkCircle01Icon : CircleIcon} data-icon="inline-start" strokeWidth={1.75} aria-hidden="true" />
       {label}
-    </span>
+    </Badge>
   );
 }

@@ -233,9 +233,10 @@ function failureReason(error: unknown): string {
   return "connection_lost";
 }
 
-export function createEditorRelay({ onState, onPublished }: {
+export function createEditorRelay({ onState, onPublished, onDraft }: {
   onState: (state: RelayState) => void;
   onPublished?: (revision: number) => void;
+  onDraft?: (draft: Draft, merchant: MerchantView) => void;
 }): EditorRelay {
   let active: Connection | null = null;
 
@@ -393,6 +394,7 @@ export function createEditorRelay({ onState, onPublished }: {
       onState(connection.publication?.kind === "awaiting"
         ? { kind: "publication-requested", revision: connection.publication.draft.revision, document: connection.publication.draft.document }
         : { kind: "connected" });
+      onDraft?.(data.draft, connection.merchant);
     } catch (error) {
       if (alive(connection, generation)) finish(connection, failureReason(error));
     }
@@ -441,6 +443,7 @@ export function createEditorRelay({ onState, onPublished }: {
       }
       authorize(connection, data.expiresAt);
       result(connection, command, generation, data);
+      if ("draft" in data && alive(connection, generation)) onDraft?.(data.draft, connection.merchant);
     } catch (error) {
       if (connection.publication?.request.requestId === command.requestId && generation === connection.generation) connection.publication = null;
       failRequest(connection, command, generation, error);
@@ -574,6 +577,7 @@ export function createEditorRelay({ onState, onPublished }: {
         connection.publication = null;
         result(connection, approved.request, approved.generation, data);
         onState({ kind: "connected" });
+        if (alive(connection, approved.generation)) onDraft?.(data.draft, connection.merchant);
         onPublished?.(data.live.revision);
       } catch (error) {
         if (connection.publication === approved) connection.publication = null;

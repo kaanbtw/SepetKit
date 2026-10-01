@@ -4,7 +4,7 @@ import { createAuth } from "./auth";
 import type { Currency, MerchantResponse, MerchantView } from "./merchant";
 import { handleEditorRequest, livePublication } from "./editor";
 import type { LiveDocumentRow } from "./editor";
-import { canonicalDocument, documentByteLimit, emptyStoreDocument } from "./editor-document";
+import { canonicalDocument, documentByteLimit, emptyStoreDocument, parseStoreDocument, summarizeDraft } from "./editor-document";
 import { signToken, verifyToken } from "./token";
 
 interface Env {
@@ -104,9 +104,9 @@ async function seedTestAccount(request: Request, env: Env): Promise<Response> {
   return new Response("Test account created", { status: 201 });
 }
 
-type MerchantRow = MerchantView & { siteOrigin: string };
+type MerchantRow = MerchantView & { siteOrigin: string; draftDocument: string; draftRevision: number };
 
-const merchantColumns = "id, name, website_url AS websiteUrl, site_origin AS siteOrigin, currency, last_seen_at AS lastSeenAt, verified_at AS verifiedAt, status, published_at AS publishedAt, site_revision AS siteRevision";
+const merchantColumns = "id, name, website_url AS websiteUrl, site_origin AS siteOrigin, currency, last_seen_at AS lastSeenAt, verified_at AS verifiedAt, status, published_at AS publishedAt, site_revision AS siteRevision, draft_document AS draftDocument, draft_revision AS draftRevision";
 const merchantIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const previewLifetimeMs = 30 * 60 * 1000;
 
@@ -207,12 +207,16 @@ function merchantView(row: MerchantRow): MerchantView {
   return { id, name, websiteUrl, currency, lastSeenAt, verifiedAt, status, publishedAt, siteRevision };
 }
 
+function merchantDraftSummary(row: MerchantRow) {
+  return summarizeDraft({ revision: row.draftRevision, document: parseStoreDocument(JSON.parse(row.draftDocument)) });
+}
+
 async function merchantResponse(row: MerchantRow | null, env: Env): Promise<Response> {
   const merchant = row ? merchantView(row) : null;
   const embedCode = row
     ? `<script src="${new URL("/embed.js", env.AUTH_ORIGIN).href}" data-sepet-merchant="${row.id}" data-sepet-token="${await embedToken(row.id, row.siteOrigin, env.BETTER_AUTH_SECRET)}" defer></script>`
     : null;
-  return Response.json({ merchant, embedCode } satisfies MerchantResponse, { headers: { "Cache-Control": "no-store" } });
+  return Response.json({ merchant, embedCode, draftSummary: row ? merchantDraftSummary(row) : null } satisfies MerchantResponse, { headers: { "Cache-Control": "no-store" } });
 }
 
 async function merchantForOwner(env: Env, ownerId: string): Promise<MerchantRow | null> {
@@ -248,6 +252,7 @@ async function handleMerchant(request: Request, env: Env, url: URL): Promise<Res
     if (!row) return new Response("Merchant not found", { status: 404 });
     return Response.json({
       merchant: merchantView(row),
+      draftSummary: merchantDraftSummary(row),
       verified: verified && row.siteRevision === existing.siteRevision && row.verifiedAt === now,
     }, { headers: { "Cache-Control": "no-store" } });
   }

@@ -9,6 +9,7 @@
     "noEmit": true,
     "skipLibCheck": true,
     "allowImportingTsExtensions": true,
+    "paths": { "@/*": ["./src/*"] },
     "types": ["vite/client", "bun"]
   },
   "include": ["src", "vite.config.ts", "alchemy.run.ts"]

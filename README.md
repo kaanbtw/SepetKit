@@ -14,13 +14,33 @@ bun run dev
 
 `bun run typecheck` ve `bun run build` kaynakları kontrol eder. Veritabanı şeması değişince `bun run db:generate` ile yeni SQL migration dosyasını üretin. Geçerli şema `src/db/schema.ts` dosyasındadır.
 
+## Arayüz
+
+Giriş, kayıt, mağaza paneli, gömülü editör ve sepet Inter fontunu Regular 400 ve Medium 500 ağırlıklarıyla kullanır. Font zinciri `Inter, "Inter Fallback", ui-sans-serif, system-ui, sans-serif` şeklindedir. Düğmeler Medium 500, 16 px yazı boyutu, 20 px satır yüksekliği ve normal harf aralığı kullanır. Renk rolleri [HeroUI](https://heroui.com/) paletini izler: açık temada sayfa `#F5F5F5`, yüzey ve alanlar beyaz, ana metin `#18181B`, ikincil düğmeler `#EBEBEC`; koyu temada sayfa `#060607`, yüzey ve alanlar `#18181B`, ana metin `#FCFCFC`, ikincil düğmeler `#27272A`. Ana eylemler iki temada da `#0485F7` kullanır; başarı ve hata durumları kendi semantik renklerini kullanır. Açık tema alanlarında hafif gölge, koyu tema alanlarında gölgesiz yüzey kullanılır. Kontrol, yüzey, rozet ve gezinme köşeleri ortak tokenlardan gelir. Adımlar masaüstünde yatay, 640 px ve altında dikey yerleşir. Kısa giriş ve kontrol geçişleri `prefers-reduced-motion` tercihinde kapanır.
+
+`src/components/ui/` içindeki Button, Input, NativeSelect, Skeleton, Badge, Field, Label, Separator ve Tabs, resmi [shadcn/ui](https://ui.shadcn.com/) registry’sinden shadcn CLI 4.21.0 ile alınmış `new-york` / Radix bileşenleridir. Stilleri Tailwind CSS 4 ve ortak tema tokenları yönetir. Kurulum, kontrollü ve manuel aktivasyonlu Tabs kullanır; ok tuşları odağı taşır, Enter veya Space adımı açar. Tamamlanma rozetleri seçili adımdan değil, kaydedilmiş mağaza ve bağlantı durumundan türetilir. Düğmeler bekleme sırasında devre dışı kalır ve `aria-busy` durumunu bildirir. İkonlar [Hugeicons](https://hugeicons.com/) paketlerinden gelir.
+
+Onboarding paneli, adım çubuğu ve seçili adım arka plan dolgusu veya gölge kullanmaz; doğrudan sayfa üzerinde yerleşir.
+
+Bileşen kaynakları projede tutulur; çalışma sırasında registry’ye istek yapılmaz. `Button`, standart `default`, `outline`, `ghost`, `link`, `secondary` ve `destructive` varyantlarını kullanır. Bağlantı düğmeleri `Button asChild` ile gerçek `<a>` kalır. Form kontrolleri ve ana eylemler en az 44 px yüksekliğindedir. Gömülü script host siteye React eklemez; aynı tipografi ve renk rollerini yalnızca Sepet’in shadow DOM’unda ve kendi eklediği düğmelerde uygular. Mağazanın mevcut tipografisini değiştirmez.
+
+Paneldeki input odak çizgisi 220 ms `ease-out` ile accent rengine geçer ve odak çıkınca şeffaflaşır. `prefers-reduced-motion: reduce` durumunda geçiş anlıktır.
+
+Inter Latin ve Latin-ext WOFF2 dosyaları `public/fonts/` altında Sepet’in kendi kaynağından sunulur; lisans `public/fonts/LICENSE` dosyasındadır. `public/_headers`, `/fonts/*` için cross-origin erişim sağlar. Gömülü arayüz aynı Inter font zincirini kullanır.
+
+`src/theme.tsx`, **Görünüm** seçimini yönetir. Varsayılan **Sistem**, işletim sisteminin açık/koyu tercihini izler. **Açık** ve **Koyu** seçimleri sistemi geçersiz kılar. Tercih `sepet-theme` anahtarıyla tarayıcıda saklanır ve sekmeler arasında güncellenir. `index.html`, ilk çizimden önce temayı uygular. Gömülü editör ve sepette de görünüm seçimi vardır; farklı site kaynakları kendi tarayıcı tercihini saklar.
+
+Kayıt tamamlanınca oturum açılır ve `/register` sayfasındaki auth yerleşimi korunur. Sağdaki kayıt formunun yerini **Mağaza bilgileri → Siteye bağla** kurulumu alır. İlk adımda mağaza adı, website adresi ve para birimi alınır. Mağaza bilgileri kaydedilmeden bağlantı adımı açılmaz. Script bağlantısı doğrulanınca `/` ana sayfasındaki **Genel bakış** açılır; ürün, düğme eşlemesi veya yayın gerekmez. Ürün ekleme, düzenleme, düğme eşleştirme ve yayına alma yalnızca dashboard’da yapılır. Yarım kalan kurulum yenileme ve yeniden girişte `/register` üzerinde devam eder; kurulumu tamamlanmış kullanıcı ana sayfaya yönlendirilir.
+
+Genel bakış, kayıtlı ürün ve düğme sayılarını, ürün yönetimi, panel görünümü ve isteğe bağlı yayın kontrollerini gösterir. Ödeme, checkout veya ülke kurulumu yoktur. Kurulum ilerlemesi mevcut mağaza ve bağlantı doğrulamasından türetilir. Ayrı bir tamamlanma alanı veya migration kullanılmaz. Ürünleri ya da son eşleştirmeyi kaldırmak kurulumu yeniden açmaz. Site kaynağı değişince kaydetmeden önce uyarı gösterilir. Kayıt sonrası yeni kodla bağlantı adımına dönülür.
+
 ## Mağazayı bağlama
 
 Kayıttan sonra mağaza adını, web sitesi adresini ve TRY, USD veya EUR para birimini seçin. Sayfanın verdiği `<script>` etiketini mağaza HTML'inde kapanış `</body>` etiketinden önce ekleyin. Yeni mağaza `draft` durumundadır. Script arka planda Sepet'e çalışma sinyali gönderir; normal ziyaretçiye sepet arayüzü göstermez. **Bağlantıyı test et** son iki dakikadaki sinyali kontrol eder. Önce mağaza sayfasını açın veya yenileyin. Bağlantıyı doğrulamak mağazayı yayına almaz.
 
 **Önizleme bağlantısı oluştur**, kayıtlı site adresine mağazaya özel bir `commerce_preview` token'ı ekler. Bağlantı 30 dakika geçerlidir; bağlantıya sahip herkes mevcut yayın sürümünü görebilir. İlk ürün yayını öncesinde bu sürüm boş sepettir. Özel ürün ve buton taslağı bu bağlantıyla paylaşılmaz. Yalnızca güvendiğiniz kişilerle paylaşın. Script token'ı adres çubuğundan kaldırır ve süre dolunca önizleme arayüzünü kapatır. Geçersiz veya süresi dolmuş token, mağaza yayında olsa bile sepeti açmaz. Önizleme oluşturmak yayın durumunu değiştirmez.
 
-Kurulumu doğruladıktan sonra **Yayına al** düğmesi mağazayı `live` durumuna geçirir; ürün taslağını yayınlamaz. Sayfayı açan veya yenileyen normal ziyaretçiler mevcut yayın sürümünü görür. Tekrarlanan kurulum yayını ilk yayın zamanını değiştirmez. Ürün taslağı aşağıdaki **Publish Changes** akışıyla ayrıca yayınlanır. Site origin'i değişirse kurulum doğrulaması sıfırlanır, mağaza yeniden taslak olur ve eski önizleme/editör oturumları geçersiz kalır. Özel ürün kataloğu korunur, buton eşlemeleri ve canlı yapılandırma sıfırlanır. Eski origin'e dönmek önceki yayını geri getirmez.
+Yayın kontrolleri kurulum bittikten sonra kullanılabilir; yönetim ekranına geçiş için yayın zorunlu değildir. **Mağaza ayarları → Yayına al** düğmesi yalnızca mağazayı `live` durumuna geçirir, ürün taslağını yayınlamaz. Sayfayı açan veya yenileyen normal ziyaretçiler mevcut yayın sürümünü görür. Tekrarlanan kurulum yayını ilk yayın zamanını değiştirmez. Ürün ve düğme taslağı aşağıdaki **Publish Changes** akışıyla ayrıca yayınlanır; onay genel bakış açıkken de görünür. Site origin'i değişirse kurulum doğrulaması sıfırlanır, mağaza yeniden taslak olur ve eski önizleme/editör oturumları geçersiz kalır. Özel ürün kataloğu korunur, buton eşlemeleri ve canlı yapılandırma sıfırlanır. Eski origin'e dönmek önceki yayını geri getirmez.
 
 Yerel deneme için site adresi olarak `http://127.0.0.1:8790/` girin. Verilen kodun `data-sepet-merchant` kimliğini ve `data-sepet-token` değerini kullanarak ayrı terminalde `bun run scripts/demo-merchant.ts <mağaza-kimliği> <data-sepet-token>` çalıştırın. **Siteyi aç** düğmesi bu örnek sayfayı açar. Yerel HTTP adresleri yalnızca geliştirme ortamında kabul edilir; canlı mağaza adresi HTTPS olmalıdır.
 
@@ -45,6 +65,11 @@ Editör açık bir `window.opener` bağlantısı gerektirir. Tarayıcı popup iz
 Eşlemeler tam `pathname` ve tekil CSS seçicisine bağlıdır; sorgu ve hash ürün varyantı ayırmaz. Benzersiz bir HTML `id` tercih edin. Yapısal seçiciler DOM değişince bozulabilir. Eksik, belirsiz, iç içe etkileşimli veya güvenli olmayan hedefler çalıştırılmaz. iframe ve gölge DOM içindeki öğeler desteklenmez. Eşlemelerde kullanılan ürün silinmeden önce eşlemeleri kaldırılmalıdır. Sepet ürünleri, 1–99 adet ve toplam tutarı gösterir; sayfa belleğinde tutulur ve tam sayfa yenilemesinde sıfırlanır. Ödeme veya sipariş oluşturmaz.
 
 Mağaza adı ve para birimi ayarları yalnızca taslağın metadata'sını değiştirir; canlı sürüm **Publish Changes** yapılana kadar korunur. Para birimi değiştirmek fiyatları dönüştürmez, mevcut kuruş değerlerinin birimini değiştirir. Yayından önce fiyatları kontrol edin. `0004_secret_cobalt_man.sql` mevcut mağazalara adları ve para birimleriyle boş ürün/eşleme snapshot'ları ekler; kurulum yayın durumunu değiştirmez.
+
+Dashboard butonları, metin inputları ve kurulum adımı göstergeleri kenarlıksızdır; buton ve inputlarda klavye odağı görünür bir outline ile korunur.
+Arayüzün temel yazı boyutu 15px, ana başlıkları 28px'tir. Form butonları en az 48px, input ve seçim alanları en az 44px yüksekliğindedir; kurulum göstergeleri 40px'tir. Mobilde adımlar tek sütuna geçer.
+Vurgu rengi açık ve koyu temada `#C6FF00`, vurgu üzerindeki metin rengi `#18181b` olarak kullanılır.
+Giriş ve kayıt ekranlarındaki auth kartları şeffaf, kenarlıksız ve gölgesizdir.
 
 Yerel Worker çalışırken `bun run scripts/check-editor.ts` gerçek D1 üzerinde sahip/oturum kontrolünü, doğru imzalı süresi geçmiş token'ları, taslak/yayın ayrımını, eşzamanlı kayıt çakışmasını, yayın tekrarını, eski revizyonla geri alma engelini, origin değişimini ve çıkış sonrası iptali doğrular. Komut yalnızca `http://127.0.0.1:8787` adresini kullanır, rastgele test hesapları ve mağazalar oluşturur ve imza sınırlarını denemek için yerel `.dev.vars` secret'ını okur. Secret veya şifre yazdırmaz.
 
