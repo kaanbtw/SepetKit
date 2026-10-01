@@ -70,39 +70,6 @@
     if (action) node.addEventListener("click", action);
     return node;
   }
-  const themeValue = (value) => value === "light" || value === "dark" ? value : "system";
-  let themePreference = "system";
-  try { themePreference = themeValue(localStorage.getItem("sepet-theme")); } catch {}
-  function updateTheme() {
-    for (const host of document.body.children) {
-      if (!owned.has(host) || !host.shadowRoot) continue;
-      host.dataset.theme = themePreference;
-      for (const select of host.shadowRoot.querySelectorAll("[data-sepet-theme]")) select.value = themePreference;
-    }
-  }
-  window.addEventListener("storage", (event) => {
-    if (event.key !== "sepet-theme" && event.key !== null) return;
-    themePreference = themeValue(event.newValue);
-    updateTheme();
-  });
-  function themeControl() {
-    const label = element("label", "Görünüm", "theme-control");
-    const select = element("select");
-    select.dataset.sepetTheme = "";
-    for (const [value, text] of [["system", "Sistem"], ["light", "Açık"], ["dark", "Koyu"]]) {
-      const option = element("option", text);
-      option.value = value;
-      select.append(option);
-    }
-    select.value = themePreference;
-    select.addEventListener("change", () => {
-      themePreference = themeValue(select.value);
-      try { localStorage.setItem("sepet-theme", themePreference); } catch {}
-      updateTheme();
-    });
-    label.append(select);
-    return label;
-  }
   function ensureFonts() {
     if (document.head.querySelector("style[data-sepet-fonts]")) return;
     const style = element("style");
@@ -123,9 +90,7 @@
     document.head.append(style);
   }
   const uiStyle = `
-    :host { --radius-control:12px; --radius-surface:20px; --radius-badge:6px; --ink:#18181b; --strong:#18181b; --muted:#71717a; --paper:#ffffff; --default:#ebebec; --hover:color-mix(in oklab,var(--default) 96%,var(--strong) 4%); --line:#dedee0; --control-line:transparent; --field:#ffffff; --field-hover:color-mix(in oklab,var(--field) 90%,var(--ink) 2%); --field-shadow:0 2px 4px rgb(24 24 27 / 4%),0 1px 2px rgb(24 24 27 / 6%),0 0 1px rgb(24 24 27 / 6%); --accent:#0485f7; --primary:#0485f7; --primary-ink:#fcfcfc; --primary-hover:color-mix(in oklab,var(--primary) 90%,var(--primary-ink) 10%); --danger:#ff383c; --error:color-mix(in oklab,var(--danger) 70%,var(--ink) 40%); color-scheme:light; font-family:"Inter","Inter Fallback",ui-sans-serif,system-ui,sans-serif; font-size:13px; font-weight:400; font-synthesis:none; color:var(--ink); line-height:1.5; -webkit-font-smoothing:antialiased; }
-    :host([data-theme="dark"]) { --ink:#fcfcfc; --strong:#fcfcfc; --muted:#9f9fa9; --paper:#18181b; --default:#27272a; --line:#28282c; --field:#18181b; --field-shadow:none; --danger:#db3b3e; --error:color-mix(in oklab,var(--danger) 80%,var(--ink) 30%); color-scheme:dark; }
-    @media(prefers-color-scheme:dark) { :host([data-theme="system"]) { --ink:#fcfcfc; --strong:#fcfcfc; --muted:#9f9fa9; --paper:#18181b; --default:#27272a; --line:#28282c; --field:#18181b; --field-shadow:none; --danger:#db3b3e; --error:color-mix(in oklab,var(--danger) 80%,var(--ink) 30%); color-scheme:dark; } }
+    :host { --radius-control:12px; --radius-surface:20px; --radius-badge:6px; --ink:#fcfcfc; --strong:#fcfcfc; --muted:#9f9fa9; --paper:#18181b; --default:#27272a; --hover:color-mix(in oklab,var(--default) 96%,var(--strong) 4%); --line:#28282c; --control-line:transparent; --field:#18181b; --field-hover:color-mix(in oklab,var(--field) 90%,var(--ink) 2%); --field-shadow:none; --accent:#0485f7; --primary:#0485f7; --primary-ink:#fcfcfc; --primary-hover:color-mix(in oklab,var(--primary) 90%,var(--primary-ink) 10%); --danger:#db3b3e; --error:color-mix(in oklab,var(--danger) 80%,var(--ink) 30%); color-scheme:dark; font-family:"Inter","Inter Fallback",ui-sans-serif,system-ui,sans-serif; font-size:13px; font-weight:400; font-synthesis:none; color:var(--ink); line-height:1.5; -webkit-font-smoothing:antialiased; }
     *,*::before,*::after { box-sizing:border-box; font-family:"Inter","Inter Fallback",ui-sans-serif,system-ui,sans-serif; font-size:inherit; font-weight:400; font-synthesis:none; } [hidden] { display:none!important; }
     button,input,select { font:400 13px/1.5 "Inter","Inter Fallback",ui-sans-serif,system-ui,sans-serif; min-height:44px; max-width:100%; border:1px solid var(--control-line); border-radius:var(--radius-control); color:var(--ink); background:var(--field); padding:10px 12px; }
     input,select { box-shadow:var(--field-shadow); } input:hover,select:hover { background:var(--field-hover); }
@@ -137,14 +102,13 @@
     .small { color:var(--muted); font-size:12px; } .status { color:var(--ink); } .primary { border-color:var(--primary); background:var(--primary); color:var(--primary-ink); } .primary:hover { background:var(--primary-hover); }
     label { display:grid; gap:8px; margin:14px 0; } input,select { width:100%; min-width:0; }
     fieldset { border:0; margin:0; padding:0; min-width:0; } .entry { padding:14px 0; border-top:1px solid var(--line); }
-    .entry strong { display:block; margin-bottom:5px; } .error { color:var(--error); } .notice { border-left:2px solid var(--accent); padding-left:12px; } .theme-control { color:var(--muted); margin:0 0 16px; font-size:12px; }
+    .entry strong { display:block; margin-bottom:5px; } .error { color:var(--error); } .notice { border-left:2px solid var(--accent); padding-left:12px; }
     @media(prefers-reduced-motion:reduce) { button { transition:none; } button:active:not(:disabled) { transform:none; } }
   `;
   function shadowHost(css) {
     ensureFonts();
     const host = element("div");
     owned.add(host);
-    host.dataset.theme = themePreference;
     host.style.cssText = css;
     const root = host.attachShadow({ mode: "open" });
     root.append(element("style", uiStyle));
@@ -218,7 +182,7 @@
     const total = element("p", undefined, "status");
     const announcement = element("p", undefined, "small");
     announcement.setAttribute("aria-live", "polite");
-    panel.append(head, themeControl(), lines, total, element("p", "Sepet bu sayfa belleğinde tutulur; ödeme alınmaz.", "small"));
+    panel.append(head, lines, total, element("p", "Sepet bu sayfa belleğinde tutulur; ödeme alınmaz.", "small"));
     if (notice) root.append(element("p", notice, "box small"));
     root.append(css, panel, launcher, announcement);
     const products = new Map(doc.products.map((product) => [product.id, product]));
@@ -605,7 +569,7 @@
     reload.hidden = true;
     controls.append(save, publish, reload);
     body.append(element("h3", "Ürünler"), productForm, productList, element("h3", "Sepete ekleme noktaları"), selectLabel, button("Mevcut butonu seç", () => pick("existing")), placementLabel, labelLabel, button("Yeni buton için yer seç", () => pick("inserted")), bindings, issues);
-    panel.append(element("p", "SEPET / ÖZEL TASLAK", "summary"), title, themeControl(), element("p", "Değişiklikler sadece bu pencerede görünür. Yayın için kontrol panelindeki açık onay gerekir.", "small"), status, message, body, controls, element("p", "Eşlemeler tam sayfa yoluna bağlıdır; sorgu ve hash ayrılmaz. iframe, gölge DOM ve iç içe etkileşimli hedefler desteklenmez. Kaydedilmemiş değişiklikler yeniden yüklemede kaybolur.", "small"), button("Düzenleyiciden çık", () => stopEditor("", true)));
+    panel.append(element("p", "SEPET / ÖZEL TASLAK", "summary"), title, element("p", "Değişiklikler sadece bu pencerede görünür. Yayın için kontrol panelindeki açık onay gerekir.", "small"), status, message, body, controls, element("p", "Eşlemeler tam sayfa yoluna bağlıdır; sorgu ve hash ayrılmaz. iframe, gölge DOM ve iç içe etkileşimli hedefler desteklenmez. Kaydedilmemiş değişiklikler yeniden yüklemede kaybolur.", "small"), button("Düzenleyiciden çık", () => stopEditor("", true)));
     root.append(panel, pickerToolbar);
     const errorMessages = {
       publication_cancelled: "Yayınlama iptal edildi. Kaydedilmiş taslağınız korunur.",

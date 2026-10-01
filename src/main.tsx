@@ -3,19 +3,18 @@ import type { FormEvent, PropsWithChildren } from "react";
 import { createRoot } from "react-dom/client";
 import { authClient } from "./auth-client";
 import { StatusBadge } from "./ui/StatusBadge";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ThemeControl, ThemeProvider } from "./theme";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import { ArrowUpRight01Icon, Copy01Icon, Link02Icon, Loading03Icon, PencilEdit01Icon, Store01Icon, Tick01Icon } from "@hugeicons/core-free-icons";
 import type { Currency, MerchantResponse, MerchantView, PreviewResponse } from "./merchant";
 import { createEditorRelay, type EditorRelay, type RelayState } from "./editor-relay";
 import { summarizeDraft, type DraftSummary } from "./editor-document";
+import PatternWaves from "./components/PatternWaves/PatternWaves";
 import "./style.css";
 
 type AuthPage = "login" | "register";
@@ -140,14 +139,10 @@ function AuthLayout({ children, labelledBy }: PropsWithChildren<{ labelledBy?: s
     <main className="auth-shell">
       <div className="auth-layout">
         <aside className="auth-intro">
-          <a href="/login" className="merchant-brand" aria-label="Sepet ana sayfa">sepet<span>.</span></a>
-          <div>
-            <p className="auth-kicker">MEVCUT SİTEN. KENDİ MAĞAZAN.</p>
-            <h2>Siteni değiştirme.<br />Satışa yer aç.</h2>
-            <p className="auth-description">Ürünlerini tanımla, sitendeki düğmelere bağla ve ziyaretçilerin için bir sepet ekle. Her şey kendi sitende kalır.</p>
+          <div className="auth-pattern" aria-hidden="true">
+            <PatternWaves preset="silk" color={getComputedStyle(document.documentElement).getPropertyValue("--merchant-accent").trim()} backgroundColor="transparent" fade="edges" interactive={false} opacity={0.35} />
           </div>
-          <ThemeControl />
-          <p className="auth-note">Sepet / Mağaza yönetimi</p>
+          <a href="/login" className="merchant-brand" aria-label="Sepet ana sayfa">sepet<span>.</span></a>
         </aside>
         <section className="auth-card" aria-labelledby={labelledBy}>{children}</section>
       </div>
@@ -205,10 +200,10 @@ function AuthForm({
 
   return (
     <AuthLayout labelledBy="auth-title">
-          <header className="merchant-section-heading">
-            <p className="auth-kicker">{isRegister ? "SEPET’E BAŞLA" : "MAĞAZANA DÖN"}</p>
-            <h1 id="auth-title">{isRegister ? "Hesap oluştur" : "Giriş yap"}</h1>
-            <p>{isRegister ? "Mağazanı kurmak için bir kullanıcı adı ve şifre belirle." : "Mağazanı yönetmek için hesabına giriş yap."}</p>
+          <header className={isRegister ? "merchant-section-heading auth-register-heading" : "merchant-section-heading"}>
+            {isRegister ? <img className="auth-basket" src="/basket.png" alt="" width={96} height={96} /> : <p className="auth-kicker">MAĞAZANA DÖN</p>}
+            <h1 id="auth-title">{isRegister ? "Sepet’e Hoş Geldin" : "Giriş yap"}</h1>
+            <p>{isRegister ? "Başlamak için bilgilerini gir." : "Mağazanı yönetmek için hesabına giriş yap."}</p>
           </header>
           <form onSubmit={submit} className="merchant-form">
             <fieldset disabled={pending}>
@@ -245,12 +240,16 @@ function AuthForm({
 function MerchantForm({
   merchant,
   disabled,
+  allowCurrencyChange,
+  onboarding,
   onSaved,
   onCancel,
   onPendingChange,
 }: {
   merchant: MerchantView | null;
   disabled: boolean;
+  allowCurrencyChange: boolean;
+  onboarding: boolean;
   onSaved: (data: MerchantResponse) => void;
   onCancel?: () => void;
   onPendingChange: (pending: boolean) => void;
@@ -276,7 +275,7 @@ function MerchantForm({
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), websiteUrl: websiteUrl.trim(), currency }),
+        body: JSON.stringify({ name: name.trim(), websiteUrl: websiteUrl.trim(), currency: allowCurrencyChange ? currency : merchant?.currency ?? "TRY" }),
       });
       if (!response.ok) {
         setError(response.status === 400
@@ -298,7 +297,7 @@ function MerchantForm({
       <div className="merchant-section-heading">
         <span className="merchant-eyebrow">Mağaza bilgileri</span>
         <h2 id="store-title">{merchant ? "Mağazanı düzenle" : "Önce mağazanı tanıyalım."}</h2>
-        <p>Sepet’i kullanacağın siteyi ve müşterilerine göstereceğin para birimini belirle.</p>
+        <p>{allowCurrencyChange ? "Sepet’i kullanacağın siteyi ve müşterilerine göstereceğin para birimini belirle." : "Mağaza adını ve Sepet’i kullanacağın siteyi belirle."}</p>
       </div>
       <form className="merchant-form" onSubmit={save}>
         <fieldset disabled={pending || disabled}>
@@ -316,16 +315,16 @@ function MerchantForm({
             <FieldDescription id="merchant-website-hint">Kodun çalışacağı sitenin tam adresini yazın.</FieldDescription>
             {changesOrigin && <p role="status">Site adresinin kaynağı değişiyor. Kaydedince bağlantı doğrulaması ve yayın durumu sıfırlanır. Ürünler korunur; düğme eşlemelerini yeni sitede yeniden yapmanız gerekir.</p>}
           </Field>
-          <Field className="merchant-field gap-2" data-disabled={pending}>
+          {allowCurrencyChange && <Field className="merchant-field gap-2" data-disabled={pending}>
             <FieldLabel htmlFor="merchant-currency">Para birimi</FieldLabel>
             <NativeSelect className="min-h-11" id="merchant-currency" name="currency" value={currency}
               onChange={(event) => setCurrency(event.target.value === "USD" ? "USD" : event.target.value === "EUR" ? "EUR" : "TRY")}><NativeSelectOption value="TRY">Türk lirası · TRY</NativeSelectOption>
             <NativeSelectOption value="USD">ABD doları · USD</NativeSelectOption>
             <NativeSelectOption value="EUR">Euro · EUR</NativeSelectOption></NativeSelect>
-          </Field>
+          </Field>}
           {error && <p role="alert" className="merchant-error">{error}</p>}
           <div className="merchant-actions">
-            <Button type="submit" disabled={pending} aria-busy={pending} variant="default" className="merchant-button">{pending && <HugeiconsIcon icon={Loading03Icon} data-icon="inline-start" className="animate-spin" aria-hidden="true" />}{pending ? "Kaydediliyor…" : merchant ? "Değişiklikleri kaydet" : "Mağazayı kaydet ve devam et"}</Button>
+            <Button type="submit" disabled={pending} aria-busy={pending} variant="default" className="merchant-button">{pending && <HugeiconsIcon icon={Loading03Icon} data-icon="inline-start" className="animate-spin" aria-hidden="true" />}{pending ? "Kaydediliyor…" : onboarding ? "Devam et" : "Değişiklikleri kaydet"}</Button>
             {onCancel && <Button type="button" onClick={onCancel} variant="ghost" className="merchant-button">Vazgeç</Button>}
           </div>
           </FieldGroup>
@@ -439,8 +438,6 @@ function Home({ username, route }: { username: string; route: "register" | "home
   const [refreshError, setRefreshError] = useState(false);
   const [selection, setSelection] = useState<PanelSelection>(null);
   const [formPending, setFormPending] = useState(false);
-  const [stepperOrientation, setStepperOrientation] = useState<"horizontal" | "vertical">(() =>
-    window.matchMedia("(max-width: 640px)").matches ? "vertical" : "horizontal");
   const [verification, setVerification] = useState<Verification>("idle");
   const [preview, setPreview] = useState<PreviewState>({ kind: "idle" });
   const [publication, setPublication] = useState<PublicationState>({ kind: "idle" });
@@ -485,12 +482,6 @@ function Home({ username, route }: { username: string; route: "register" | "home
     if (redirecting) window.location.replace(management ? "/" : "/register");
   }, [management, redirecting]);
 
-  useEffect(() => {
-    const media = window.matchMedia("(max-width: 640px)");
-    const update = () => setStepperOrientation(media.matches ? "vertical" : "horizontal");
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, []);
 
   useEffect(() => {
     editorRelay.stop();
@@ -690,8 +681,10 @@ function Home({ username, route }: { username: string; route: "register" | "home
   const detailsPanel = state.kind === "ready" && (
     <MerchantForm key={`${merchant?.id ?? "new"}:${merchant?.siteRevision ?? 0}`} merchant={merchant}
       disabled={actionsDisabled}
+      allowCurrencyChange={management}
+      onboarding={!management}
       onPendingChange={setFormPending}
-      onCancel={merchant ? () => selectPanel(management ? "dashboard" : "connection") : undefined}
+      onCancel={management && merchant ? () => selectPanel("dashboard") : undefined}
       onSaved={(data) => {
         editorRelay.stop();
         merchantMutations.current += 1;
@@ -853,33 +846,22 @@ function Home({ username, route }: { username: string; route: "register" | "home
 
   if (route === "register" || redirecting) {
     return (
-      <AuthLayout labelledBy={state.kind === "ready" && !redirecting ? "setup-title" : undefined}>
+      <AuthLayout>
         {state.kind === "loading" || redirecting ? loadingPanel : state.kind === "error" ? errorPanel : <>
           {refreshMessage}
-          <header className="merchant-onboarding-heading">
-            <p className="auth-kicker">SEPET / KURULUM</p>
-            <h1 id="setup-title">Mağazanı hazırla.</h1>
-            <p>Mağaza bilgilerini kaydet ve siteni bağla. Sonra dashboard’da ürünlerini yönetebilirsin.</p>
-          </header>
-          <Tabs value={panel} orientation={stepperOrientation} activationMode="manual"
+          <Tabs value={panel} orientation="horizontal" activationMode="manual"
             onValueChange={(value) => { const next = onboardingSteps.find((step) => step.panel === value); if (next) selectPanel(next.panel); }}
             className="merchant-stepper flex-col">
-            <TabsList className="merchant-stepper-nav" aria-label="Kurulum adımları">
+            <TabsList className="merchant-stepper-nav" data-progress={currentStep > 1 ? "filled" : "empty"} aria-label="Kurulum adımları">
               {onboardingSteps.map((step, index) => {
                 const completed = index === 0 ? merchant !== null : merchant?.verifiedAt != null;
                 const current = currentStep === index + 1;
                 return <TabsTrigger key={step.panel} value={step.panel} className="merchant-step"
                   disabled={actionsDisabled || (index === 1 && !merchant)} aria-current={current ? "step" : undefined}>
                   <span className="merchant-step-indicator" data-state={current ? "active" : completed ? "completed" : "inactive"}>
-                    <HugeiconsIcon icon={completed ? Tick01Icon : step.icon} size={20} strokeWidth={completed ? 2 : 1.75} aria-hidden="true" />
+                    <HugeiconsIcon icon={step.icon} size={20} strokeWidth={1.75} aria-hidden="true" />
                   </span>
-                  <span className="merchant-stepper-details">
-                    <span className="merchant-stepper-number">Adım {index + 1}</span>
-                    <span className="merchant-step-title">{step.title}</span>
-                    <Badge variant="secondary" className={completed ? "bg-success-soft text-success-foreground" : undefined}>
-                      {completed ? index === 0 ? "Kaydedildi" : "Doğrulandı" : current ? "Devam ediyor" : "Bekliyor"}
-                    </Badge>
-                  </span>
+                  <span className="merchant-step-title">{step.title}</span>
                 </TabsTrigger>;
               })}
             </TabsList>
@@ -887,12 +869,10 @@ function Home({ username, route }: { username: string; route: "register" | "home
               <TabsContent className="merchant-step-content" value="details">{detailsPanel}</TabsContent>
               <TabsContent className="merchant-step-content" value="connection">{merchant ? connectionPanel : missingPanel}</TabsContent>
             </div>
-            <nav className="merchant-navigation" aria-label="Kurulumda ilerle">
-              <Button variant="outline" disabled={actionsDisabled || currentStep === 1}
+            {currentStep > 1 && <nav className="merchant-navigation" aria-label="Kurulumda ilerle">
+              <Button variant="outline" disabled={actionsDisabled}
                 onClick={() => { const previous = onboardingSteps[currentStep - 2]; if (previous) selectPanel(previous.panel); }}>Geri</Button>
-              {currentStep < onboardingSteps.length && <Button variant="outline" disabled={actionsDisabled || !merchant}
-                onClick={() => { const next = onboardingSteps[currentStep]; if (next) selectPanel(next.panel); }}>Devam et</Button>}
-            </nav>
+            </nav>}
           </Tabs>
         </>}
         {logoutError && <p role="alert" className="merchant-error">{logoutError}</p>}
@@ -907,7 +887,6 @@ function Home({ username, route }: { username: string; route: "register" | "home
         <header className="merchant-topbar">
           <a href="/" className="merchant-brand" aria-label="Sepet ana sayfa">sepet<span>.</span></a>
           <div className="merchant-account">
-            <ThemeControl />
             <span>{username}</span>
             {logoutButton}
           </div>
@@ -938,10 +917,6 @@ function Home({ username, route }: { username: string; route: "register" | "home
                   <li className="flex flex-wrap items-center justify-between gap-4 py-5">
                     <div><h3>Ürünler ve düğmeler</h3><p>{draftSummary?.hasSavedMapping ? "Ürün ve düğme eşleştirmen kayıtlı." : "Bir ürün ekleyip sitendeki bir düğmeye bağla."}</p></div>
                     <Button variant="outline" disabled={actionsDisabled} onClick={() => selectPanel("editor")}>Ürünleri yönet</Button>
-                  </li>
-                  <li className="flex flex-wrap items-center justify-between gap-4 py-5">
-                    <div><h3>Panel görünümü</h3><p>Bu panel için sistem, açık veya koyu görünümü seç.</p></div>
-                    <ThemeControl />
                   </li>
                   <li className="flex flex-wrap items-center justify-between gap-4 py-5">
                     <div><h3>{live ? "Yayınını güncelle" : "Hazır olduğunda yayınla"}</h3><p>Site editöründe Publish Changes ile kayıtlı sürümü seç, ardından bu panelde onayla.</p></div>
@@ -997,4 +972,4 @@ function App() {
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Root element not found");
-createRoot(root).render(<ThemeProvider><App /></ThemeProvider>);
+createRoot(root).render(<App />);
