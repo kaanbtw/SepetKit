@@ -16,7 +16,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
       const body: unknown = await response.json();
       if (body && typeof body === "object" && "error" in body && typeof body.error === "string" && /^[a-z_]{1,80}$/.test(body.error)) code = body.error;
     } catch {}
-    throw new ApiError(response.status, response.status === 409 ? "Bilgiler başka bir oturumda değişti. Girdileriniz korundu; güncel bilgileri yükleyin." : response.status === 401 ? "Oturumunuz sona erdi. Yeniden giriş yapın." : response.status === 403 ? "Bu mağazada işlem yapma yetkiniz yok." : response.status === 400 ? "Girdiğiniz bilgileri kontrol edin." : "İşlem tamamlanamadı. Bağlantınızı kontrol edip tekrar deneyin.", code);
+    throw new ApiError(response.status, code === "live_payments_disabled" ? "Bu geliştirme ortamında yalnızca test ödemesi yapılabilir. Mağazanın ödeme modunu Test olarak kaydedin." : response.status === 409 ? "Bilgiler başka bir oturumda değişti. Girdileriniz korundu; güncel bilgileri yükleyin." : response.status === 401 ? "Oturumunuz sona erdi. Yeniden giriş yapın." : response.status === 403 ? "Bu mağazada işlem yapma yetkiniz yok." : response.status === 400 ? "Girdiğiniz bilgileri kontrol edin." : "İşlem tamamlanamadı. Bağlantınızı kontrol edip tekrar deneyin.", code);
   }
   return response.json();
 }

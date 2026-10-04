@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { convertV4MiniflareOptions, Miniflare, type MiniflareOptions } from "miniflare";
-import { mkdir, readdir, readFile, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, writeFile, rm } from "node:fs/promises";
 import { createHash, createHmac } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { CommerceFixture, runCommerceAcceptance } from "./commerce-acceptance.ts";
 
 const scriptPath = process.argv[2];
 assert(scriptPath, "Pass the compiled Worker path from wrangler deploy --dry-run");
 const serve = process.argv.includes("--serve");
-const origin = serve ? "http://127.0.0.1:8788" : "http://127.0.0.1:8787";
+const origin = serve ? "http://127.0.0.1:8788" : "https://native-acceptance.sepetkit.example";
 const otpMessages = new Map<string, string>();
 const fixture = new CommerceFixture(origin, serve);
 type DeliveredEmail = Readonly<{ body: string; providerId: string }>;
@@ -16,16 +18,19 @@ const deliveredEmails = new Map<string, DeliveredEmail>();
 const otpCalls: OtpCall[] = [];
 let emailCalls = 0;
 let conflictingEmailBodies = 0;
+let unexpectedOutboundCalls = 0;
+const d1Directory = await mkdtemp(join(tmpdir(), "sepetkit-native-d1-"));
 const firstMasterKey = Buffer.alloc(32, 7).toString("base64");
 const emailWebhookKey = Buffer.alloc(24, 11);
 
-function runtimeOptions(keyVersion: "1" | "2"): MiniflareOptions {
+function runtimeOptions(keyVersion: "1" | "2", paymentPolicy: Readonly<{ appEnv: string; allowLivePayments: string | undefined }> = { appEnv: serve ? "local" : "production", allowLivePayments: serve ? "0" : "1" }): MiniflareOptions {
   return convertV4MiniflareOptions({
     modules: true,
     scriptPath,
     compatibilityDate: "2026-09-29",
     compatibilityFlags: ["nodejs_compat"],
     port: serve ? 8788 : 0,
+    host: "127.0.0.1",
     assets: {
       directory: "dist",
       binding: "ASSETS",
@@ -34,9 +39,11 @@ function runtimeOptions(keyVersion: "1" | "2"): MiniflareOptions {
       assetConfig: { not_found_handling: "single-page-application" },
     },
     d1Databases: ["DB"],
+    d1Persist: d1Directory,
     bindings: {
       AUTH_ORIGIN: origin,
-      APP_ENV: "local",
+      APP_ENV: paymentPolicy.appEnv,
+      ...(paymentPolicy.allowLivePayments === undefined ? {} : { ALLOW_LIVE_PAYMENTS: paymentPolicy.allowLivePayments }),
       BETTER_AUTH_SECRET: "isolated-worker-smoke-auth-secret-not-production",
       RESEND_API_KEY: "isolated-provider-fixture",
       RESEND_FROM_EMAIL: "signin@sepetkit.example",
@@ -56,7 +63,10 @@ function runtimeOptions(keyVersion: "1" | "2"): MiniflareOptions {
     outboundService: async request => {
       const url = new URL(request.url);
       if (url.href === "https://www.paytr.com/odeme/api/get-token") return fixture.handle(request);
-      assert(url.href === "https://api.resend.com/emails" && request.method === "POST", "Only official Resend and PayTR get-token outbound boundaries are simulated");
+      if (url.href !== "https://api.resend.com/emails" || request.method !== "POST") {
+        unexpectedOutboundCalls++;
+        throw new Error("Unexpected outbound traffic denied by isolated native fixture");
+      }
       assert(request.headers.get("Authorization") === "Bearer isolated-provider-fixture", "Resend uses the isolated configured provider credential");
       const body = await request.text();
       const message: unknown = JSON.parse(body);
@@ -195,7 +205,7 @@ try {
   const rotatedReplay = await jsonRequest("/api/account/otp/verify", "POST", { email, otp: rotatedOtp });
   assert(rotatedReplay.status === 400, "The newly consumed rotated code cannot be replayed");
   console.log("Worker OTP smoke passed: normalization, wrong code, session, name, consumed code, CSRF, removed password login, provider-idempotent resend rotation.");
-  await runCommerceAcceptance({ runtime, origin, ownerCookie: cookies, ownerEmail: email, fixture, fixtureOtp: otpMessages, rotateEncryptionKey: () => runtime.setOptions(runtimeOptions("2")) });
+  await runCommerceAcceptance({ runtime, origin, ownerCookie: cookies, ownerEmail: email, fixture, fixtureOtp: otpMessages, rotateEncryptionKey: () => runtime.setOptions(runtimeOptions("2")), setPaymentPolicy: (appEnv, allowLivePayments) => runtime.setOptions(runtimeOptions("2", { appEnv, allowLivePayments })) });
   const deliveryDb = await runtime.getD1Database("DB");
   const notification = await deliveryDb.prepare("SELECT n.provider_message_id AS messageId,n.order_id AS orderId,o.merchant_id AS merchantId FROM notification_outbox n JOIN commerce_order o ON o.id=n.order_id JOIN merchant m ON m.id=o.merchant_id JOIN user u ON u.id=m.owner_user_id WHERE n.status='sent' AND n.kind='customer_paid' AND u.email=? LIMIT 1").bind(email).first<{ messageId: string; orderId: string; merchantId: string }>();
   assert(notification, "Actual paid outbox records a Resend provider message identity");
@@ -214,6 +224,7 @@ try {
   assert(visibleOrder.notifications.some(item => item.kind === "customer_paid" && item.deliveryStatus === "delivered"), "Actual tenant-scoped order DTO exposes verified customer delivery");
   console.log("Worker mail delivery smoke passed: forged signatures, authenticated replay, tenant-scoped visibility, immutable payment state.");
   assert(conflictingEmailBodies === 0, "Real Worker never reuses Resend idempotency keys with conflicting bodies");
+  assert(unexpectedOutboundCalls === 0, "Native acceptance attempted no unexpected outbound traffic");
   fixture.assertConsumed();
   console.log(`Isolated Resend captured ${emailCalls} calls and ${deliveredEmails.size} distinct accepted messages; provider keys, OTP, capabilities and customer details are not printed.`);
   }
@@ -221,5 +232,6 @@ try {
   try { await runtime.dispose(); }
   finally {
     if (serve) await Promise.all(["otp-fixture.json", "payment-credentials-fixture.json", "paytr-fixture.json"].map(path => rm(`.wrangler/smoke/${path}`, { force: true })));
+    await rm(d1Directory, { recursive: true, force: true });
   }
 }

@@ -9,8 +9,8 @@
     "db:generate": "drizzle-kit generate",
     "db:local": "wrangler d1 migrations apply sepet-local-auth --local --config wrangler.dev.jsonc",
     "seed:local": "bun run scripts/seed-test-user.ts",
-    "infra:plan": "alchemy plan --stage prod",
-    "infra:deploy": "alchemy deploy --stage prod"
+    "infra:plan": "alchemy plan --stage dev",
+    "infra:deploy": "alchemy deploy --stage dev"
   },
   "dependencies": {
     "@better-auth/drizzle-adapter": "1.7.6",

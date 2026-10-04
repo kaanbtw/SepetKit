@@ -11,7 +11,7 @@ export default Alchemy.Stack(
     state: Cloudflare.state(),
   },
   Effect.gen(function* () {
-    const appEnvironment = yield* Config.string("APP_ENV").pipe(Config.withDefault("production"));
+    const appEnvironment = yield* Config.string("APP_ENV").pipe(Config.withDefault("local"));
     if (appEnvironment !== "production" && appEnvironment !== "staging") throw new TypeError("APP_ENV must be staging or production for Alchemy deployment");
     const database = yield* Cloudflare.D1.Database("AuthDB", {
       migrationsDir: "./drizzle",
@@ -47,6 +47,7 @@ export default Alchemy.Stack(
         AUTH_ORIGIN: Cloudflare.Worker.URL,
         BETTER_AUTH_SECRET: yield* Config.redacted("BETTER_AUTH_SECRET"),
         APP_ENV: appEnvironment,
+        ALLOW_LIVE_PAYMENTS: yield* Config.string("ALLOW_LIVE_PAYMENTS").pipe(Config.withDefault("0")),
         RESEND_API_KEY: yield* Config.redacted("RESEND_API_KEY"),
         RESEND_WEBHOOK_SECRET: yield* Config.redacted("RESEND_WEBHOOK_SECRET"),
         RESEND_FROM_EMAIL: yield* Config.string("RESEND_FROM_EMAIL"),

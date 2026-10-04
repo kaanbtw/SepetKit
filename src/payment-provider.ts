@@ -4,10 +4,11 @@ import { paytrBasket, type PaymentBasketItem, type PaytrCredentials } from "./pa
 export type PaymentInitiation = Readonly<{
   credentials: PaytrCredentials; merchantOid: string; customer: CheckoutCustomer;
   items: readonly PaymentBasketItem[]; amountMinor: number; currency: CommerceCurrency;
-  isTest: boolean; userIp: string; returnUrl: string;
+  isTest: boolean; allowLivePayments: boolean; userIp: string; returnUrl: string;
 }>;
 export type PaymentInitiationResult =
   | Readonly<{ kind: "ready"; token: string }>
+  | Readonly<{ kind: "blocked"; code: "live_payments_disabled" }>
   | Readonly<{ kind: "failed"; code: "provider_rejected" }>
   | Readonly<{ kind: "ambiguous"; code: "provider_unavailable" }>;
 export interface PaymentProvider { initiate(input: PaymentInitiation): Promise<PaymentInitiationResult> }
@@ -34,6 +35,7 @@ export async function buildPaytrForm(input: PaymentInitiation): Promise<URLSearc
 
 export const paytrPaymentProvider: PaymentProvider = {
   async initiate(input) {
+    if (!input.isTest && !input.allowLivePayments) return { kind: "blocked", code: "live_payments_disabled" };
     try {
       const response = await fetch("https://www.paytr.com/odeme/api/get-token", {
         method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },

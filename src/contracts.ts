@@ -7,6 +7,7 @@ export interface MerchantEnv {
   BETTER_AUTH_SECRET: string;
   EMBED_RATE_LIMIT: RateLimit;
   APP_ENV?: string;
+  ALLOW_LIVE_PAYMENTS?: string;
   LOCAL_TEST_ACCOUNT?: string;
 }
 export type MerchantContext = Pick<ExecutionContext, "waitUntil">;

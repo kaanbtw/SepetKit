@@ -6,7 +6,9 @@ Updated: 2026-10-04. This is a verification snapshot, not a production-readiness
 
 The repository implementation and local acceptance work are complete. No staging or production deployment has been performed. Production acceptance remains open until real PayTR and Resend configuration is available and a separate staging deployment is explicitly approved.
 
-The latest user request authorizes a Git commit and this report. It does **not** authorize deployment, pushing to a remote, DNS changes, or charging a real customer.
+The user authorized the implementation commit and this report, but has since explicitly restricted the next work to testing only: no production deployment, live payment mode, real-money charge, or production merchant callback changes. Deployment, remote pushes, and DNS changes still require separate explicit approval.
+
+The server now enforces development-only payments. Live initiation requires both `APP_ENV=production` and exactly `ALLOW_LIVE_PAYMENTS=1`; local/staging cannot enable live even with that flag. The current local files use `local`/`0`. Live settings writes, immutable live admission/replay/retry and released live URLs are blocked. Saved-live merchants must explicitly save test mode; owner tests remain test-only. Historical callbacks and paid orders keep their original semantics. Do not change this policy or deploy under the current authorization.
 
 Read [README](../README.md), [payment security](payment-security.md), [changelog](../CHANGELOG.md), and [decision/evidence log](../decisions.tsv) before making changes. Follow the repository's supplied agent instructions as well.
 
@@ -36,7 +38,7 @@ Read [README](../README.md), [payment security](payment-security.md), [changelog
 | HTTP and security boundary | `src/worker.ts` |
 | Authentication/account | `src/auth.ts`, `src/account.ts`, `src/account-page.tsx`, `src/auth-page.tsx` |
 | Tenant/catalog/publication | `src/merchants.ts`, `src/catalog.ts`, `src/contracts.ts` |
-| Checkout/orders/payments | `src/commerce.ts`, `src/commerce-contracts.ts`, `src/payment-provider.ts` |
+| Checkout/orders/payments | `src/commerce.ts`, `src/commerce-contracts.ts`, `src/payment-provider.ts`, `src/payment-policy.ts` |
 | Credentials/callback trust | `src/payment-provider.ts`, `docs/payment-security.md` |
 | Email/outbox/delivery | `src/mailer.ts`, `src/outbox.ts`, `src/email-delivery.ts` |
 | Merchant integration/cart | `public/embed.js`, `src/cart-view.js`, `src/cart-appearance.js` |
@@ -47,16 +49,16 @@ Read [README](../README.md), [payment security](payment-security.md), [changelog
 
 ## Verified evidence and limits
 
-Latest implementation verification:
+Current development-policy verification, with earlier product acceptance distinguished below:
 
 - `bun run typecheck`: passed.
-- `bun test`: 87 tests, 355 assertions, zero failures across 11 files.
-- `bun run build`: passed without build warnings. Main frontend bundle 419.79 kB, gzip 133.20 kB; CSS 157.03 kB, gzip 20.67 kB.
-- Wrangler dry-run and native compiled Worker/D1 acceptance: passed. Coverage includes OTP admission/rotation, tenant and buyer isolation, exact CORS, immutable snapshots, pinned credential/master-key rotation, callback races/mode/amount guards, five-attempt retry bounds, scheduled outbox leases/held delivery, and authenticated email delivery events.
-- Real local Worker editor/cart-appearance acceptance commands: passed.
-- Actual browser paths exercised: OTP login, store creation, account updates/email change/sign-out, real merchant heartbeat, mapping/publication, rejected-checkout correction, clipboard denial/recovery, live-currency labels, concurrent product edits, late DOM replacement, cart persistence, hosted-frame fallback, failed payment/same-order retry, and backend-confirmed paid cart clearing.
-- Measured 320/390/768/1440 px surfaces had no document-level horizontal overflow. Modal keyboard focus/dismissal and icon-only close tooltip were exercised. Authentication canvas/layout was visually inspected.
-- Twelve independent bounded reviews ran; their identified findings were resolved. This is not a whole-product WCAG certification or proof of real provider iframe accessibility.
+- `bun test`: 98 tests, 502 assertions, zero failures across 11 files.
+- `bun run build`: passed.
+- Wrangler dry-run and native compiled Worker/D1 acceptance: passed with 20 intercepted PayTR calls, 7 receipt calls and 11 intercepted Resend calls for 9 distinct messages. Coverage includes OTP admission/rotation, tenant/buyer isolation, exact CORS, immutable snapshots, credential/master-key rotation, callback races/mode/amount guards, retry bounds, scheduled outbox and authenticated email events. The additional local/staging/missing/malformed-opt-in matrix rejects live writes without row mutations and blocks old-live replay/retry/token release. Two merchants retain distinct encrypted pinned credentials and emit independently verified test-mode signatures.
+- Configured `bun run dev` started at `127.0.0.1:8787`; home and unauthenticated session GET both returned 200. No real OTP, email or payment request was sent.
+- Browser verification used the local/test-only native fixture. Merchant creation and the actual payment settings page exposed only a disabled Test selector, saved Test mode and the server-side real-charge prohibition. A separate buyer UI smoke used synthetic status responses to prove old-live iframe/retry suppression and continued polling through a later paid result. Review found and corrected an initial polling-stop regression.
+- Earlier product acceptance, not rerun in this policy task: local editor/cart-appearance commands, OTP/account flows, merchant heartbeat/mapping/publication, rejected-checkout correction, clipboard recovery, product concurrency, late DOM/cart persistence, hosted-frame fallback, failed payment/retry and confirmed-paid cart clearing. Earlier 320/390/768/1440 px overflow and modal/auth visual checks remain a historical snapshot.
+- This task added independent bounded correctness and no-comments reviews; identified fixture typing/mutation issues and the polling regression were resolved. Earlier implementation had twelve bounded reviews. Neither is a whole-product WCAG certification or real provider iframe accessibility proof.
 
 **Provider-boundary simulation is not a real payment or real inbox delivery.** Native acceptance simulates only official PayTR get-token and Resend outbound boundaries; Worker, D1, WebCrypto, callback, cron, and outbox behavior run for real. Real PayTR iframe/3DS and Resend verified-domain/DNS/inbox acceptance have not run.
 
@@ -74,7 +76,9 @@ Owned acceptance services were stopped, managed browser handles released, and ig
 
 ## Next actions, in order
 
-1. **Obtain explicit staging deployment approval.** Do not infer it from the commit authorization. Existing `infra:plan` and `infra:deploy` scripts target the `prod` stage; do not run them as staging commands. Review the installed Alchemy CLI and stage selection first.
+The following staging/provider steps are future prerequisites, not authorization to leave local development.
+
+1. **Obtain separate explicit staging deployment approval if later requested.** Current `infra:plan` and `infra:deploy` scripts select `dev`, not `prod`; stage names are not safety gates. Local `.env` prevents Alchemy resource creation. Do not run remote deployment commands under the current testing-only authorization.
 2. **Configure an isolated staging environment.** Use a separate Alchemy stage, Worker, D1, and secret set. Alchemy accepts staging/production environment modes; local loopback/test-account allowances are local-only. Never overwrite existing secret files or expose secret values in logs/chat.
 3. **Configure Resend.** Verify the sender domain, apply provider SPF/DKIM and an appropriate DMARC policy, configure the platform API key/from address, and register `/api/email/resend/webhook` with its signing secret and documented delivery events.
 4. **Prepare database deployment safely.** Back up the target database, review/apply the existing migrations in staging, and check restore procedures. Do not rewrite applied migration history. Generated SQLite table rebuilds must preserve custom immutable triggers and backfills that snapshots do not model.
@@ -87,9 +91,11 @@ Do not invent work for already functioning areas, fake provider success, infer p
 
 ## Environment and secrets
 
-Runtime names: `APP_ENV`, `AUTH_ORIGIN`, `BETTER_AUTH_SECRET`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `RESEND_FROM_NAME`, `RESEND_WEBHOOK_SECRET`, `PAYMENT_CREDENTIALS_ENCRYPTION_KEY`, `PAYMENT_CREDENTIALS_KEY_VERSION`, `PAYMENT_CREDENTIALS_PREVIOUS_KEYS`, `LOCAL_TEST_ACCOUNT`. D1 is provided through the `DB` binding.
+Runtime names: `APP_ENV`, `ALLOW_LIVE_PAYMENTS`, `AUTH_ORIGIN`, `BETTER_AUTH_SECRET`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `RESEND_FROM_NAME`, `RESEND_WEBHOOK_SECRET`, `PAYMENT_CREDENTIALS_ENCRYPTION_KEY`, `PAYMENT_CREDENTIALS_KEY_VERSION`, `PAYMENT_CREDENTIALS_PREVIOUS_KEYS`, `LOCAL_TEST_ACCOUNT`. D1 is provided through the `DB` binding.
 
 Use `.dev.vars.example` for local setup and `.env.example` for Alchemy configuration. Real `.dev.vars`, `.env`, generated outputs, and `.wrangler/` are ignored. PayTR credentials are per-store encrypted database records, not platform frontend environment variables. Retain previous master keys while stored credential envelopes, pending attempts, or buyer capabilities still reference them.
+
+The authorized sending-only Resend key is configured in ignored `.dev.vars`; existing authentication secrets were preserved and a missing 32-byte encryption master was generated privately. Both local environment files keep live opt-in disabled. No global PayTR merchant credential or invented Resend webhook secret was added. The current trial sender is `onboarding@resend.dev`, limited to the email associated with the Resend account; other recipients need a verified domain. API-key validity and real inbox delivery have not been exercised. Chat-disclosed keys must be rotated before durable/nonlocal use; never reproduce their values.
 
 ## Reproducing local verification
 

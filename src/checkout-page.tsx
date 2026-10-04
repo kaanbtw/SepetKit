@@ -44,7 +44,7 @@ export function CheckoutPage({ testCheckout }: { testCheckout?: CheckoutResponse
   const capability = checkout ?? (initial.kind === 'result' ? initial.capability : null);
   const buyerStatus = status?.status;
   let paymentUrl: string | null = null;
-  if (status?.paymentUrl && status.status === 'pending') { try { paymentUrl = trustedPaymentUrl(status.paymentUrl); } catch { paymentUrl = null; } }
+  if (!status?.paymentRestriction && status?.paymentUrl && status.status === 'pending') { try { paymentUrl = trustedPaymentUrl(status.paymentUrl); } catch { paymentUrl = null; } }
   useEffect(() => {
     if (!paymentUrl) return;
     const timer = window.setTimeout(() => setFrameHelpUrl(paymentUrl), 10000);
@@ -100,7 +100,7 @@ export function CheckoutPage({ testCheckout }: { testCheckout?: CheckoutResponse
     finally { setPending(false); }
   }
   async function retry() {
-    if (!capability || !status?.canRetry || pending) return;
+    if (!capability || !status?.canRetry || status.paymentRestriction || pending) return;
     const nonce = retryNonce ?? crypto.randomUUID(); setRetryNonce(nonce); setPending(true); setError('');
     try { const next = await api<CheckoutResponse>(`/api/public/orders/${encodeURIComponent(capability.orderPublicId)}/retry`, { method: 'POST', headers: { Authorization: `Bearer ${capability.orderAccessToken}` }, body: JSON.stringify({ idempotencyKey: nonce }) }); setCheckout(next); setStatus(next); setRetryNonce(null); setPollRevision(value => value + 1); }
     catch (error) { setError(errorText(error)); } finally { setPending(false); }
@@ -121,11 +121,11 @@ export function CheckoutPage({ testCheckout }: { testCheckout?: CheckoutResponse
       <Checkbox isSelected={consent} isDisabled={!context || pending || Boolean(frozen.current)} onChange={setConsent}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control><Label>Bilgilendirmeyi ve varsa satıcının bağlantılı koşullarını okudum; sipariş ve ödeme için bilgilerimin işlenmesini onaylıyorum.</Label></Checkbox.Content></Checkbox>
       <ErrorNotice message={error} /><Button type="submit" disabled={!context || pending || !consent}>{pending ? 'Sipariş hazırlanıyor…' : frozen.current ? 'Aynı siparişi yeniden al' : 'PayTR ile ödemeye devam et'}</Button><p>Ödeme tamamlanmadan sepetiniz temizlenmez.</p>
     </form> : <>
-      <div role="status" aria-live="polite"><h2>{buyerStatus === 'paid' ? 'Ödemeniz doğrulandı' : buyerStatus === 'failed' ? 'Ödeme başarısız' : buyerStatus === 'expired' ? 'Ödeme süresi doldu' : 'Ödeme sonucu bekleniyor'}</h2>{status?.isTest && <p className="ui-test-badge">TEST ÖDEMESİ · Gerçek satış değildir.</p>}{status && <p>{money(status.amountMinor, status.currency)} · Sipariş {status.orderPublicId}</p>}{buyerStatus === 'paid' ? <p>Siparişiniz kaydedildi. Mağaza sepeti yalnızca bu doğrulanmış sonuçla güncellenir.</p> : <p>Başarısız, bekleyen veya süresi dolan ödemede sepetiniz korunur. Aynı ödeme sürerken yeni ödeme başlatmayın.</p>}</div>
+      <div role="status" aria-live="polite"><h2>{status?.paymentRestriction ? 'Canlı ödeme bu ortamda kapalı' : buyerStatus === 'paid' ? 'Ödemeniz doğrulandı' : buyerStatus === 'failed' ? 'Ödeme başarısız' : buyerStatus === 'expired' ? 'Ödeme süresi doldu' : 'Ödeme sonucu bekleniyor'}</h2>{status?.paymentRestriction && <p>Bu sipariş canlı ödeme olarak oluşturulmuş. Geliştirme ortamında ödeme ekranı açılamaz veya ödeme yeniden denenemez. Siparişin kayıtlı durumu değiştirilmedi.</p>}{status?.isTest && <p className="ui-test-badge">TEST ÖDEMESİ · Gerçek satış değildir.</p>}{status && <p>{money(status.amountMinor, status.currency)} · Sipariş {status.orderPublicId}</p>}{buyerStatus === 'paid' ? <p>Siparişiniz kaydedildi. Mağaza sepeti yalnızca bu doğrulanmış sonuçla güncellenir.</p> : <p>Başarısız, bekleyen veya süresi dolan ödemede sepetiniz korunur. Aynı ödeme sürerken yeni ödeme başlatmayın.</p>}</div>
       {checkout && <ul className="ui-checkout-items">{checkout.items.map(item => <li key={item.productId}><span>{item.name} × {item.quantity}</span><strong>{money(item.unitPriceMinor * item.quantity, checkout.currency)}</strong></li>)}</ul>}
       {paymentUrl && <><iframe key={paymentUrl} title="PayTR güvenli ödeme ekranı" className="checkout-payment-frame" src={paymentUrl} allow="payment" referrerPolicy="no-referrer" onError={() => setFrameHelpUrl(paymentUrl)} />{frameHelpUrl === paymentUrl && <div role="status"><p>Ödeme ekranı boş kaldıysa tarayıcı veya ağınız çerçeveyi engelliyor olabilir. Aynı PayTR ödeme ekranını yeni sekmede açabilirsiniz. Bu işlem yeni sipariş veya ödeme denemesi oluşturmaz.</p><a href={paymentUrl} target="_blank" rel="noopener noreferrer" className="ui-return-link">Aynı PayTR ödeme ekranını yeni sekmede aç</a><p>Ödeme sonucu bu sayfada sunucudan doğrulanmaya devam eder.</p></div>}</>}
-      {status?.paymentUrl && !paymentUrl && buyerStatus === 'pending' && <ErrorNotice message="Güvenli ödeme adresi doğrulanamadı. Kart bilgilerinizi başka bir sayfaya girmeyin." />}
-      <ErrorNotice message={error || pollError} />{pollError && <Button variant="outline" onClick={() => setPollRevision(value => value + 1)}>Ödeme durumunu tekrar kontrol et</Button>}{status?.canRetry && <Button disabled={pending} onClick={() => void retry()}>Başarısız ödemeyi yeniden dene</Button>}{initial.kind === 'cart' && <a href={initial.handoff.returnUrl} rel="noopener noreferrer" className="ui-return-link">Mağazaya dön</a>}
+      {status?.paymentUrl && !paymentUrl && !status.paymentRestriction && buyerStatus === 'pending' && <ErrorNotice message="Güvenli ödeme adresi doğrulanamadı. Kart bilgilerinizi başka bir sayfaya girmeyin." />}
+      <ErrorNotice message={error || pollError} />{pollError && <Button variant="outline" onClick={() => setPollRevision(value => value + 1)}>Ödeme durumunu tekrar kontrol et</Button>}{status?.canRetry && !status.paymentRestriction && <Button disabled={pending} onClick={() => void retry()}>Başarısız ödemeyi yeniden dene</Button>}{initial.kind === 'cart' && <a href={initial.handoff.returnUrl} rel="noopener noreferrer" className="ui-return-link">Mağazaya dön</a>}
     </>}
   </section></main>;
 }

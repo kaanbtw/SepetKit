@@ -5,6 +5,7 @@ import { createCommerceHandlers, type CommerceEnv } from "./commerce";
 import { encryptCredentials } from "./paytr";
 import { signToken } from "./token";
 import type { PaymentProvider } from "./payment-provider";
+import { createAuth } from "./auth";
 
 const master = btoa(String.fromCharCode(...new Uint8Array(32).fill(37)));
 const credentials = { merchantId: "123456", merchantKey: "test-private-key", merchantSalt: "test-private-salt" };
@@ -16,6 +17,7 @@ function d1(sqlite: Database): D1Database {
       bind: (...args: unknown[]) => prepare(sql, args),
       first: async () => sqlite.query(sql).get(...values as (string | number | null)[]),
       all: async () => ({ success: true, results: sqlite.query(sql).all(...values as (string | number | null)[]), meta: {} }),
+      raw: async () => sqlite.query(sql).values(...values as (string | number | null)[]),
       run: async () => execute(), execute,
     };
   };
@@ -23,13 +25,13 @@ function d1(sqlite: Database): D1Database {
 }
 async function fixture(provider?: PaymentProvider) {
   const sqlite = new Database(":memory:");
-  sqlite.exec("PRAGMA foreign_keys=ON; CREATE TABLE user(id TEXT PRIMARY KEY,email TEXT,email_verified INTEGER); CREATE TABLE session(id TEXT,user_id TEXT,expires_at INTEGER); CREATE TABLE merchant_membership(merchant_id TEXT,user_id TEXT,role TEXT); CREATE TABLE merchant(id TEXT PRIMARY KEY,owner_user_id TEXT,name TEXT,site_origin TEXT,status TEXT,site_revision INTEGER,live_site_revision INTEGER,live_revision INTEGER,verified_at INTEGER); CREATE TABLE catalog_state(merchant_id TEXT,channel TEXT,store_name TEXT,currency TEXT); CREATE TABLE catalog_product(merchant_id TEXT,channel TEXT,id TEXT,name TEXT,price_minor INTEGER,image_url TEXT,status TEXT);");
+  sqlite.exec("PRAGMA foreign_keys=ON; CREATE TABLE user(id TEXT PRIMARY KEY,email TEXT,email_verified INTEGER,name TEXT,image TEXT,username TEXT,display_username TEXT,created_at INTEGER,updated_at INTEGER); CREATE TABLE session(id TEXT PRIMARY KEY,user_id TEXT,expires_at INTEGER,token TEXT UNIQUE,created_at INTEGER,updated_at INTEGER,ip_address TEXT,user_agent TEXT); CREATE TABLE merchant_membership(merchant_id TEXT,user_id TEXT,role TEXT); CREATE TABLE merchant(id TEXT PRIMARY KEY,owner_user_id TEXT,name TEXT,site_origin TEXT,status TEXT,site_revision INTEGER,live_site_revision INTEGER,live_revision INTEGER,verified_at INTEGER); CREATE TABLE catalog_state(merchant_id TEXT,channel TEXT,store_name TEXT,currency TEXT); CREATE TABLE catalog_product(merchant_id TEXT,channel TEXT,id TEXT,name TEXT,price_minor INTEGER,image_url TEXT,status TEXT);");
   const files = await Array.fromAsync(new Bun.Glob("drizzle/*.sql").scan());
   const migration = await Promise.all(files.map(file => Bun.file(file).text()));
   const commerce = migration.find(sql => sql.includes("CREATE TABLE payment_credential_version") || sql.includes('CREATE TABLE `payment_credential_version`'));
   if (!commerce) throw new Error("Commerce migration missing");
   sqlite.exec(commerce);
-  sqlite.exec("INSERT INTO user VALUES('owner','owner@example.com',1); INSERT INTO merchant VALUES('store-a','owner','Store','https://merchant.example','live',1,1,2,1); INSERT INTO merchant VALUES('store-b','owner','Other','https://other.example','live',1,1,2,1); INSERT INTO catalog_state VALUES('store-a','live','Store','TRY'); INSERT INTO catalog_state VALUES('store-b','live','Other','TRY'); INSERT INTO catalog_product VALUES('store-a','live','product-a','Published product',12345,'','active');");
+  sqlite.exec("INSERT INTO user(id,email,email_verified,name,created_at,updated_at) VALUES('owner','owner@example.com',1,'Store Owner',1,1); INSERT INTO merchant_membership VALUES('store-a','owner','owner'); INSERT INTO merchant_membership VALUES('store-b','owner','owner'); INSERT INTO merchant VALUES('store-a','owner','Store','https://merchant.example','live',1,1,2,1); INSERT INTO merchant VALUES('store-b','owner','Other','https://other.example','live',1,1,2,1); INSERT INTO catalog_state VALUES('store-a','live','Store','TRY'); INSERT INTO catalog_state VALUES('store-b','live','Other','TRY'); INSERT INTO catalog_product VALUES('store-a','live','product-a','Published product',12345,'','active');");
   sqlite.exec(await Bun.file("drizzle/0013_merchant_settings.sql").text());
   const envelope = await encryptCredentials(master, "store-a", "1", credentials);
   sqlite.query("INSERT INTO payment_credential_version VALUES(?,?,?,?,?,?,?,?,?)").run("credential-1", "store-a", envelope.keyVersion, envelope.iv, envelope.ciphertext, "••3456", "••key", "••salt", Date.now());
@@ -41,6 +43,14 @@ async function fixture(provider?: PaymentProvider) {
   const input = { merchantId: "store-a", installationToken: await signToken("sepet-embed-v1:store-a:https://merchant.example", env.BETTER_AUTH_SECRET), siteRevision: 1, publicationRevision: 2, idempotencyKey: "checkout-client-nonce-0001", items: [{ productId: "product-a", quantity: 2 }], customer, consent: true };
   const request = (body: unknown) => new Request("https://app.example/api/public/checkout", { method: "POST", headers: { Origin: env.AUTH_ORIGIN, "Content-Type": "application/json", "CF-Connecting-IP": "192.0.2.10" }, body: JSON.stringify(body) });
   const checkout = async (body: unknown = input) => { const response = await handlers.handleCommerceRequest(request(body), env, { waitUntil() {} }); if (!response) throw new Error("Route missing"); return response; };
+  let ownerCookie: string | undefined;
+  const ownerRequest = async (resource: string, method: string, body?: unknown, merchantId = "store-a") => {
+    if (!ownerCookie) {
+      const session = await createAuth(env.DB, env.AUTH_ORIGIN, env.BETTER_AUTH_SECRET).api.issueAccountSession({ body: { userId: "owner" }, headers: new Headers(), asResponse: true });
+      ownerCookie = session.headers.getSetCookie().map(cookie => cookie.split(";")[0]).join("; ");
+    }
+    return handlers.handleCommerceRequest(new Request(`${env.AUTH_ORIGIN}/api/merchants/${merchantId}/${resource}`, { method, headers: { Origin: env.AUTH_ORIGIN, Cookie: ownerCookie, "Content-Type": "application/json" }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }), env, { waitUntil() {} });
+  };
   const callback = async (status: "success" | "failed", amount = "24690", key = credentials.merchantKey, oid?: string, amend?: (form: URLSearchParams) => void) => {
     const row = sqlite.query("SELECT merchant_oid FROM payment_attempt ORDER BY attempt_number DESC LIMIT 1").get() as { merchant_oid: string };
     const merchantOid = oid ?? row.merchant_oid;
@@ -52,7 +62,7 @@ async function fixture(provider?: PaymentProvider) {
     amend?.(form);
     return handlers.handleCommerceRequest(new Request("https://app.example/api/payments/paytr/callback", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: form }), env, { waitUntil() {} });
   };
-  return { sqlite, env, handlers, input, checkout, callback, deliveries, initiations: () => initiations };
+  return { sqlite, env, handlers, input, checkout, callback, ownerRequest, deliveries, initiations: () => initiations };
 }
 
 describe("immutable guest checkout", () => {
@@ -132,7 +142,7 @@ describe("authenticated atomic settlement", () => {
     expect(await (await f.callback("success", "26000", credentials.merchantKey, undefined, form => { form.delete("payment_amount"); form.delete("currency"); }))?.text()).toBe("OK");
   });
   test("pinned live order rejects provider tests and accepts documented missing live flag", async () => {
-    const f = await fixture(); f.sqlite.exec("UPDATE payment_setting SET mode='live'"); await f.checkout();
+    const f = await fixture(); f.env.APP_ENV = "production"; f.env.ALLOW_LIVE_PAYMENTS = "1"; f.sqlite.exec("UPDATE payment_setting SET mode='live'"); await f.checkout();
     expect((await f.callback("success", "24690", credentials.merchantKey, undefined, form => form.set("test_mode", "1")))?.status).toBe(400);
     expect(f.sqlite.query("SELECT payment_status FROM commerce_order").get()).toEqual({ payment_status: "pending" });
     expect(f.sqlite.query("SELECT COUNT(*) AS count FROM notification_outbox").get()).toEqual({ count: 0 });
@@ -151,7 +161,7 @@ describe("authenticated atomic settlement", () => {
     expect(await (await f.callback("success"))?.text()).toBe("OK");
   });
   test("explicit live indicator is accepted but malformed and duplicate flags are not", async () => {
-    const f = await fixture(); f.sqlite.exec("UPDATE payment_setting SET mode='live'"); await f.checkout();
+    const f = await fixture(); f.env.APP_ENV = "production"; f.env.ALLOW_LIVE_PAYMENTS = "1"; f.sqlite.exec("UPDATE payment_setting SET mode='live'"); await f.checkout();
     for (const amend of [
       (form: URLSearchParams) => form.set("test_mode", "2"),
       (form: URLSearchParams) => { form.set("test_mode", "0"); form.append("test_mode", "1"); },
@@ -210,5 +220,229 @@ describe("attempt fences and durable email leases", () => {
     const response = await f.handlers.handleCommerceRequest(new Request(order.statusUrl, { headers: { Origin: f.env.AUTH_ORIGIN, Authorization: `Bearer ${order.orderAccessToken}` } }), f.env, { waitUntil() {} });
     const body = await response?.json();
     expect(body.customerEmail).toBeUndefined(); expect(body.customer).toBeUndefined(); expect(body.id).toBeUndefined(); expect(body.merchantOid).toBeUndefined(); expect(body.credentialVersionId).toBeUndefined();
+  });
+});
+
+describe("development payment isolation", () => {
+  test("rejects saved live merchant checkout before creating any payment", async () => {
+    for (const environment of ["local", "staging", "production"]) {
+      const f = await fixture();
+      f.env.APP_ENV = environment;
+      f.sqlite.exec("UPDATE payment_setting SET mode='live'");
+      const response = await f.checkout();
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({ error: "live_payments_disabled" });
+      expect(f.initiations()).toBe(0);
+      expect(f.sqlite.query("SELECT COUNT(*) AS count FROM commerce_order").get()).toEqual({ count: 0 });
+      expect(f.sqlite.query("SELECT COUNT(*) AS count FROM payment_attempt").get()).toEqual({ count: 0 });
+    }
+  });
+  test("non-production opt-in and malformed production opt-in cannot override live denial", async () => {
+    for (const policy of [
+      { APP_ENV: "local", ALLOW_LIVE_PAYMENTS: "1" },
+      { APP_ENV: "staging", ALLOW_LIVE_PAYMENTS: "1" },
+      ...["0", "", "true", "01", " 1", "1 ", "2"].map(ALLOW_LIVE_PAYMENTS => ({ APP_ENV: "production", ALLOW_LIVE_PAYMENTS })),
+    ]) {
+      const f = await fixture();
+      Object.assign(f.env, policy);
+      f.sqlite.exec("UPDATE payment_setting SET mode='live'");
+      const response = await f.checkout({ ...f.input, allowLivePayments: true, isTest: true, mode: "test" });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({ error: "live_payments_disabled" });
+      expect(f.sqlite.query("SELECT COUNT(*) AS count FROM commerce_order").get()).toEqual({ count: 0 });
+      expect(f.sqlite.query("SELECT COUNT(*) AS count FROM payment_attempt").get()).toEqual({ count: 0 });
+      expect(f.initiations()).toBe(0);
+      const { merchantId, installationToken, siteRevision, publicationRevision } = f.input;
+      const context = await f.handlers.handleCommerceRequest(new Request(`${f.env.AUTH_ORIGIN}/api/public/checkout/context`, { method: "POST", headers: { Origin: f.env.AUTH_ORIGIN, "Content-Type": "application/json" }, body: JSON.stringify({ merchantId, installationToken, siteRevision, publicationRevision }) }), f.env, { waitUntil() {} });
+      expect(context?.status).toBe(409);
+      expect(await context?.json()).toEqual({ error: "live_payments_disabled" });
+    }
+  });
+  test("settings preserve saved live mode and reject owner live writes before credential or audit mutation", async () => {
+    const f = await fixture();
+    f.sqlite.exec("UPDATE payment_setting SET mode='live'");
+    const settings = await f.ownerRequest("payments", "GET");
+    expect(settings?.status).toBe(200);
+    expect(await settings?.json()).toMatchObject({ configured: true, mode: "live", checkoutEnabled: true, livePaymentsAllowed: false, readiness: false, readinessReasons: ["live_payments_disabled"] });
+    const denied = await f.ownerRequest("payments", "PUT", { ...credentials, mode: "live", checkoutEnabled: true, allowLivePayments: true });
+    expect(denied?.status).toBe(409);
+    expect(await denied?.json()).toEqual({ error: "live_payments_disabled" });
+    expect(f.sqlite.query("SELECT COUNT(*) AS count FROM payment_credential_version").get()).toEqual({ count: 1 });
+    expect(f.sqlite.query("SELECT COUNT(*) AS count FROM commerce_audit").get()).toEqual({ count: 0 });
+    expect(f.sqlite.query("SELECT mode,credential_version_id,checkout_enabled FROM payment_setting WHERE merchant_id='store-a'").get()).toEqual({ mode: "live", credential_version_id: "credential-1", checkout_enabled: 1 });
+    const testSettings = await f.ownerRequest("payments", "PUT", { mode: "test", checkoutEnabled: true });
+    expect(testSettings?.status).toBe(200);
+    expect(await testSettings?.json()).toMatchObject({ mode: "test", livePaymentsAllowed: false, readiness: true, readinessReasons: [] });
+    expect((await f.checkout()).status).toBe(200);
+  });
+  test("owner test remains explicitly test even with saved live settings", async () => {
+    let admittedMode: { isTest: boolean; allowLivePayments: boolean } | undefined;
+    const f = await fixture({ initiate: async input => {
+      admittedMode = { isTest: input.isTest, allowLivePayments: input.allowLivePayments };
+      return { kind: "ready", token: "owner-test-token" };
+    } });
+    f.sqlite.exec("UPDATE payment_setting SET mode='live'");
+    const response = await f.ownerRequest("payments/test", "POST", { idempotencyKey: "owner-test-nonce-0001", productId: "product-a", customer, consent: true, allowLivePayments: true });
+    expect(response?.status).toBe(200);
+    expect(await response?.json()).toMatchObject({ isTest: true, paymentRestriction: null });
+    expect(admittedMode).toEqual({ isTest: true, allowLivePayments: false });
+    expect(f.sqlite.query("SELECT is_test FROM commerce_order").get()).toEqual({ is_test: 1 });
+    expect(f.sqlite.query("SELECT mode FROM payment_setting").get()).toEqual({ mode: "live" });
+  });
+  test("legacy released live capabilities are redacted and checkout replay cannot resume them", async () => {
+    const f = await fixture();
+    f.env.APP_ENV = "production"; f.env.ALLOW_LIVE_PAYMENTS = "1";
+    f.sqlite.exec("UPDATE payment_setting SET mode='live'");
+    const order = await (await f.checkout()).json();
+    expect(order.isTest).toBe(false);
+    expect(order.paymentUrl).toBe("https://www.paytr.com/odeme/guvenli/abc123");
+    f.env.APP_ENV = "local";
+    f.sqlite.exec("UPDATE payment_setting SET mode='test'");
+    const status = await f.handlers.handleCommerceRequest(new Request(order.statusUrl, { headers: { Origin: f.env.AUTH_ORIGIN, Authorization: `Bearer ${order.orderAccessToken}` } }), f.env, { waitUntil() {} });
+    expect(status?.status).toBe(200);
+    expect(await status?.json()).toMatchObject({ status: "pending", isTest: false, paymentUrl: null, canRetry: false, paymentRestriction: "live_payments_disabled" });
+    const replay = await f.checkout();
+    expect(replay.status).toBe(409);
+    expect(await replay.json()).toEqual({ error: "live_payments_disabled" });
+    expect(f.initiations()).toBe(1);
+    expect(f.sqlite.query("SELECT COUNT(*) AS count FROM payment_attempt").get()).toEqual({ count: 1 });
+    expect(f.sqlite.query("SELECT is_test FROM commerce_order").get()).toEqual({ is_test: 0 });
+    expect(await (await f.callback("success"))?.text()).toBe("OK");
+    expect(f.sqlite.query("SELECT payment_status,is_test FROM commerce_order").get()).toEqual({ payment_status: "paid", is_test: 0 });
+  });
+  test("legacy live retry and retry-key replay are denied before attempts or tokens are released", async () => {
+    for (const releaseRetry of [false, true]) {
+      const f = await fixture();
+      f.env.APP_ENV = "production"; f.env.ALLOW_LIVE_PAYMENTS = "1";
+      f.sqlite.exec("UPDATE payment_setting SET mode='live'");
+      const order = await (await f.checkout()).json();
+      await f.callback("failed", "0");
+      const retryRequest = () => new Request(`${f.env.AUTH_ORIGIN}/api/public/orders/${order.orderPublicId}/retry`, { method: "POST", headers: { Origin: f.env.AUTH_ORIGIN, Authorization: `Bearer ${order.orderAccessToken}`, "Content-Type": "application/json" }, body: JSON.stringify({ idempotencyKey: "live-retry-nonce-0001", allowLivePayments: true }) });
+      if (releaseRetry) expect((await f.handlers.handleCommerceRequest(retryRequest(), f.env, { waitUntil() {} }))?.status).toBe(200);
+      f.env.APP_ENV = "staging";
+      const before = f.sqlite.query("SELECT COUNT(*) AS count FROM payment_attempt").get();
+      const response = await f.handlers.handleCommerceRequest(retryRequest(), f.env, { waitUntil() {} });
+      expect(response?.status).toBe(409);
+      expect(await response?.json()).toEqual({ error: "live_payments_disabled" });
+      expect(f.sqlite.query("SELECT COUNT(*) AS count FROM payment_attempt").get()).toEqual(before);
+      expect(f.initiations()).toBe(releaseRetry ? 2 : 1);
+      const status = await f.handlers.handleCommerceRequest(new Request(order.statusUrl, { headers: { Authorization: `Bearer ${order.orderAccessToken}` } }), f.env, { waitUntil() {} });
+      expect(await status?.json()).toMatchObject({ isTest: false, paymentUrl: null, canRetry: false, paymentRestriction: "live_payments_disabled" });
+    }
+  });
+  test("a live admission race winner cannot bypass restricted replay denial", async () => {
+    const f = await fixture();
+    f.env.APP_ENV = "production"; f.env.ALLOW_LIVE_PAYMENTS = "1";
+    f.sqlite.exec("UPDATE payment_setting SET mode='live'");
+    await f.checkout();
+    f.env.APP_ENV = "local";
+    f.sqlite.exec("UPDATE payment_setting SET mode='test'");
+    const db = f.env.DB;
+    let hidden = false;
+    f.env.DB = new Proxy(db, { get(target, key, receiver) {
+      if (key !== "prepare") return Reflect.get(target, key, receiver);
+      return (sql: string) => {
+      const statement = db.prepare(sql);
+      if (!sql.includes("FROM commerce_order WHERE merchant_id=? AND idempotency_key=?")) return statement;
+      return new Proxy(statement, { get(target, key, receiver) {
+        if (key === "bind") return (...values: unknown[]) => new Proxy(target.bind(...values), { get(bound, operation, boundReceiver) {
+          if (operation === "first" && !hidden) { hidden = true; return async () => null; }
+          return Reflect.get(bound, operation, boundReceiver);
+        } });
+        return Reflect.get(target, key, receiver);
+      } });
+      };
+    } });
+    const response = await f.checkout();
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "live_payments_disabled" });
+    expect(f.initiations()).toBe(1);
+    expect(f.sqlite.query("SELECT COUNT(*) AS count FROM payment_attempt").get()).toEqual({ count: 1 });
+  });
+  test("merchant credential ciphertext and pinned initiation remain tenant scoped", async () => {
+    const captured: { merchantId: string; merchantKey: string; merchantSalt: string }[] = [];
+    const f = await fixture({ initiate: async input => { captured.push(input.credentials); return { kind: "ready", token: "tenant-test-token" }; } });
+    const other = { merchantId: "654321", merchantKey: "other-test-key", merchantSalt: "other-test-salt" };
+    const saved = await f.ownerRequest("payments", "PUT", { ...other, mode: "test", checkoutEnabled: true }, "store-b");
+    expect(saved?.status).toBe(200);
+    const encrypted = f.sqlite.query<{ merchant_id: string; ciphertext: string }, []>("SELECT merchant_id,ciphertext FROM payment_credential_version ORDER BY merchant_id").all();
+    expect(encrypted.map(row => row.merchant_id)).toEqual(["store-a", "store-b"]);
+    for (const row of encrypted) expect(row.ciphertext).not.toContain("test-key");
+    f.sqlite.exec("INSERT INTO catalog_product VALUES('store-b','live','product-b','Other product',12345,'','active')");
+    expect((await f.checkout()).status).toBe(200);
+    const otherOrder = await f.checkout({ ...f.input, merchantId: "store-b", installationToken: await signToken("sepet-embed-v1:store-b:https://other.example", f.env.BETTER_AUTH_SECRET), items: [{ productId: "product-b", quantity: 2 }] });
+    expect(otherOrder.status).toBe(200);
+    expect(captured).toEqual([credentials, other]);
+    expect(f.sqlite.query("SELECT pa.merchant_id FROM payment_attempt pa JOIN payment_credential_version cv ON cv.id=pa.credential_version_id WHERE pa.merchant_id!=cv.merchant_id").all()).toEqual([]);
+  });
+  test("exact production opt-in truthfully allows saved live settings and initiation", async () => {
+    let initiation: { isTest: boolean; allowLivePayments: boolean } | undefined;
+    const f = await fixture({ initiate: async input => {
+      initiation = { isTest: input.isTest, allowLivePayments: input.allowLivePayments };
+      return { kind: "ready", token: "synthetic-live-token" };
+    } });
+    f.env.APP_ENV = "production"; f.env.ALLOW_LIVE_PAYMENTS = "1";
+    const settings = await f.ownerRequest("payments", "PUT", { mode: "live", checkoutEnabled: true });
+    expect(settings?.status).toBe(200);
+    expect(await settings?.json()).toMatchObject({ mode: "live", livePaymentsAllowed: true, readiness: true, readinessReasons: [] });
+    const order = await (await f.checkout()).json();
+    expect(order).toMatchObject({ isTest: false, paymentRestriction: null, paymentUrl: "https://www.paytr.com/odeme/guvenli/synthetic-live-token" });
+    expect(initiation).toEqual({ isTest: false, allowLivePayments: true });
+  });
+  test("initiation rechecks live policy before decrypting a just-admitted order", async () => {
+    const f = await fixture();
+    f.env.APP_ENV = "production"; f.env.ALLOW_LIVE_PAYMENTS = "1";
+    f.sqlite.exec("UPDATE payment_setting SET mode='live'");
+    const db = f.env.DB;
+    f.env.DB = new Proxy(db, { get(target, key, receiver) {
+      if (key !== "batch") return Reflect.get(target, key, receiver);
+      return async <T = unknown>(statements: Parameters<D1Database["batch"]>[0]) => {
+      const result = await db.batch<T>(statements);
+      f.env.ALLOW_LIVE_PAYMENTS = "0";
+      f.env.PAYMENT_CREDENTIALS_ENCRYPTION_KEY = "invalid";
+      return result;
+      };
+    } });
+    const response = await f.checkout();
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "live_payments_disabled" });
+    expect(f.initiations()).toBe(0);
+    expect(f.sqlite.query("SELECT is_test,payment_status FROM commerce_order").get()).toEqual({ is_test: 0, payment_status: "pending" });
+    expect(f.sqlite.query("SELECT status,provider_token FROM payment_attempt").get()).toEqual({ status: "preparing", provider_token: null });
+  });
+  test("a live retry race winner cannot release a token after policy is restricted", async () => {
+    const f = await fixture();
+    f.env.APP_ENV = "production"; f.env.ALLOW_LIVE_PAYMENTS = "1";
+    f.sqlite.exec("UPDATE payment_setting SET mode='live'");
+    const order = await (await f.checkout()).json();
+    await f.callback("failed", "0");
+    const retryRequest = () => new Request(`${f.env.AUTH_ORIGIN}/api/public/orders/${order.orderPublicId}/retry`, { method: "POST", headers: { Origin: f.env.AUTH_ORIGIN, Authorization: `Bearer ${order.orderAccessToken}`, "Content-Type": "application/json" }, body: JSON.stringify({ idempotencyKey: "racing-live-retry-0001" }) });
+    expect((await f.handlers.handleCommerceRequest(retryRequest(), f.env, { waitUntil() {} }))?.status).toBe(200);
+    const db = f.env.DB;
+    f.env.DB = new Proxy(db, { get(target, key, receiver) {
+      if (key === "prepare") return (sql: string) => {
+      const statement = db.prepare(sql);
+      if (!sql.includes("FROM payment_attempt WHERE order_id=? AND retry_key=?")) return statement;
+      return new Proxy(statement, { get(target, key, receiver) {
+        if (key === "bind") return (...values: unknown[]) => new Proxy(target.bind(...values), { get(bound, operation, boundReceiver) {
+          if (operation === "first") return async () => null;
+          return Reflect.get(bound, operation, boundReceiver);
+        } });
+        return Reflect.get(target, key, receiver);
+      } });
+      };
+      if (key === "batch") return async <T = unknown>(statements: Parameters<D1Database["batch"]>[0]) => {
+      const result = await db.batch<T>(statements);
+      f.env.APP_ENV = "local";
+      return result;
+      };
+      return Reflect.get(target, key, receiver);
+    } });
+    const response = await f.handlers.handleCommerceRequest(retryRequest(), f.env, { waitUntil() {} });
+    expect(response?.status).toBe(409);
+    expect(await response?.json()).toEqual({ error: "live_payments_disabled" });
+    expect(f.initiations()).toBe(2);
+    expect(f.sqlite.query("SELECT COUNT(*) AS count FROM payment_attempt").get()).toEqual({ count: 2 });
+    expect(f.sqlite.query("SELECT is_test FROM commerce_order").get()).toEqual({ is_test: 0 });
   });
 });

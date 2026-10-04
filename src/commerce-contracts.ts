@@ -13,16 +13,16 @@ export type OrderItem = Readonly<{ productId: string; name: string; unitPriceMin
 export type BuyerOrderStatus = Readonly<{
   orderPublicId: string; status: PaymentStatus; fulfillmentStatus: FulfillmentStatus;
   paymentUrl: string | null; amountMinor: number; currency: CommerceCurrency; isTest: boolean;
-  expiresAt: number; canRetry: boolean;
+  expiresAt: number; canRetry: boolean; paymentRestriction: "live_payments_disabled" | null;
 }>;
 export type CheckoutResponse = BuyerOrderStatus & Readonly<{
   orderAccessToken: string; statusUrl: string; items: readonly OrderItem[];
 }>;
-export type PaymentReadinessReason = "payment_credentials" | "checkout_disabled" | "site_unverified" | "owner_email_unverified" | "publication_required";
+export type PaymentReadinessReason = "payment_credentials" | "checkout_disabled" | "site_unverified" | "owner_email_unverified" | "publication_required" | "live_payments_disabled";
 export type PaymentSettingsResponse = Readonly<{
   configured: boolean; merchantId: string | null; merchantKey: string | null; merchantSalt: string | null;
   currency: CommerceCurrency;
-  mode: PaymentMode; checkoutEnabled: boolean; readiness: boolean;
+  mode: PaymentMode; checkoutEnabled: boolean; livePaymentsAllowed: boolean; readiness: boolean;
   readinessReasons: readonly PaymentReadinessReason[]; callbackUrl: string; credentialVersion: string | null;
 }>;
 export type PaymentSettingsRequest = Readonly<{

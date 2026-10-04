@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Enforce server-side development-only PayTR payments with production plus exact explicit opt-in; block restricted live settings, old-live admission/replay/retry and released tokens without rewriting immutable orders or merchant-scoped credentials. Keep pending status polling for historical callback reconciliation.
+- Expose truthful test-only dashboard controls and policy-scoped public readiness/ETags; verify two-merchant test signatures and local/staging/default opt-in restrictions in the native Worker. Default local configuration and infrastructure scripts away from production; retain secret-file exclusion and documented Resend trial-sender limits.
 - Replace normal username/password login with Better Auth email OTP and awaited server-side Resend delivery; preserve controlled fresh-password legacy attachment and user/store identity.
 - Enforce one active OTP issuance per namespace, bounded attempts/resends, enumeration-safe missing-name checks, single-use enrollment SQL admission and session/grant revocation.
 - Add owner memberships and multistore dashboard, normalized paginated draft/live catalog, strict mapping commands, atomic publication, retained rollback and scoped ETag public reads separate from heartbeat writes.

@@ -7,9 +7,11 @@ import { paytrPaymentProvider, type PaymentProvider } from "./payment-provider";
 import { signToken, verifyToken } from "./token";
 import { sendEmail, type MailEnv } from "./mailer";
 import { consumeOutbox } from "./outbox";
+import { livePaymentsAllowed } from "./payment-policy";
 
 export interface CommerceEnv extends MailEnv {
   DB: D1Database; AUTH_ORIGIN: string; BETTER_AUTH_SECRET: string; APP_ENV: string;
+  ALLOW_LIVE_PAYMENTS?: string;
   PAYMENT_CREDENTIALS_ENCRYPTION_KEY: string; PAYMENT_CREDENTIALS_KEY_VERSION?: string;
   PAYMENT_CREDENTIALS_PREVIOUS_KEYS?: string;
   CHECKOUT_RATE_LIMIT: RateLimit; ORDER_STATUS_RATE_LIMIT: RateLimit;
@@ -87,6 +89,7 @@ async function checkoutContext(request: Request, env: CommerceEnv): Promise<Chec
   const origin = request.headers.get("Origin");
   if (origin !== new URL(env.AUTH_ORIGIN).origin && origin !== store.siteOrigin) throw new CommerceError(403, "invalid_origin");
   if (!store.credentialVersionId || !store.checkoutEnabled || !store.verifiedAt || !store.emailVerified || store.status !== "live" || store.liveSiteRevision !== store.siteRevision || input.siteRevision !== store.siteRevision || input.publicationRevision !== store.liveRevision) throw new CommerceError(409, "checkout_not_ready");
+  if (store.mode === "live" && !livePaymentsAllowed(env)) throw new CommerceError(409, "live_payments_disabled");
   return { storeName: store.storeName, privacyUrl: store.privacyUrl, termsUrl: store.termsUrl, refundPolicyUrl: store.refundPolicyUrl };
 }
 async function authority(request: Request, env: CommerceEnv, merchantId: string): Promise<Authority> {
@@ -121,8 +124,9 @@ async function orderItems(env: CommerceEnv, orderId: string): Promise<OrderItem[
 }
 async function statusDto(env: CommerceEnv, order: OrderRow): Promise<BuyerOrderStatus> {
   const attempt = await env.DB.prepare(`SELECT ${attemptColumns} FROM payment_attempt WHERE id=? AND order_id=?`).bind(order.activeAttemptId, order.id).first<Attempt>();
-  const paymentUrl = order.paymentStatus === "pending" && order.expiresAt > Date.now() && attempt?.status === "released" && attempt.providerToken ? `https://www.paytr.com/odeme/guvenli/${attempt.providerToken}` : null;
-  return { orderPublicId: order.publicId, status: order.paymentStatus, fulfillmentStatus: order.fulfillmentStatus, paymentUrl, amountMinor: order.amountMinor, currency: order.currency, isTest: Boolean(order.isTest), expiresAt: order.expiresAt, canRetry: order.paymentStatus === "failed" && attempt?.status === "failed" && order.expiresAt > Date.now() && attempt.attemptNumber < 5 };
+  const paymentRestriction = !order.isTest && !livePaymentsAllowed(env) && (order.paymentStatus === "pending" || order.paymentStatus === "failed") && order.expiresAt > Date.now() ? "live_payments_disabled" : null;
+  const paymentUrl = !paymentRestriction && order.paymentStatus === "pending" && order.expiresAt > Date.now() && attempt?.status === "released" && attempt.providerToken ? `https://www.paytr.com/odeme/guvenli/${attempt.providerToken}` : null;
+  return { orderPublicId: order.publicId, status: order.paymentStatus, fulfillmentStatus: order.fulfillmentStatus, paymentUrl, amountMinor: order.amountMinor, currency: order.currency, isTest: Boolean(order.isTest), expiresAt: order.expiresAt, paymentRestriction, canRetry: !paymentRestriction && order.paymentStatus === "failed" && attempt?.status === "failed" && order.expiresAt > Date.now() && attempt.attemptNumber < 5 };
 }
 async function checkoutDto(env: CommerceEnv, order: OrderRow): Promise<CheckoutResponse> {
   return { ...await statusDto(env, order), orderAccessToken: await buyerToken(order, env), statusUrl: new URL(`/api/public/orders/${order.publicId}/status`, env.AUTH_ORIGIN).href, items: await orderItems(env, order.id) };
@@ -135,7 +139,12 @@ async function admit(request: Request, env: CommerceEnv, input: CheckoutRequest,
   if (origin !== new URL(env.AUTH_ORIGIN).origin && origin !== store.siteOrigin) throw new CommerceError(403, "invalid_origin");
   const fingerprint = await signToken(JSON.stringify([store.id,input.siteRevision,input.publicationRevision,input.items,input.customer,true,forceTest]), env.BETTER_AUTH_SECRET);
   const existing = await env.DB.prepare(`SELECT ${orderColumns} FROM commerce_order WHERE merchant_id=? AND idempotency_key=?`).bind(store.id,input.idempotencyKey).first<OrderRow>();
-  if (existing) { if (existing.fingerprint !== fingerprint) throw new CommerceError(409,"idempotency_conflict"); return {order:existing,created:false}; }
+  if (existing) {
+    if (!existing.isTest && !livePaymentsAllowed(env)) throw new CommerceError(409, "live_payments_disabled");
+    if (existing.fingerprint !== fingerprint) throw new CommerceError(409,"idempotency_conflict");
+    return {order:existing,created:false};
+  }
+  if (!forceTest && store.mode === "live" && !livePaymentsAllowed(env)) throw new CommerceError(409, "live_payments_disabled");
   if (!store.credentialVersionId || (!forceTest && !store.checkoutEnabled) || !store.verifiedAt || !store.emailVerified || store.status !== "live" || store.liveRevision < 1 || store.liveSiteRevision !== store.siteRevision || input.siteRevision !== store.siteRevision || input.publicationRevision !== store.liveRevision) throw new CommerceError(409,"checkout_not_ready");
   const products = (await env.DB.prepare(`SELECT id AS productId,name,price_minor AS unitPriceMinor,image_url AS imageUrl FROM catalog_product WHERE merchant_id=? AND channel='live' AND status='active' AND id IN (${input.items.map(()=>"?").join(",")})`).bind(store.id,...input.items.map(item=>item.productId)).all<Omit<OrderItem,"quantity">>()).results;
   if (products.length !== input.items.length) throw new CommerceError(409,"product_unavailable");
@@ -152,15 +161,19 @@ async function admit(request: Request, env: CommerceEnv, input: CheckoutRequest,
   await env.DB.batch(statements);
   const order=await env.DB.prepare(`SELECT ${orderColumns} FROM commerce_order WHERE merchant_id=? AND idempotency_key=?`).bind(store.id,input.idempotencyKey).first<OrderRow>();
   if(!order) throw new CommerceError(429,"checkout_capacity_or_revision");
+  if(!order.isTest&&!livePaymentsAllowed(env)) throw new CommerceError(409,"live_payments_disabled");
   if(order.fingerprint!==fingerprint) throw new CommerceError(409,"idempotency_conflict");
   return {order,created:order.id===id};
 }
 async function initiate(request:Request,env:CommerceEnv,order:OrderRow,provider:PaymentProvider):Promise<OrderRow>{
+  const allowLivePayments=livePaymentsAllowed(env);
+  if(!order.isTest&&!allowLivePayments) throw new CommerceError(409,"live_payments_disabled");
   const attempt=await env.DB.prepare(`SELECT ${attemptColumns} FROM payment_attempt WHERE id=? AND order_id=?`).bind(order.activeAttemptId,order.id).first<Attempt>();
   if(!attempt || attempt.status!=="preparing") return order;
   const access=await buyerToken(order,env);
   const fragment=btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify({orderPublicId:order.publicId,orderAccessToken:access})))).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"");
-  const result=await provider.initiate({credentials:await credential(env,attempt.credentialVersionId,order.merchantId),merchantOid:attempt.merchantOid,customer:{name:order.customerName,email:order.customerEmail,phone:order.customerPhone,address:order.customerAddress},items:await orderItems(env,order.id),amountMinor:order.amountMinor,currency:order.currency,isTest:Boolean(order.isTest),userIp:request.headers.get("CF-Connecting-IP")??"127.0.0.1",returnUrl:new URL(`/checkout/result#${fragment}`,env.AUTH_ORIGIN).href});
+  const result=await provider.initiate({credentials:await credential(env,attempt.credentialVersionId,order.merchantId),merchantOid:attempt.merchantOid,customer:{name:order.customerName,email:order.customerEmail,phone:order.customerPhone,address:order.customerAddress},items:await orderItems(env,order.id),amountMinor:order.amountMinor,currency:order.currency,isTest:Boolean(order.isTest),allowLivePayments,userIp:request.headers.get("CF-Connecting-IP")??"127.0.0.1",returnUrl:new URL(`/checkout/result#${fragment}`,env.AUTH_ORIGIN).href});
+  if(result.kind==="blocked"||!order.isTest&&!livePaymentsAllowed(env)) throw new CommerceError(409,"live_payments_disabled");
   if(result.kind==="ready"){
     await env.DB.prepare(`UPDATE payment_attempt SET status='released',provider_token=?,released_at=? WHERE id=? AND status='preparing' AND terminal_event_id IS NULL AND EXISTS(SELECT 1 FROM commerce_order WHERE id=payment_attempt.order_id AND active_attempt_id=payment_attempt.id AND payment_status='pending' AND expires_at>${sqlNow})`).bind(result.token,Date.now(),attempt.id).run();
   }else{
@@ -202,6 +215,7 @@ async function callback(request:Request,env:CommerceEnv):Promise<Response>{
 }
 async function retry(request:Request,env:CommerceEnv,publicId:string,provider:PaymentProvider):Promise<CheckoutResponse>{
   const order=await buyerOrder(request,env,publicId);
+  if(!order.isTest&&!livePaymentsAllowed(env)) throw new CommerceError(409,"live_payments_disabled");
   if(!(await env.CHECKOUT_RATE_LIMIT.limit({key:`checkout-ip:${request.headers.get("CF-Connecting-IP")??"unknown"}`})).success || !(await env.CHECKOUT_RATE_LIMIT.limit({key:`checkout:${request.headers.get("CF-Connecting-IP")??"unknown"}:${order.merchantId}`})).success) throw new CommerceError(429,"rate_limited");
   const input=await inputJson(request,4096); if(typeof input.idempotencyKey!=="string"||!noncePattern.test(input.idempotencyKey)) throw new CommerceError(400,"invalid_retry");
   const replay=await env.DB.prepare(`SELECT ${attemptColumns} FROM payment_attempt WHERE order_id=? AND retry_key=?`).bind(order.id,input.idempotencyKey).first<Attempt>();
@@ -216,6 +230,7 @@ async function retry(request:Request,env:CommerceEnv,publicId:string,provider:Pa
   ]);
   const fresh=await env.DB.prepare(`SELECT ${orderColumns} FROM commerce_order WHERE id=?`).bind(order.id).first<OrderRow>();
   if(!fresh)throw new CommerceError(409,"retry_not_allowed");
+  if(!fresh.isTest&&!livePaymentsAllowed(env))throw new CommerceError(409,"live_payments_disabled");
   if(fresh.activeAttemptId!==id){
     const winner=await env.DB.prepare("SELECT id FROM payment_attempt WHERE order_id=? AND retry_key=? AND id=?").bind(order.id,input.idempotencyKey,fresh.activeAttemptId).first();
     if(!winner)throw new CommerceError(409,"retry_not_allowed");
@@ -236,11 +251,13 @@ async function settings(env: CommerceEnv, merchantId: string): Promise<PaymentSe
   if (!store.verifiedAt) reasons.push("site_unverified");
   if (!store.emailVerified) reasons.push("owner_email_unverified");
   if (store.status !== "live" || store.liveRevision < 1 || store.siteRevision !== store.liveSiteRevision) reasons.push("publication_required");
-  return { configured: Boolean(saved), merchantId: saved?.merchantId ?? null, merchantKey: saved?.merchantKey ?? null, merchantSalt: saved?.merchantSalt ?? null, currency: store.currency, mode: store.mode, checkoutEnabled: Boolean(store.checkoutEnabled), readiness: reasons.length === 0, readinessReasons: reasons, callbackUrl: new URL("/api/payments/paytr/callback", env.AUTH_ORIGIN).href, credentialVersion: store.credentialVersionId };
+  if (store.mode === "live" && !livePaymentsAllowed(env)) reasons.push("live_payments_disabled");
+  return { configured: Boolean(saved), merchantId: saved?.merchantId ?? null, merchantKey: saved?.merchantKey ?? null, merchantSalt: saved?.merchantSalt ?? null, currency: store.currency, mode: store.mode, checkoutEnabled: Boolean(store.checkoutEnabled), livePaymentsAllowed: livePaymentsAllowed(env), readiness: reasons.length === 0, readinessReasons: reasons, callbackUrl: new URL("/api/payments/paytr/callback", env.AUTH_ORIGIN).href, credentialVersion: store.credentialVersionId };
 }
 async function saveSettings(request: Request, env: CommerceEnv, auth: Authority): Promise<PaymentSettingsResponse> {
   const input = await inputJson(request, 8192);
   if ((input.mode !== "test" && input.mode !== "live") || typeof input.checkoutEnabled !== "boolean") throw new CommerceError(400, "invalid_payment_settings");
+  if (input.mode === "live" && !livePaymentsAllowed(env)) throw new CommerceError(409, "live_payments_disabled");
   const credentialsProvided = input.merchantId !== undefined || input.merchantKey !== undefined || input.merchantSalt !== undefined;
   const current = await getStore(env, auth.merchantId);
   let versionId = current.credentialVersionId;

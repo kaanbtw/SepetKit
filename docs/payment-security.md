@@ -6,6 +6,16 @@
 
 PayTR initiation limits apply before insertion: name60, address400, phone20, ASCII email100. Definitive admission validation rejection permits correction; ambiguous network failure reuses the frozen body/idempotency key instead of creating another order.
 
+## Development-only payment policy
+
+`src/payment-policy.ts` permits live initiation only when `APP_ENV` is exactly `production` and `ALLOW_LIVE_PAYMENTS` is exactly `1`. Local/staging, missing or malformed opt-in fail closed. The current authorized configuration is local with opt-in disabled.
+
+Restricted live-settings writes fail before encryption, credentials, settings or audit mutations. Public readiness disables checkout for saved-live merchants without changing the saved preference or the credential-configured `providerReady` fact. Owners must explicitly save test mode; authenticated owner tests always create test orders.
+
+Orders keep their immutable mode. Admission and retry guards also cover idempotency replay and race winners. Initiation checks policy before credential decryption; the PayTR adapter independently refuses a live request before signing or fetching. Actionable legacy live status hides payment URLs and disables retry. The browser still polls pending status so historical authenticated callbacks and scheduled expiry remain visible. Paid history and callback reconciliation are not relabeled or discarded.
+
+PayTR credentials remain separate encrypted records for each merchant. No platform-global merchant account is configured. A previously disclosed genuine provider token cannot be revoked by this application gate; native acceptance uses only synthetic legacy tokens.
+
 ## Credential encryption and rotation
 
 `src/paytr.ts` uses native Worker WebCrypto AES-GCM with random12-byte IVs. AAD binds store ID and master-key version; moved/tampered envelopes fail decryption. `PAYMENT_CREDENTIALS_ENCRYPTION_KEY` is base64-encoded32 random bytes, stored as a Worker secret, not in D1 or the dashboard.

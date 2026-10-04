@@ -14,13 +14,15 @@ bun install --frozen-lockfile
 
 `.dev.vars.example` dosyasını `.dev.vars` olarak kopyalayın ve yer tutucuları gerçek değerlerle değiştirin. Mevcut secret dosyalarının üzerine yazmayın. `BETTER_AUTH_SECRET` en az 32 karakter; `PAYMENT_CREDENTIALS_ENCRYPTION_KEY` base64 kodlu 32 rastgele byte olmalıdır. Secret üretirken terminale değer yazdırmak yerine doğrudan Git dışında kalan dosyaya kaydedin.
 
-Gerçek OTP için Resend API anahtarı ve doğrulanmış gönderici adresi gerekir. Eksik veya reddedilen gönderim `503 DELIVERY_UNAVAILABLE` verir; başarılı HTTP yanıtı gelen kutusuna teslimat garantisi değildir.
+Yerel örnek `RESEND_FROM_EMAIL=onboarding@resend.dev` kullanır. Bu deneme göndericisi yalnızca Resend hesabınıza bağlı e-posta adresine gönderim yapabilir; diğer merchant ve müşteri adresleri için doğrulanmış gönderici domain'i gerekir. API anahtarının kaydedilmiş olması geçerlilik veya teslimat kanıtı değildir. Eksik veya reddedilen gönderim `503 DELIVERY_UNAVAILABLE` verir; başarılı HTTP yanıtı gelen kutusuna teslimat garantisi değildir. Bkz. [Resend deneme domain'i sınırı](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain).
 
 ```sh
 bun run dev
 ```
 
 Bu komut yerel D1 migration'larını uygular, frontend'i derler ve aynı-origin Worker'ı `http://127.0.0.1:8787` üzerinde başlatır. `.dev.vars`, `.env`, `.wrangler/` ve derleme çıktıları Git dışında tutulur. Wrangler yapılandırması yalnızca yerel D1 içindir.
+
+Yerel secret dosyasında `APP_ENV=local`, `AUTH_ORIGIN=http://127.0.0.1:8787` ve `ALLOW_LIVE_PAYMENTS=0` kullanın. Canlı ödeme yalnızca `APP_ENV=production` ve tam olarak `ALLOW_LIVE_PAYMENTS=1` birlikte sağlandığında mümkün olur; local/staging ortamlarında flag `1` olsa bile engellenir. Şu anki çalışma yalnızca geliştirme içindir; bu değerleri canlı ödeme veya deployment için değiştirmeyin.
 
 Eski hesap taşımasını denemek için yalnızca yerelde `LOCAL_TEST_ACCOUNT=1` ve `bun run seed:local` kullanın. `test/test` hesabı normal parola girişinde değil, eski hesap taşıma akışında kullanılabilir. Üretimde flag `0` kalır; bu zayıf credential üretim verisine eklenmez.
 
@@ -43,7 +45,7 @@ Eski hesap taşımasını denemek için yalnızca yerelde `LOCAL_TEST_ACCOUNT=1`
 4. Site editöründe mevcut düğmeleri seçilen ürüne eşleyin. Eşlemeler pathname ve tekil CSS seçicisine bağlıdır. iframe ve shadow-root içindeki merchant düğmeleri desteklenmez.
 5. Taslak revizyonunu açıkça onaylayarak yayınlayın. Ürünler, eşlemeler ve mağaza metadata'sı aynı D1 batch ile atomik canlı sürüme geçer. Site yayın eylemi de tüm bu taslağı yayınlar; ayrı bir ürün-yayınlama garantisi vermez.
 6. Mağazaya ait PayTR credential'larını test modunda kaydedin. Kurulum, doğrulanmış owner mailbox, canlı yayın ve checkout etkinliği tamamlanmadan checkout açılmaz.
-7. Test siparişiyle hosted akışı kontrol edin; gerçek PayTR kabulü tamamlandıktan sonra canlı modu açın.
+7. Test siparişiyle hosted akışı kontrol edin. Geliştirme ortamında canlı mod kaydedilemez. Eski bir canlı ayar varsa test modunu açıkça kaydedin; eski canlı siparişler yeniden etiketlenmez, ödeme bağlantısı ve yeniden deneme açılmaz. Gerçek PayTR test callback'i için sağlayıcının erişebildiği HTTPS adres gerekir; loopback callback adresini gerçek PayTR paneline bağlamayın.
 
 Ürün arşivleme eski siparişleri veya mevcut canlı snapshot'ı değiştirmez. Değişiklik sonraki yayınla görünür olur. Store/account silme işlemi sunulmaz; business kayıtlarını silen veya çalışmayan sahte bir kontrol yoktur. Para birimi değiştirmek döviz dönüşümü yapmaz; yayın öncesinde fiyatları gözden geçirin.
 
@@ -120,9 +122,9 @@ bun run build
 
 Custom SQL trigger'lar ve backfill'ler Drizzle snapshot'ında temsil edilmez. Gelecekte generated SQLite table rebuild'inde immutable trigger'ları ayrıca koruyup gerçek D1 üzerinde doğrulayın. Migration geçmişini değiştirmeyin; üretim öncesi backup/restore ve staging migration kabulü yapın.
 
-Alchemy için `.env.example` içindeki gerekli değerleri Git dışında `.env` dosyasına koyun; Cloudflare OAuth profilini yapılandırın. `APP_ENV` üretimde `production`, ayrı staging kaynağında `staging` olmalıdır. Alchemy başka değeri kaynak oluşturmadan reddeder; loopback/seed izni yalnızca yerel Wrangler'a aittir. Staging için üretimden ayrı Alchemy stage, D1 ve secret seti kullanın. `PAYMENT_CREDENTIALS_KEY_VERSION` initial default `1` olsa da rotasyonda açıkça artırılmalıdır. Eski anahtarları `PAYMENT_CREDENTIALS_PREVIOUS_KEYS` JSON keyring'inde onlara referans veren credential envelope'ları, pending attempt ve buyer capability'ler kaldığı sürece tutun. Bkz. [ödeme güvenliği](docs/payment-security.md).
+Alchemy için `.env.example` içindeki gerekli değerleri Git dışında `.env` dosyasına koyun. Örneğin güvenli varsayılanı `APP_ENV=local` olduğu için Alchemy kaynak oluşturmadan reddeder. Yalnızca ileride açıkça onaylanmış deployment için Cloudflare OAuth profilini ve ayrı staging ortamını yapılandırın. Alchemy kaynakları yalnızca `staging` veya `production` ortam adını kabul eder; staging'de `ALLOW_LIVE_PAYMENTS=0` kalır ve canlı ödemeler ayrıca sunucuda engellenir. Staging için üretimden ayrı Alchemy stage, D1 ve secret seti kullanın. `PAYMENT_CREDENTIALS_KEY_VERSION` initial default `1` olsa da rotasyonda açıkça artırılmalıdır. Eski anahtarları `PAYMENT_CREDENTIALS_PREVIOUS_KEYS` JSON keyring'inde onlara referans veren credential envelope'ları, pending attempt ve buyer capability'ler kaldığı sürece tutun. Bkz. [ödeme güvenliği](docs/payment-security.md).
 
-`bun run infra:plan` ve `bun run infra:deploy` mevcut `prod` aşamasını kullanır. Deploy migration ve Worker değişikliklerini üretime uygular; yalnızca açık onayla çalıştırın. Yerel `wrangler.dev.jsonc` ile üretim deploy yapmayın. Bu çalışma kapsamında deployment yapılmadı.
+`bun run infra:plan` ve `bun run infra:deploy` artık `dev` aşamasını seçer; aşama adı tek başına güvenlik veya deployment onayı değildir. Mevcut local ortam yapılandırması deployment'ı reddeder. Deploy migration ve Worker değişikliklerini uzak kaynaklara uygular; yalnızca ayrı açık onayla çalıştırın. Yerel `wrangler.dev.jsonc` ile üretim deploy yapmayın. Bu çalışma kapsamında deployment yapılmadı.
 
 ## Gerçek runtime kabulü
 
@@ -142,9 +144,9 @@ bunx wrangler deploy --dry-run --config wrangler.dev.jsonc --outdir .wrangler/sm
 node scripts/check-worker.ts .wrangler/smoke/worker.js
 ```
 
-`--dry-run` deployment değildir. Fixture yalnızca resmi Resend ve PayTR get-token ağ sınırlarını simüle eder; gerçek Worker/D1/WebCrypto/callback/cron/outbox state'leri çalışır. Bağımsız Node HMAC üretimi, provider body/key deduplication, races, rollback, mode/surcharge ve immutable-data sınırları doğrulanır.
+`--dry-run` deployment değildir. Kabul script'i canlı muhasebe/callback/fulfillment davranışını yalnızca izole HTTPS, `production` + açık opt-in ve sahte credential fixture'larıyla çalıştırır; ardından local/staging ve eksik/geçersiz opt-in matrisinde canlı engelini, eski token/replay/retry yollarını ve iki mağazanın ayrı test imzalarını doğrular. Yalnızca resmi Resend ve PayTR get-token ağ sınırları simüle edilir; beklenmeyen dış trafik reddedilir. Gerçek Worker/D1/WebCrypto/callback/cron/outbox state'leri, bağımsız Node HMAC üretimi, races, rollback ve immutable-data sınırları çalışır. Yerel secret dosyaları bu fixture'a aktarılmaz.
 
-`--serve` seçeneği aynı fixture'ı `8788` üzerinde tarayıcıya açar. D1 geçicidir; `.wrangler/smoke/` içindeki OTP/dummy-credential/callback fixture dosyalarını paylaşmayın veya commit etmeyin. Frontend yeniden derlendiyse assets manifest'i yenilemek için fixture'ı yeniden başlatın.
+`--serve` seçeneği fixture'ı `http://127.0.0.1:8788` üzerinde tarayıcıya açar; bu mod local/test-only'dir ve simüle PayTR sınırı da `test_mode=1` ister. D1 geçicidir; `.wrangler/smoke/` içindeki OTP/dummy-credential/callback fixture dosyalarını paylaşmayın veya commit etmeyin. Frontend yeniden derlendiyse assets manifest'i yenilemek için fixture'ı yeniden başlatın.
 
 Tarayıcıda gerçek mapping-only entegrasyon için dashboard'dan mağaza ID'sini ve public `data-sepet-token` değerini alın:
 
