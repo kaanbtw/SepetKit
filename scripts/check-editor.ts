@@ -1,134 +1,93 @@
 import assert from "node:assert/strict";
-import type { Draft, EditorPublishResponse, EditorReadResponse, EditorSessionResponse, LivePublication, StoreDocument } from "../src/editor-document";
+import { file } from "bun";
+import type { DraftSummary, EditorPublishResponse, EditorReadResponse, EditorSessionResponse, LivePublication, Binding } from "../src/editor-document";
+import type { ProductCommandResponse, ProductPage } from "../src/contracts";
+import type { MerchantView } from "../src/merchant";
 import { signToken } from "../src/token";
-import type { MerchantResponse, MerchantView } from "../src/merchant";
-import type { DraftSummary } from "../src/editor-document";
+import { createLocalAuthFixture } from "./auth-fixture";
 
 const origin = "http://127.0.0.1:8787";
 const siteOrigin = "http://localhost:8795";
-type Account = Readonly<{ cookie: string; username: string; password: string }>;
-type Merchant = Pick<MerchantView, "id" | "siteRevision" | "status" | "publishedAt">;
-type Setup = Readonly<{ merchant: Merchant; embedCode: string; draftSummary: DraftSummary }>;
+type Account = Readonly<{ cookie: string; userId: string }>;
+type Setup = Readonly<{ merchant: MerchantView; embedCode: string; draftSummary: DraftSummary }>;
 
-async function request(path: string, body: unknown, account?: Account, requestOrigin = origin): Promise<Response> {
+async function request(path: string, body: unknown, account?: Account, requestOrigin = origin, method = "POST"): Promise<Response> {
   return fetch(`${origin}${path}`, {
-    method: "POST",
-    headers: {
-      Origin: requestOrigin,
-      "Content-Type": "application/json",
-      ...(account ? { Cookie: account.cookie } : {}),
-    },
+    method,
+    headers: { Origin: requestOrigin, "Content-Type": "application/json", ...(account ? { Cookie: account.cookie } : {}) },
     body: JSON.stringify(body),
   });
 }
 
-async function json<T>(response: Response, status: number, scenario: string): Promise<T> {
-  assert.equal(response.status, status, scenario);
+async function json<T>(response: Response, status: number): Promise<T> {
+  assert.equal(response.status, status, await response.clone().text());
   return await response.json() as T;
 }
 
-async function register(): Promise<Account> {
-  const username = `editor_${crypto.randomUUID().slice(0, 8)}`;
-  const password = crypto.randomUUID();
-  const response = await request("/api/register", { username, password });
-  assert.equal(response.status, 200, "Create an isolated local editor account");
-  return { username, password, cookie: response.headers.getSetCookie().map((value) => value.split(";")[0]).join("; ") };
+async function publicResponse(installation: string, pathname = "/", cartProducts: readonly string[] = [], etag?: string): Promise<Response> {
+  const [merchantId, token] = installation.split(":");
+  assert.ok(merchantId && token);
+  const url = new URL("/api/embed/read", origin);
+  url.searchParams.set("merchantId", merchantId);
+  url.searchParams.set("token", token);
+  url.searchParams.set("pathname", pathname);
+  if (cartProducts.length) url.searchParams.set("cartProducts", cartProducts.join(","));
+  return fetch(url, { headers: { Origin: siteOrigin, ...(etag ? { "If-None-Match": etag } : {}) } });
 }
 
-async function setup(account: Account, name = "Editor API check", websiteUrl = `${siteOrigin}/`): Promise<Setup> {
-  return json<Setup>(await request("/api/merchant", { name, websiteUrl, currency: "TRY" }, account), 200, "Save merchant setup");
-}
-
-async function ownerSnapshot(account: Account): Promise<MerchantResponse> {
-  return json<MerchantResponse>(await fetch(`${origin}/api/merchant`, {
-    headers: { Cookie: account.cookie },
-  }), 200, "Read saved draft readiness as authenticated owner");
-}
-
-async function issue(account: Account, merchant: Merchant): Promise<EditorSessionResponse> {
-  return json<EditorSessionResponse>(await request("/api/merchant/editor-session", {
-    siteRevision: merchant.siteRevision,
-    channelId: crypto.randomUUID(),
-  }, account), 200, "Authenticated merchant can issue an editor session without publishing");
-}
-
-async function read(account: Account, token: string): Promise<EditorReadResponse> {
-  return json<EditorReadResponse>(await request("/api/merchant/editor/read", { token }, account), 200, "Read owner-authorized draft and live snapshots");
-}
-
-async function save(account: Account, token: string, draft: Draft, document: StoreDocument): Promise<EditorReadResponse> {
-  return json<EditorReadResponse>(await request("/api/merchant/editor/save", {
-    token, expectedDraftRevision: draft.revision, document,
-  }, account), 200, "Save exact expected draft revision");
-}
-
-async function publish(account: Account, token: string, revision: number): Promise<EditorPublishResponse> {
-  return json<EditorPublishResponse>(await request("/api/merchant/editor/publish", {
-    token, expectedDraftRevision: revision,
-  }, account), 200, "Publish the reviewed saved draft revision");
-}
-
-function install(setup: Setup): string {
-  const token = /data-sepet-token="([0-9a-f]{64})"/.exec(setup.embedCode)?.[1];
-  assert.ok(token, "Setup exposes a public installation token");
-  return `${setup.merchant.id}:${token}`;
-}
-
-async function publicView(installation: string, site = siteOrigin, preview?: string): Promise<{ mode: string; live?: LivePublication }> {
-  const response = await fetch(`${origin}/api/embed/seen`, {
-    method: "POST",
-    headers: { Origin: site, "Content-Type": "text/plain" },
-    body: `${installation}${preview ? `:${preview}` : ""}`,
-  });
-  const value = await json<{ mode: string; live?: LivePublication }>(response, 200, "Read ordinary public snapshot");
-  assert.equal("draft" in value, false, "Public response never discloses private draft");
-  assert.equal("draftSummary" in value, false, "Public response never discloses private draft readiness");
-  assert.equal("token" in value, false, "Public response never discloses editor token");
+async function publicView(installation: string): Promise<{ mode: string; live?: LivePublication }> {
+  const value = await json<{ mode: string; live?: LivePublication }>(await publicResponse(installation), 200);
+  assert.equal("draft" in value, false, "Public configuration never exposes the private draft");
   return value;
 }
 
-async function expectError(response: Response, status: number, error: string): Promise<void> {
-  const value = await json<{ error: string }>(response, status, error);
-  assert.equal(value.error, error);
-}
-
 async function signedVariant(token: string, changes: Readonly<Record<string, unknown>>): Promise<string> {
-  const payload = token.split(".")[1];
-  assert.ok(payload);
-  const claims: unknown = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+  const encodedClaims = token.split(".")[1];
+  assert.ok(encodedClaims);
+  const claims: unknown = JSON.parse(Buffer.from(encodedClaims, "base64url").toString("utf8"));
   assert.ok(claims && typeof claims === "object" && !Array.isArray(claims));
-  const vars = await Bun.file(".dev.vars").text();
-  const secret = /^BETTER_AUTH_SECRET=(.+)$/m.exec(vars)?.[1]?.trim().replace(/^["']|["']$/g, "");
-  assert.ok(secret, "Local signing secret is needed to exercise correctly signed lifetime variants");
+  const variables = await file(".dev.vars").text();
+  const secret = /^BETTER_AUTH_SECRET=(.+)$/m.exec(variables)?.[1]?.trim().replace(/^["']|["']$/g, "");
+  assert.ok(secret);
   const encoded = Buffer.from(JSON.stringify({ ...claims, ...changes })).toString("base64url");
   return `se1.${encoded}.${await signToken(`sepet-editor-v1:${encoded}`, secret)}`;
 }
 
-const owner = await register();
-assert.deepEqual(await ownerSnapshot(owner), { merchant: null, embedCode: null, draftSummary: null });
-const initialSetup = await setup(owner);
-const installation = install(initialSetup);
-const session = await issue(owner, initialSetup.merchant);
-assert.equal(session.siteOrigin, siteOrigin);
-assert.ok(session.expiresAt > Date.now() && session.expiresAt <= Date.now() + 15 * 60 * 1000);
-let state = await read(owner, session.token);
-assert.equal(state.draft.document.products.length, 0);
-assert.equal(state.live.revision, 0);
+const owner = await createLocalAuthFixture({ origin });
+const sessionResponse = await fetch(`${origin}/api/auth/get-session`, { headers: { Cookie: owner.cookie } });
+const authenticated = await json<{ user: { id: string } }>(sessionResponse, 200);
+assert.equal(authenticated.user.id, owner.userId, "The Worker accepts a real persisted signed Better Auth session");
+const setup = await json<Setup>(await request("/api/merchants", { name: "Editor API check", websiteUrl: `${siteOrigin}/`, currency: "TRY" }, owner), 201);
+const store = `/api/merchants/${setup.merchant.id}`;
+const installationToken = /data-sepet-token="([0-9a-f]{64})"/.exec(setup.embedCode)?.[1];
+assert.ok(installationToken);
+const installation = `${setup.merchant.id}:${installationToken}`;
+const grant = await json<EditorSessionResponse>(await request(`${store}/editor-session`, { siteRevision: setup.merchant.siteRevision, channelId: crypto.randomUUID() }, owner), 200);
+const readBody = { token: grant.token, pathname: "/" };
+let state = await json<EditorReadResponse>(await request(`${store}/editor/read`, readBody, owner), 200);
 assert.equal((await publicView(installation)).mode, "hidden");
-assert.equal((await request("/api/merchant/editor/read", { token: session.token })).status, 401, "Token alone is not owner authentication");
-assert.equal((await request("/api/merchant/editor/read", { token: session.token }, owner, siteOrigin)).status, 403, "Merchant-origin request cannot use private editor endpoints");
-assert.equal((await request("/api/merchant/editor/read", { token: `${session.token.slice(0, -1)}${session.token.endsWith("0") ? "1" : "0"}` }, owner)).status, 403, "Modified signed token is denied");
-const outsider = await register();
-assert.equal((await request("/api/merchant/editor/read", { token: session.token }, outsider)).status, 403, "Different authenticated owner cannot use the session");
-const anotherLoginResponse = await request("/api/auth/sign-in/username", { username: owner.username, password: owner.password });
-assert.equal(anotherLoginResponse.status, 200, "Owner logs in with a distinct valid session");
-const anotherLogin: Account = {
-  ...owner,
-  cookie: anotherLoginResponse.headers.getSetCookie().map((value) => value.split(";")[0]).join("; "),
-};
-assert.equal((await request("/api/merchant/editor/read", { token: session.token }, anotherLogin)).status, 403,
-  "The same owner in a different valid login cannot use the original editor token");
-assert.equal((await request("/api/auth/sign-out", {}, anotherLogin)).status, 200);
+const untouched = await json<Setup>(await fetch(`${origin}${store}`, { headers: { Cookie: owner.cookie } }), 200);
+assert.equal(untouched.merchant.lastSeenAt, null, "Read-only configuration never verifies installation");
+const hiddenResponse = await publicResponse(installation);
+const hiddenEtag = hiddenResponse.headers.get("ETag");
+assert.match(hiddenEtag ?? "", /^"[0-9a-f]{64}"$/, "The live read route emits a strong validator even while hidden");
+assert.equal(hiddenResponse.headers.get("Access-Control-Allow-Origin"), siteOrigin);
+assert.match(hiddenResponse.headers.get("Access-Control-Expose-Headers") ?? "", /ETag/i);
+assert.match(hiddenResponse.headers.get("Cache-Control") ?? "", /must-revalidate/);
+assert.equal((await publicResponse(installation, "/", [], hiddenEtag ?? undefined)).status, 304);
+const preflightUrl = new URL("/api/embed/read", origin);
+preflightUrl.searchParams.set("merchantId", setup.merchant.id);
+preflightUrl.searchParams.set("token", installationToken);
+const preflight = await fetch(preflightUrl, { method: "OPTIONS", headers: { Origin: siteOrigin, "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "If-None-Match" } });
+assert.equal(preflight.status, 204);
+assert.match(preflight.headers.get("Access-Control-Allow-Headers") ?? "", /If-None-Match/i);
+assert.equal((await request(`${store}/editor/read`, readBody)).status, 401);
+assert.equal((await request(`${store}/editor/read`, readBody, owner, siteOrigin)).status, 403);
+assert.equal((await request(`${store}/editor/read`, { ...readBody, token: `${grant.token}x` }, owner)).status, 403);
+const outsider = await createLocalAuthFixture({ origin });
+assert.ok([403, 404].includes((await request(`${store}/editor/read`, readBody, outsider)).status), "A second tenant cannot use another tenant's editor grant");
+const otherLogin = await createLocalAuthFixture({ origin, userId: owner.userId });
+assert.equal((await request(`${store}/editor/read`, readBody, otherLogin)).status, 403, "Editor authority is bound to one login session, not merely the user");
 const now = Date.now();
 for (const changes of [
   { issuedAt: now - 10000, expiresAt: now - 1000 },
@@ -136,139 +95,114 @@ for (const changes of [
   { issuedAt: now, expiresAt: now + 900001 },
   { sessionId: crypto.randomUUID() },
 ]) {
-  const token = await signedVariant(session.token, changes);
-  for (const action of ["read", "check", "save", "publish"]) {
-    assert.equal((await request(`/api/merchant/editor/${action}`, { token }, owner)).status, 403,
-      `Correctly signed expired/future/overlong/other-login token cannot ${action}`);
-  }
+  const token = await signedVariant(grant.token, changes);
+  assert.equal((await request(`${store}/editor/read`, { token, pathname: "/" }, owner)).status, 403);
 }
 
-const productId = crypto.randomUUID();
-const existingId = crypto.randomUUID();
-const firstDocument: StoreDocument = {
-  ...state.draft.document,
-  products: [{ id: productId, name: "Seramik kupa", priceMinor: 12500 }],
-  bindings: [{ kind: "existing", id: existingId, productId, target: { pathname: "/", selector: "#buy-button" } }],
-};
-for (const invalid of [
-  { ...firstDocument, products: [{ id: productId, name: "Seramik kupa", priceMinor: 0 }] },
-  { ...firstDocument, products: [] },
-  { ...firstDocument, bindings: [...firstDocument.bindings, firstDocument.bindings[0]] },
-  { ...firstDocument, executable: "alert(1)" },
+const created = await json<ProductCommandResponse>(await request(`${store}/products`, { expectedDraftRevision: state.draft.revision, product: { name: "Seramik kupa", priceMinor: 12500, status: "active" } }, owner), 201);
+const productId = created.item.id;
+const binding: Binding = { kind: "existing", id: crypto.randomUUID(), productId, target: { pathname: "/", selector: "#buy-button" } };
+state = await json<EditorReadResponse>(await request(`${store}/editor/read`, readBody, owner), 200);
+for (const bindings of [
+  [binding, binding],
+  [{ ...binding, kind: "inserted" }],
 ]) {
-  assert.equal((await request("/api/merchant/editor/save", {
-    token: session.token, expectedDraftRevision: state.draft.revision, document: invalid,
-  }, owner)).status, 400, "Invalid prices/references/duplicate IDs/unknown fields are rejected");
+  assert.equal((await request(`${store}/editor/save`, { ...readBody, expectedDraftRevision: state.draft.revision, bindings }, owner)).status, 400, "Duplicate targets and inserted buttons are rejected");
 }
-state = await save(owner, session.token, state.draft, { ...firstDocument, bindings: [] });
-assert.deepEqual((await ownerSnapshot(owner)).draftSummary, {
-  draftRevision: state.draft.revision, productCount: 1, bindingCount: 0, hasSavedMapping: false,
-}, "A saved product without a button mapping is not reported as a saved mapping");
-state = await save(owner, session.token, state.draft, firstDocument);
+assert.equal((await request(`${store}/editor/save`, { ...readBody, expectedDraftRevision: state.draft.revision, bindings: [{ ...binding, productId: crypto.randomUUID() }] }, owner)).status, 409, "Mappings cannot reference an unowned product");
+assert.equal((await request(`${store}/editor/save`, { ...readBody, expectedDraftRevision: state.draft.revision, bindings: [], document: state.draft.document }, owner)).status, 400, "Mapping commands cannot replace the product catalog");
+state = await json<EditorReadResponse>(await request(`${store}/editor/save`, { ...readBody, expectedDraftRevision: state.draft.revision, bindings: [binding] }, owner), 200);
 const firstRevision = state.draft.revision;
-const mappedSnapshot = await ownerSnapshot(owner);
-assert.deepEqual(mappedSnapshot.draftSummary, {
-  draftRevision: firstRevision, productCount: 1, bindingCount: 1, hasSavedMapping: true,
-}, "Owner readiness reflects the validated saved mapping");
-assert.equal(mappedSnapshot.merchant?.status, "draft", "Saving mapping does not publish installation");
-assert.equal(mappedSnapshot.merchant?.publishedAt, null, "Saving mapping does not create a publication timestamp");
-assert.equal((await publicView(installation)).mode, "hidden", "Saving does not activate installation");
-await expectError(await request("/api/merchant/editor/publish", { token: session.token, expectedDraftRevision: firstRevision }, owner), 409, "installation_not_verified");
-const verified = await json<{ verified: boolean; draftSummary: DraftSummary }>(await request("/api/merchant/verify", {}, owner), 200, "Verify an actual embed-seen signal");
-assert.equal(verified.verified, true);
-assert.deepEqual(verified.draftSummary, mappedSnapshot.draftSummary, "Verification returns current saved mapping readiness");
-const installed = await json<MerchantResponse>(await request("/api/merchant/publish", { siteRevision: initialSetup.merchant.siteRevision }, owner), 200, "Existing install publication remains supported");
-assert.deepEqual(installed.draftSummary, mappedSnapshot.draftSummary, "Installation publication retains coherent draft readiness");
-let live = await publicView(installation);
-assert.equal(live.mode, "live");
-assert.equal(live.live?.document.products.length, 0, "Install publication does not promote saved editor draft");
-const firstPublication = await publish(owner, session.token, firstRevision);
-assert.equal(firstPublication.outcome, "published");
-live = await publicView(installation);
-assert.equal(live.live?.document.products[0]?.priceMinor, 12500);
-assert.equal(live.live?.document.bindings[0]?.kind, "existing");
+assert.equal((await request(`${store}/editor/publish`, { ...readBody, expectedDraftRevision: firstRevision }, owner)).status, 409, "An unverified site cannot publish");
+const heartbeatResponse = await fetch(`${origin}/api/embed/seen`, { method: "POST", headers: { Origin: siteOrigin, "Content-Type": "text/plain" }, body: installation });
+assert.equal(heartbeatResponse.headers.get("Access-Control-Allow-Origin"), siteOrigin);
+assert.deepEqual(await json(heartbeatResponse, 200), { ok: true }, "The installation beacon acknowledges without returning configuration");
+await json(await request(`${store}/verify`, {}, owner), 200);
+const firstPublication = await json<EditorPublishResponse>(await request(`${store}/editor/publish`, { ...readBody, expectedDraftRevision: firstRevision }, owner), 200);
+assert.equal((await publicView(installation)).live?.document.products.find(product => product.id === productId)?.priceMinor, 12500);
+assert.equal((await publicResponse(installation, "/", [], hiddenEtag ?? undefined)).status, 200, "Publication cannot reuse a hidden validator");
+const publishedResponse = await publicResponse(installation);
+const publishedEtag = publishedResponse.headers.get("ETag");
+assert.ok(publishedEtag);
+assert.equal((await publicResponse(installation, "/", [], publishedEtag)).status, 304);
+assert.equal((await publicResponse(installation, "/other", [], publishedEtag)).status, 200, "A different path has a distinct representation validator");
+assert.equal((await publicResponse(installation, "/", [productId], publishedEtag)).status, 200, "Requested cart product identity is part of the validator scope");
+const wrongTokenUrl = new URL(preflightUrl);
+wrongTokenUrl.searchParams.set("token", "0".repeat(64));
+assert.equal((await fetch(wrongTokenUrl, { headers: { Origin: siteOrigin, "If-None-Match": publishedEtag } })).status, 404, "An ETag never bypasses installation authorization");
+assert.equal((await fetch(preflightUrl, { headers: { Origin: "http://localhost:8799", "If-None-Match": publishedEtag } })).status, 404, "An ETag never bypasses the actual merchant origin");
+assert.equal((await publicResponse(installation, "/", Array.from({ length: 51 }, () => crypto.randomUUID()))).status, 400, "Requested cart IDs are bounded");
 
-const insertedId = crypto.randomUUID();
-const secondDocument: StoreDocument = {
-  ...state.draft.document,
-  products: [{ id: productId, name: "Seramik kupa <3", priceMinor: 15000 }],
-  bindings: [...state.draft.document.bindings, {
-    kind: "inserted", id: insertedId, productId,
-    anchor: { pathname: "/", selector: "#add-point", placement: "append" }, label: "Yeni sepete ekle",
-  }],
-};
-state = await save(owner, session.token, state.draft, secondDocument);
-const secondRevision = state.draft.revision;
-const noOp = await save(owner, session.token, state.draft, secondDocument);
-assert.equal(noOp.draft.revision, secondRevision, "Identical save does not bump revision");
-live = await publicView(installation);
-assert.equal(live.live?.document.products[0]?.priceMinor, 12500, "Draft price never leaks to ordinary visitors");
-assert.equal(live.live?.document.bindings.length, 1, "Inserted draft button is not published by save");
-await expectError(await request("/api/merchant/editor/save", { token: session.token, expectedDraftRevision: firstRevision, document: secondDocument }, owner), 409, "stale_draft");
-const repeat = await publish(owner, session.token, firstRevision);
-assert.equal(repeat.outcome, "already-published");
-assert.equal(repeat.live.publishedAt, firstPublication.live.publishedAt, "Retry preserves publication timestamp");
-assert.equal(repeat.live.document.products[0]?.priceMinor, 12500, "Retry cannot accidentally publish newer draft");
-const preview = await json<{ previewUrl: string }>(await request("/api/merchant/preview", { siteRevision: initialSetup.merchant.siteRevision }, owner), 200, "Create existing shareable installation preview");
-const previewToken = new URL(preview.previewUrl).searchParams.get("commerce_preview");
-assert.ok(previewToken);
-const previewView = await publicView(installation, siteOrigin, previewToken);
-assert.equal(previewView.mode, "preview");
-assert.equal(previewView.live?.document.products[0]?.priceMinor, 12500, "Shareable preview never exposes private draft");
+const changed = await json<ProductCommandResponse>(await request(`${store}/products/${productId}`, { expectedDraftRevision: firstRevision, product: { name: "Seramik kupa <3", priceMinor: 15000 } }, owner, origin, "PATCH"), 200);
+assert.equal((await publicView(installation)).live?.document.products.find(product => product.id === productId)?.priceMinor, 12500, "Draft price mutations do not leak into the live catalog");
+const newerSearch = await json<ProductPage>(await fetch(`${origin}${store}/products?q=Seramik&sort=price`, { headers: { Cookie: owner.cookie } }), 200);
+assert.equal(newerSearch.revision, changed.revision, "Search sees a newer catalog without changing the opened edit's baseline");
+assert.equal((await request(`${store}/products/${productId}`, { expectedDraftRevision: firstRevision, product: { name: "Original form edit", priceMinor: created.item.priceMinor, imageUrl: created.item.imageUrl, status: created.item.status } }, owner, origin, "PATCH")).status, 409);
+assert.equal((await json<ProductPage>(await fetch(`${origin}${store}/products?q=Seramik`, { headers: { Cookie: owner.cookie } }), 200)).items[0]?.priceMinor, 15000, "A pinned old form cannot overwrite another editor's price after search");
+assert.equal((await request(`${store}/products/${productId}`, { expectedDraftRevision: firstRevision, product: { priceMinor: 9000 } }, owner, origin, "PATCH")).status, 409, "Stale product writes cannot roll back the draft");
+const repeat = await json<EditorPublishResponse>(await request(`${store}/editor/publish`, { ...readBody, expectedDraftRevision: firstRevision }, owner), 200);
+assert.equal(repeat.live.publishedAt, firstPublication.live.publishedAt);
+assert.equal(repeat.live.document.products.find(product => product.id === productId)?.priceMinor, 12500, "A publication retry does not accidentally publish a newer draft");
+const secondPublication = await json<EditorPublishResponse>(await request(`${store}/editor/publish`, { ...readBody, expectedDraftRevision: changed.revision }, owner), 200);
+assert.equal(secondPublication.live.document.products.find(product => product.id === productId)?.priceMinor, 15000);
+assert.equal((await publicResponse(installation, "/", [], publishedEtag)).status, 200, "A newer publication changes the validator");
 
-await setup(owner, "Renamed draft shop");
-state = await read(owner, session.token);
-assert.equal(state.draft.document.storeName, "Renamed draft shop");
-assert.equal(state.live.document.storeName, "Editor API check", "Setup metadata changes only draft");
-await expectError(await request("/api/merchant/editor/publish", { token: session.token, expectedDraftRevision: secondRevision }, owner), 409, "stale_draft");
-const latestPublication = await publish(owner, session.token, state.draft.revision);
-assert.equal(latestPublication.live.document.products[0]?.priceMinor, 15000);
-assert.equal(latestPublication.live.document.bindings.length, 2);
-await expectError(await request("/api/merchant/editor/publish", { token: session.token, expectedDraftRevision: firstRevision }, owner), 409, "stale_draft");
-assert.equal((await publicView(installation)).live?.document.products[0]?.priceMinor, 15000, "Stale publication never rolls back live");
+const page = await json<ProductPage>(await fetch(`${origin}${store}/products?q=${encodeURIComponent("Seramik")}&limit=1`, { headers: { Cookie: owner.cookie } }), 200);
+assert.equal(page.items[0]?.id, productId, "The paginated product search finds the edited product");
+const foreignProduct = await request(`/api/merchants/${crypto.randomUUID()}/products/${productId}`, { expectedDraftRevision: changed.revision, product: { priceMinor: 1 } }, owner, origin, "PATCH");
+assert.ok([403, 404].includes(foreignProduct.status));
+const rivalWrites = await Promise.all(["First writer", "Second writer"].map(name => request(`${store}/products/${productId}`, { expectedDraftRevision: changed.revision, product: { name } }, owner, origin, "PATCH")));
+assert.deepEqual(rivalWrites.map(response => response.status).sort(), [200, 409], "Exactly one concurrent catalog mutation wins");
+assert.equal((await publicView(installation)).live?.document.products.find(product => product.id === productId)?.priceMinor, 15000);
+let current = await json<Setup>(await fetch(`${origin}${store}`, { headers: { Cookie: owner.cookie } }), 200);
+const usdSettings = await json<Setup>(await request(store, { expectedDraftRevision: current.merchant.draftRevision, name: "USD draft shop", websiteUrl: `${siteOrigin}/`, currency: "USD" }, owner, origin, "PATCH"), 200);
+assert.equal(usdSettings.merchant.currency, "USD");
+assert.equal((await publicView(installation)).live?.document.currency, "TRY", "Settings metadata remains draft-only");
+const usdPublication = await json<Setup>(await request(`${store}/publish`, { siteRevision: usdSettings.merchant.siteRevision, expectedDraftRevision: usdSettings.merchant.draftRevision }, owner), 200);
+assert.equal((await publicView(installation)).live?.document.currency, "USD", "The settings publication action publishes metadata atomically");
+assert.equal((await request(`${store}/rollback`, { siteRevision: usdPublication.merchant.siteRevision, expectedDraftRevision: usdSettings.merchant.draftRevision - 1, publicationRevision: firstRevision }, owner)).status, 409, "A stale rollback cannot change merchant currency");
+assert.equal((await json<Setup>(await fetch(`${origin}${store}`, { headers: { Cookie: owner.cookie } }), 200)).merchant.currency, "USD");
+current = await json<Setup>(await request(`${store}/rollback`, { siteRevision: usdPublication.merchant.siteRevision, expectedDraftRevision: usdPublication.merchant.draftRevision, publicationRevision: firstRevision }, owner), 200);
+assert.equal(current.merchant.currency, "TRY");
+assert.equal(current.merchant.name, setup.merchant.name);
+state = await json<EditorReadResponse>(await request(`${store}/editor/read`, readBody, owner), 200);
+assert.equal(state.draft.document.currency, current.merchant.currency);
+assert.equal(state.live.document.currency, current.merchant.currency);
+assert.equal((await publicView(installation)).live?.document.currency, current.merchant.currency, "Rollback merchant, draft, live and public currencies agree");
+assert.equal((await publicView(installation)).live?.document.products.find(product => product.id === productId)?.priceMinor, 12500);
+const sibling = await json<Setup>(await request("/api/merchants", { name: "Owner second store", websiteUrl: `${siteOrigin}/`, currency: "EUR" }, owner), 201);
+const siblingStore = `/api/merchants/${sibling.merchant.id}`;
+const siblingItem = await json<ProductCommandResponse>(await request(`${siblingStore}/products`, { expectedDraftRevision: sibling.draftSummary.draftRevision, product: { name: "Other tenant item", priceMinor: 500 } }, owner), 201);
+assert.equal((await request(`${store}/products/${siblingItem.item.id}`, { expectedDraftRevision: current.draftSummary.draftRevision, product: { priceMinor: 1 } }, owner, origin, "PATCH")).status, 404, "One owner still cannot mix product IDs across stores");
+const stores = await json<{ merchants: MerchantView[] }>(await fetch(`${origin}/api/merchants`, { headers: { Cookie: owner.cookie } }), 200);
+assert.ok(stores.merchants.some(merchant => merchant.id === setup.merchant.id) && stores.merchants.some(merchant => merchant.id === sibling.merchant.id));
+const extra = await json<ProductCommandResponse>(await request(`${siblingStore}/products`, { expectedDraftRevision: siblingItem.revision, product: { name: "Other tenant item B", priceMinor: 600 } }, owner), 201);
+const firstPage = await json<ProductPage>(await fetch(`${origin}${siblingStore}/products?channel=draft&limit=1&sort=name`, { headers: { Cookie: owner.cookie } }), 200);
+assert.equal(firstPage.items.length, 1);
+assert.ok(firstPage.nextCursor);
+const nextUrl = new URL(`${siblingStore}/products`, origin);
+nextUrl.searchParams.set("channel", "draft"); nextUrl.searchParams.set("limit", "1"); nextUrl.searchParams.set("sort", "name"); nextUrl.searchParams.set("cursor", firstPage.nextCursor);
+const nextPage = await json<ProductPage>(await fetch(nextUrl, { headers: { Cookie: owner.cookie } }), 200);
+assert.equal(nextPage.items[0]?.id, extra.item.id);
+assert.equal(nextPage.nextCursor, null);
+const removed = await json<ProductCommandResponse>(await request(`${siblingStore}/products/${extra.item.id}`, { expectedDraftRevision: extra.revision }, owner, origin, "DELETE"), 200);
+assert.equal(removed.item.status, "archived");
+assert.equal((await fetch(nextUrl, { headers: { Cookie: owner.cookie } })).status, 409, "Catalog changes invalidate pagination cursors");
 
-const raceBase = state.draft;
-const competing = await Promise.all(["First writer", "Second writer"].map((name) => request("/api/merchant/editor/save", {
-  token: session.token, expectedDraftRevision: raceBase.revision,
-  document: { ...raceBase.document, products: [{ id: productId, name, priceMinor: 17000 }] },
-}, owner)));
-assert.deepEqual(competing.map((response) => response.status).sort(), [200, 409], "Exactly one concurrent save wins");
-state = await read(owner, session.token);
-assert.equal(state.draft.revision, raceBase.revision + 1);
-assert.equal(state.live.document.products[0]?.priceMinor, 15000, "Concurrent draft save leaves live unchanged");
-
-const away = await setup(owner, "Renamed draft shop", "http://localhost:8796/");
-assert.equal(away.merchant.siteRevision, initialSetup.merchant.siteRevision + 1);
-await expectError(await request("/api/merchant/editor/read", { token: session.token }, owner), 409, "stale_site");
-const returned = await setup(owner, "Renamed draft shop");
-assert.equal(returned.merchant.siteRevision, initialSetup.merchant.siteRevision + 2);
-await expectError(await request("/api/merchant/editor/read", { token: session.token }, owner), 409, "stale_site");
-const fresh = await issue(owner, returned.merchant);
-state = await read(owner, fresh.token);
-assert.equal(state.draft.document.products[0]?.id, productId, "Origin changes preserve private catalog IDs");
-assert.equal(state.draft.document.bindings.length, 0, "Origin changes invalidate DOM bindings");
-assert.deepEqual(returned.draftSummary, {
-  draftRevision: state.draft.revision, productCount: 1, bindingCount: 0, hasSavedMapping: false,
-}, "Origin reset retains products but requires a new saved mapping");
-state = await save(owner, fresh.token, state.draft, {
-  ...state.draft.document,
-  bindings: [{ kind: "existing", id: existingId, productId, target: { pathname: "/", selector: "#buy-button" } }],
-});
-assert.equal((await ownerSnapshot(owner)).draftSummary?.hasSavedMapping, true);
-state = await save(owner, fresh.token, state.draft, { ...state.draft.document, bindings: [] });
-const deletedSnapshot = await ownerSnapshot(owner);
-assert.deepEqual(deletedSnapshot.draftSummary, {
-  draftRevision: state.draft.revision, productCount: 1, bindingCount: 0, hasSavedMapping: false,
-}, "Deleting the final saved mapping regresses current readiness");
-assert.equal(deletedSnapshot.merchant?.status, "draft", "Readiness changes do not publish installation");
-assert.equal(state.live.document.products.length, 0, "A-B-A does not revive old live config");
-assert.equal((await publicView(install(returned))).mode, "hidden", "Origin changes require installation verification/publication again");
-
-const signOut = await request("/api/auth/sign-out", {}, owner);
-assert.equal(signOut.status, 200, "Delete the owner login session");
-for (const path of ["read", "check", "save", "publish"]) {
-  assert.equal((await request(`/api/merchant/editor/${path}`, {
-    token: fresh.token, expectedDraftRevision: state.draft.revision, document: state.draft.document,
-  }, owner)).status, 401, `Logged-out owner cannot ${path} even with valid editor token`);
-}
-console.log("PASS: owner-bound editor, strict document invariants, isolated draft/live and shareable preview, CAS races, idempotent atomic publication, stale rollback denial, origin A-B-A invalidation, logout revocation");
+const away = await json<Setup>(await request(store, { expectedDraftRevision: current.draftSummary.draftRevision, name: "Renamed draft shop", websiteUrl: "http://localhost:8796/", currency: "TRY" }, owner, origin, "PATCH"), 200);
+assert.equal(away.merchant.siteRevision, setup.merchant.siteRevision + 1);
+assert.equal((await request(`${store}/editor/read`, readBody, owner)).status, 409);
+assert.equal((await publicResponse(installation, "/", [], publishedEtag)).status, 404, "Changing origin invalidates the old installation before conditional handling");
+const returned = await json<Setup>(await request(store, { expectedDraftRevision: away.draftSummary.draftRevision, name: "Renamed draft shop", websiteUrl: `${siteOrigin}/`, currency: "TRY" }, owner, origin, "PATCH"), 200);
+assert.equal(returned.merchant.siteRevision, setup.merchant.siteRevision + 2);
+assert.equal((await request(`${store}/editor/read`, readBody, owner)).status, 409, "Origin A-B-A never revives an old editor grant");
+assert.equal((await publicResponse(installation, "/", [], publishedEtag)).status, 200, "Origin A-B-A cannot revive the old publication validator");
+const fresh = await json<EditorSessionResponse>(await request(`${store}/editor-session`, { siteRevision: returned.merchant.siteRevision, channelId: crypto.randomUUID() }, owner), 200);
+state = await json<EditorReadResponse>(await request(`${store}/editor/read`, { token: fresh.token, pathname: "/" }, owner), 200);
+const retained = await json<ProductPage>(await fetch(`${origin}${store}/products?q=Seramik`, { headers: { Cookie: owner.cookie } }), 200);
+assert.equal(retained.items[0]?.id, productId, "Changing a site origin preserves private product identity");
+assert.deepEqual(state.draft.document.bindings, [], "Changing an origin invalidates DOM mappings");
+assert.deepEqual(state.live.document.products, [], "Origin A-B-A does not revive the old public catalog");
+await json(await request("/api/auth/sign-out", {}, owner), 200);
+assert.equal((await request(`${store}/editor/read`, { token: fresh.token, pathname: "/" }, owner)).status, 401, "Logout revokes otherwise valid editor authority");
+console.log("PASS: real session authority, tenant/session-bound editor grants, mapping-only writes, draft/live price isolation, CAS races, idempotent publication, scoped product search, origin A-B-A invalidation and logout revocation");

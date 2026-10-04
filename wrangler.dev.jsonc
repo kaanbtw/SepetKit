@@ -3,6 +3,9 @@
   "main": "./src/worker.ts",
   "compatibility_date": "2026-09-29",
   "compatibility_flags": ["nodejs_compat"],
+  "triggers": {
+    "crons": ["*/5 * * * *"]
+  },
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
@@ -19,8 +22,23 @@
     "name": "EMBED_RATE_LIMIT",
     "namespace_id": "87653421",
     "simple": { "limit": 300, "period": 60 }
+  }, {
+    "name": "CHECKOUT_RATE_LIMIT",
+    "namespace_id": "87653422",
+    "simple": { "limit": 10, "period": 60 }
+  }, {
+    "name": "ORDER_STATUS_RATE_LIMIT",
+    "namespace_id": "87653423",
+    "simple": { "limit": 60, "period": 60 }
+  }, {
+    "name": "AUTH_RATE_LIMIT",
+    "namespace_id": "87653424",
+    "simple": { "limit": 5, "period": 60 }
   }],
   "vars": {
-    "AUTH_ORIGIN": "http://127.0.0.1:8787"
+    "AUTH_ORIGIN": "http://127.0.0.1:8787",
+    "APP_ENV": "local",
+    "RESEND_FROM_NAME": "SepetKit",
+    "PAYMENT_CREDENTIALS_KEY_VERSION": "1"
   }
 }

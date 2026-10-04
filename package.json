@@ -1,10 +1,10 @@
 {
-  "name": "sepet",
+  "name": "sepetkit",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "bun run db:local && bun run build && wrangler dev --local --config wrangler.dev.jsonc --ip 127.0.0.1 --port 8787",
-    "build": "vite build",
+    "build": "vite build && bun build ./src/cart-appearance.js ./src/cart-view.js --target browser --format esm --outdir ./dist",
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:local": "wrangler d1 migrations apply sepet-local-auth --local --config wrangler.dev.jsonc",
@@ -14,6 +14,8 @@
   },
   "dependencies": {
     "@better-auth/drizzle-adapter": "1.7.6",
+    "@heroui/react": "3.2.6",
+    "@heroui/styles": "3.2.6",
     "@hugeicons/core-free-icons": "^4.3.5",
     "@hugeicons/react": "^1.1.10",
     "better-auth": "1.7.6",
@@ -22,10 +24,11 @@
     "drizzle-orm": "0.45.3",
     "effect": "4.0.0-beta.107",
     "ogl": "^1.0.11",
-    "radix-ui": "^1.6.7",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
-    "tailwind-merge": "^3.7.0"
+    "tailwind-merge": "^3.7.0",
+    "tw-animate-css": "1.4.0",
+    "zod": "4.6.5"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20260929.1",
@@ -40,6 +43,7 @@
     "@vitejs/plugin-react": "^6.1.1",
     "alchemy": "2.0.0-beta.72",
     "drizzle-kit": "0.31.11",
+    "miniflare": "5.20260926.1-alpha",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2",
     "vite": "^8.3.1",

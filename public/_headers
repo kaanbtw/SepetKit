@@ -1,2 +1,12 @@
 /fonts/*
   Access-Control-Allow-Origin: *
+
+/cart-appearance.js
+  Content-Type: application/javascript; charset=utf-8
+  Access-Control-Allow-Origin: *
+  Cache-Control: no-cache
+
+/cart-view.js
+  Content-Type: application/javascript; charset=utf-8
+  Access-Control-Allow-Origin: *
+  Cache-Control: no-cache

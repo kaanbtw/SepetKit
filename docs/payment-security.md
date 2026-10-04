@@ -1,27 +1,55 @@
-# Payment security primitives
+# Payment security boundaries
 
-`src/paytr.ts` contains the Worker-compatible cryptographic boundary. It uses Web Crypto, not Node crypto or a browser payment SDK.
+## Authoritative admission
 
-## Credential encryption
+`src/commerce.ts` validates merchant installation, live site/publication revision, checkout readiness and guest fields before admitting an order. Product IDs/quantities are inputs; names, prices and currency come from the live D1 catalog. Orders and items are immutable snapshots. Client totals, browser return URLs and postMessage payloads never settle payments.
 
-Supply `PAYMENT_CREDENTIALS_ENCRYPTION_KEY` as a base64-encoded 32-byte secret. Keep it in Worker secrets. Never store it in D1 or expose it to the dashboard.
+PayTR initiation limits apply before insertion: name60, address400, phone20, ASCII email100. Definitive admission validation rejection permits correction; ambiguous network failure reuses the frozen body/idempotency key instead of creating another order.
 
-`encryptCredentials` returns an AES-GCM envelope containing a random 12-byte IV, ciphertext and key version. Authenticated additional data binds the ciphertext to the store ID and key version. Moving an envelope to another store, changing its version or modifying its ciphertext causes decryption to fail.
+## Credential encryption and rotation
 
-Keep each payment attempt bound to its original encrypted credential version. Replacing current credentials must not replace the credential envelope associated with an existing attempt.
+`src/paytr.ts` uses native Worker WebCrypto AES-GCM with random12-byte IVs. AAD binds store ID and master-key version; moved/tampered envelopes fail decryption. `PAYMENT_CREDENTIALS_ENCRYPTION_KEY` is base64-encoded32 random bytes, stored as a Worker secret, not in D1 or the dashboard.
 
-## Callback authentication
+Each attempt pins its encrypted merchant credential version. Replacing current credentials leaves existing attempts bound to the original version. Buyer capabilities also pin an access-key version.
 
-`verifyPaytrCallback` authenticates the exact concatenation of `merchant_oid`, merchant salt, `status` and `total_amount`. Preserve the original signed text when parsing the form. Verification uses HMAC-SHA256 and Web Crypto signature verification.
+To rotate the platform master key:
 
-Authentication alone does not settle an order. The callback handler must resolve the persisted attempt and store, check the expected successful amount, and commit the state transition and notification jobs atomically. A failed payment's collected amount need not equal the purchase total. Browser return URLs cannot mark an order paid.
+1. Back up D1 and the old secrets using the operator's secure secret store.
+2. Choose a new `PAYMENT_CREDENTIALS_KEY_VERSION` and random current key. Alchemy reads the configured version, with1 only as an initial-install default.
+3. Put still-needed prior versions in `PAYMENT_CREDENTIALS_PREVIOUS_KEYS`, a JSON object mapping version to base64 key. Never print the object or commit it.
+4. Stage the new bindings together. Exercise an old pending callback, old buyer capability and new checkout before production rollout.
+5. Retain old keys while any stored credential envelope or necessary callback/capability references them. Time-based checkout expiry alone does not remove encrypted credential rows; do not delete an old key merely because one pending order expired.
 
-## Basket encoding
+Do not overwrite a key while retaining the same version identifier. A missing referenced version fails closed; a fake provider fallback is not used.
 
-`paytrBasket` encodes UTF-8 JSON as base64. Prices come from server-side integer minor units and become exact decimal strings. Validate product IDs, prices and quantities before calling it.
+## PayTR callback
 
-## Verification
+Official callback URL: platform origin + `/api/payments/paytr/callback`. Copy the exact value from the merchant payment screen to the PayTR panel. The endpoint receives a bounded URL-encoded POST; duplicate authentication and consistency fields are rejected.
 
-Run `bun test src/paytr.test.ts`.
+HMAC-SHA256 authenticates **exactly** `merchant_oid + merchant_salt + status + total_amount`. Preserve original signed text. The attempt resolves the merchant/credential snapshot; body-supplied tenant identifiers cannot substitute another credential.
 
-The tests cover signed-field tampering, a wrong merchant key, malformed signatures, Unicode basket values, exact decimal formatting and credential envelope isolation. These checks do not prove live PayTR payment initialization, callback delivery or order settlement.
+A successful signed `total_amount` is the provider's collected amount and may exceed the immutable goods amount due to documented alternative-method/installment charges. Underpayment is rejected. The collected text stays in `payment_event.total_amount`; order totals and revenue remain goods totals. A failed callback may report zero collected amount.
+
+`test_mode`, `payment_amount` and `currency` are outside the official HMAC. They are consistency vetoes, **not independent cryptographic proof**. The documented test callback carries`test_mode=1`; live may omit it. A mismatch against immutable application mode is rejected, as are supplied original-amount/currency mismatches. Removing or altering unsigned fields cannot be detected by that HMAC alone. Pinning the signed initiation mode and respecting the genuine provider callback contract remain required.
+
+The accepted first terminal transition, payment event, audit and two notification jobs commit atomically. Callback-before-token, repeated and contradictory callbacks cannot revive or duplicate a terminal order. Later callbacks for inactive/replaced attempts cannot settle the active order. The endpoint acknowledges accepted/replayed callbacks with the provider's required`OK`; rejected authentication/consistency cannot settle.
+
+Hosted PayTR handles card entry/3DS. SepetKit stores no card number/CVV. An iframe load/return URL does not prove payment; polling reads authoritative state. A blocked-frame fallback opens the same validated hosted URL, not a second order/charge.
+
+## Notifications and privacy
+
+Only authenticated paid transitions create receipt jobs. Customer and merchant notifications have stable provider idempotency keys; TEST transactions are labelled and excluded from live revenue/fulfillment.
+
+Outbox leases prevent concurrent senders from independently claiming a job. Network ambiguity retries within Resend's24-hour deduplication window. After that window the job is held for operator handling rather than risking duplicate delivery. Provider API acceptance is not inbox delivery.
+
+The Resend webhook verifies native Svix HMAC over exact bounded body bytes and a five-minute attempt timestamp. Duplicate/out-of-order delivery events cannot resurrect a terminal bounce/suppression state or change payment state. Only provider identity/state/timestamps are persisted; raw recipient/subject/body are not. Merchant order detail exposes delivery/bounce/suppression/held state only under owner/session authority.
+
+Worker logs contain safe event/request IDs, not credentials, cookies, customer details, provider bodies or buyer capabilities. Public buyer DTOs contain minimal payment summary, not full order PII. Rate limits, active-pending budgets and expiry constrain public admission.
+
+## Verification and deployment limits
+
+`bun test` covers crypto tampering, Unicode basket encoding, field/amount/mode boundaries, immutable data and concurrency. `node scripts/check-worker.ts .wrangler/smoke/worker.js` executes the compiled Worker/D1 and native scheduled outbox with only official provider network boundaries simulated. Node independently generates callback/webhook HMACs; fixtures enforce official form limits and provider idempotency bodies.
+
+Neither these tests nor a dry-run proves genuine PayTR merchant activation, live iframe/3DS, internet callback delivery or Resend DNS/inbox acceptance. Run credentialed staging acceptance and backup/restore validation before an explicitly approved deploy. The current work performs no deployment.
+
+References: [PayTR initiation](https://dev.paytr.com/en/iframe-api/iframe-api-1-adim), [PayTR callback](https://dev.paytr.com/en/iframe-api/iframe-api-2-adim), [Resend events](https://resend.com/docs/webhooks/event-types), [Svix manual verification](https://docs.svix.com/receiving/verifying-payloads/how-manual).

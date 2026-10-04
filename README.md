@@ -1,100 +1,168 @@
-# Sepet
+# SepetKit
 
-Sepet, mevcut bir web sitesine ürün eşleme ve sepet ekler. Kullanıcı adıyla hesap açılır, mağaza bilgileri kaydedilir ve siteye küçük bir script eklenir. Mağaza sahibi kendi sitesinde ürünleri ve sepete ekleme noktalarını düzenler. Taslak değişiklikler yayınlanana kadar ziyaretçiler mevcut canlı sürümü görür. Checkout, ödeme, stok ve kargo henüz yoktur.
+SepetKit mevcut bir web sitesine ürün eşleme, sepet ve PayTR hosted checkout ekler. Merchant kendi ürünlerini tanımlar ve sitesinde **zaten bulunan** düğme veya bağlantıları ürünlere eşler. Entegrasyon ürün düğmesi oluşturmaz, eklemez veya yeniden stillendirmez; kendi sepet açma düğmesi ayrı bir bileşendir. Stok, kargo ve site oluşturma kapsam dışıdır.
+
+React 19, Tailwind CSS 4, HeroUI 3, Cloudflare Workers/D1, Drizzle, Better Auth ve Alchemy korunur. Dashboard kontrolleri HeroUI kullanır; auth yerleşimi ve dekoratif PatternWaves ayrı görsel sınırdır. `data-sepet-*`, `sepet-theme` ve mevcut altyapı kaynak kimlikleri değişmez.
+
+Current implementation status, verified evidence, and the remaining staging/provider acceptance steps are recorded in the English [AI handoff report](docs/ai-handoff.md).
 
 ## Yerel geliştirme
 
 ```sh
 bun install --frozen-lockfile
-bun -e "console.log('BETTER_AUTH_SECRET='+crypto.randomUUID()+crypto.randomUUID()+'\nLOCAL_TEST_ACCOUNT=1')" > .dev.vars
+```
+
+`.dev.vars.example` dosyasını `.dev.vars` olarak kopyalayın ve yer tutucuları gerçek değerlerle değiştirin. Mevcut secret dosyalarının üzerine yazmayın. `BETTER_AUTH_SECRET` en az 32 karakter; `PAYMENT_CREDENTIALS_ENCRYPTION_KEY` base64 kodlu 32 rastgele byte olmalıdır. Secret üretirken terminale değer yazdırmak yerine doğrudan Git dışında kalan dosyaya kaydedin.
+
+Gerçek OTP için Resend API anahtarı ve doğrulanmış gönderici adresi gerekir. Eksik veya reddedilen gönderim `503 DELIVERY_UNAVAILABLE` verir; başarılı HTTP yanıtı gelen kutusuna teslimat garantisi değildir.
+
+```sh
 bun run dev
 ```
 
-`http://127.0.0.1:8787` adresini açın. `bun run dev`, Drizzle SQL migration'larını yerel D1 veritabanına uygular, Vite çıktısını üretir ve Cloudflare Worker'ı Wrangler ile yerelde çalıştırır. `.dev.vars` ve `.wrangler/` Git dışında kalır. Başka bir terminalde `bun run seed:local` komutunu çalıştırarak yalnızca yerel D1 üzerinde `test` kullanıcısını `test` şifresiyle oluşturun. Komut tekrar çalıştırıldığında aynı kullanıcıyı çoğaltmaz. Normal kayıt en az sekiz karakterlik şifre ister.
+Bu komut yerel D1 migration'larını uygular, frontend'i derler ve aynı-origin Worker'ı `http://127.0.0.1:8787` üzerinde başlatır. `.dev.vars`, `.env`, `.wrangler/` ve derleme çıktıları Git dışında tutulur. Wrangler yapılandırması yalnızca yerel D1 içindir.
 
-`bun run typecheck` ve `bun run build` kaynakları kontrol eder. Veritabanı şeması değişince `bun run db:generate` ile yeni SQL migration dosyasını üretin. Geçerli şema `src/db/schema.ts` dosyasındadır.
+Eski hesap taşımasını denemek için yalnızca yerelde `LOCAL_TEST_ACCOUNT=1` ve `bun run seed:local` kullanın. `test/test` hesabı normal parola girişinde değil, eski hesap taşıma akışında kullanılabilir. Üretimde flag `0` kalır; bu zayıf credential üretim verisine eklenmez.
 
-## Arayüz
+## Giriş ve hesap
 
-Giriş, kayıt, mağaza paneli, gömülü editör ve sepet Inter fontunu Regular 400 ve Medium 500 ağırlıklarıyla kullanır. Font zinciri `Inter, "Inter Fallback", ui-sans-serif, system-ui, sans-serif` şeklindedir. Düğmeler Medium 500, 16 px yazı boyutu, 20 px satır yüksekliği ve normal harf aralığı kullanır. Yalnızca koyu tema kullanılır: sayfa `#060607`, yüzey ve alanlar `#18181B`, ana metin `#FCFCFC`, ikincil düğmeler `#27272A`. Panelde ana eylemler `#C6FF00`, gömülü editör ve sepette `#0485F7` kullanır; başarı ve hata durumları kendi semantik renklerini kullanır. Alan yüzeyleri gölgesizdir. Kontrol, yüzey, rozet ve gezinme köşeleri ortak tokenlardan gelir. Adımlar masaüstü ve mobilde yatay yerleşir. Kısa giriş ve kontrol geçişleri `prefers-reduced-motion` tercihinde kapanır.
+- Altı rakamlı OTP beş dakika geçerlidir; en fazla üç yanlış deneme ve 60 saniye yeniden gönderim beklemesi vardır. E-posta trim edilip küçük harfe çevrilir.
+- Yeni kullanıcı 2–80 karakterlik adını verir. Hesap varlığı, geçerli mailbox kodu kanıtlanmadan eksik-ad hatasıyla açığa çıkarılmaz. Başarılı kod tüketilir; yeni gönderim eski kodu ve issuance kimliğini döndürür.
+- Challenge ve isim sayfa yenilemesinde süreli sessionStorage kaydından devam eder. Başarılı girişte challenge oturum yenilenmeden önce silinir.
+- D1 oturumları yedi günlüktür. Cookie `HttpOnly`, `SameSite=Lax`, HTTPS üzerinde `Secure`; cookie cache kapalıdır. Oturum token'ı localStorage'a yazılmaz.
+- Eski `@accounts.invalid` hesapları otomatik birleştirilmez. Eski kullanıcı adı/parolasıyla taze sahiplik kanıtı ve yeni mailbox OTP gerekir. Kullanıcı kimliği ve mağazaları korunur; başka hesaba ait e-posta devralınmaz.
+- Normal e-posta değişikliği mevcut ve yeni adresin kodlarını gerektirir. Mevcut kod request adımından da yeniden gönderilebilir. Yeni enrollment eskisini geçersiz kılar; SQL admission aynı aktif grant'i atomik denetler. Başarılı değişiklik eski oturumları ve editör yetkilerini iptal eder.
+- E-posta değişikliği isteği reddedildiğinde alanlar düzeltilebilir kalır, fakat yeniden gönderim 60 saniye bekler. Bu bekleme, hemen düzeltilen isteğin sunucu throttle'ına takılıp teslim edilmemiş bir kod adımına ilerlemesini engeller.
+- Raw Better Auth HTTP yüzeyi yalnızca `get-session` ve `sign-out` ile sınırlıdır. Genel password login/register endpoint'i yoktur.
 
-`src/components/ui/` içindeki Button, Input, NativeSelect, Skeleton, Badge, Field, Label, Separator ve Tabs, resmi [shadcn/ui](https://ui.shadcn.com/) registry’sinden shadcn CLI 4.21.0 ile alınmış `new-york` / Radix bileşenleridir. Stilleri Tailwind CSS 4 ve ortak tema tokenları yönetir. Kurulum, kontrollü ve manuel aktivasyonlu Tabs kullanır; ok tuşları odağı taşır, Enter veya Space adımı açar. Tamamlanma rozetleri seçili adımdan değil, kaydedilmiş mağaza ve bağlantı durumundan türetilir. Düğmeler bekleme sırasında devre dışı kalır ve `aria-busy` durumunu bildirir. İkonlar [Hugeicons](https://hugeicons.com/) paketlerinden gelir.
+## Merchant akışı
 
-Onboarding paneli, adım çubuğu ve seçili adım arka plan dolgusu veya gölge kullanmaz; doğrudan sayfa üzerinde yerleşir.
+1. Mağaza adı, HTTPS website, TRY/USD/EUR para birimi ve IANA saat dilimini kaydedin. Varsayılan saat dilimi `Europe/Istanbul` olur. Sipariş kayıtları UTC, dashboard tarihleri ve gün filtreleri mağazanın saat dilimindedir. Bir hesap birden fazla mağazaya sahip olabilir; yetki owner membership ve güncel oturumdan türetilir.
+2. Verilen sürümlü script'i sitenin kapanış `</body>` etiketinden önce ekleyin. Sitenizi açıp bağlantıyı doğrulayın. Eski script sinyali dashboard'da güncelleme uyarısı gösterir.
+3. Dashboard'da ürün ekleyin; fiyatları integer küçük para biriminde saklayın. Liste sunucuda sayfalanır ve aranır; tüm katalog tarayıcıya yüklenmez.
+4. Site editöründe mevcut düğmeleri seçilen ürüne eşleyin. Eşlemeler pathname ve tekil CSS seçicisine bağlıdır. iframe ve shadow-root içindeki merchant düğmeleri desteklenmez.
+5. Taslak revizyonunu açıkça onaylayarak yayınlayın. Ürünler, eşlemeler ve mağaza metadata'sı aynı D1 batch ile atomik canlı sürüme geçer. Site yayın eylemi de tüm bu taslağı yayınlar; ayrı bir ürün-yayınlama garantisi vermez.
+6. Mağazaya ait PayTR credential'larını test modunda kaydedin. Kurulum, doğrulanmış owner mailbox, canlı yayın ve checkout etkinliği tamamlanmadan checkout açılmaz.
+7. Test siparişiyle hosted akışı kontrol edin; gerçek PayTR kabulü tamamlandıktan sonra canlı modu açın.
 
-Bileşen kaynakları projede tutulur; çalışma sırasında registry’ye istek yapılmaz. `Button`, standart `default`, `outline`, `ghost`, `link`, `secondary` ve `destructive` varyantlarını kullanır. Bağlantı düğmeleri `Button asChild` ile gerçek `<a>` kalır. Form kontrolleri ve ana eylemler en az 44 px yüksekliğindedir. Gömülü script host siteye React eklemez; aynı tipografi ve renk rollerini yalnızca Sepet’in shadow DOM’unda ve kendi eklediği düğmelerde uygular. Mağazanın mevcut tipografisini değiştirmez.
+Ürün arşivleme eski siparişleri veya mevcut canlı snapshot'ı değiştirmez. Değişiklik sonraki yayınla görünür olur. Store/account silme işlemi sunulmaz; business kayıtlarını silen veya çalışmayan sahte bir kontrol yoktur. Para birimi değiştirmek döviz dönüşümü yapmaz; yayın öncesinde fiyatları gözden geçirin.
 
-Paneldeki input odak çizgisi 220 ms `ease-out` ile accent rengine geçer ve odak çıkınca şeffaflaşır. `prefers-reduced-motion: reduce` durumunda geçiş anlıktır.
+Genel ayarlarda kendi gizlilik, satış/kullanım ve iptal/iade metinlerinizin HTTPS bağlantılarını kaydedebilirsiniz. SepetKit hukuki metin üretmez. Checkout, bağlantıları installation token ve güncel yayın/site revizyonlarıyla korunan `POST /api/public/checkout/context` yanıtından alır. URL fragment'inden hukuki metin kabul etmez. Boş bağlantılar gösterilmez; müşteri veri işleme onayı her durumda zorunludur.
 
-Inter Latin ve Latin-ext WOFF2 dosyaları `public/fonts/` altında Sepet’in kendi kaynağından sunulur; lisans `public/fonts/LICENSE` dosyasındadır. `public/_headers`, `/fonts/*` için cross-origin erişim sağlar. Gömülü arayüz aynı Inter font zincirini kullanır.
+Sipariş listesinin `from` UTC millisecond alt sınırı dahil, `to` üst sınırı hariçtir. Dashboard her iki seçilmiş yerel günü kapsayacak sınırları hesaplar. Yaz saati geçişinde bir günü sabit 24 saat saymaz.
 
-Giriş, kayıt, onboarding, dashboard, gömülü editör ve sepet yalnızca koyu tema kullanır; görünüm seçicisi bulunmaz. `index.html` koyu temayı ilk çizimden önce sabit olarak uygular. İşletim sisteminin renk tercihi ve eski `sepet-theme` tarayıcı kaydı dikkate alınmaz.
+### Site güven sınırı
 
-Kayıt tamamlanınca oturum açılır ve `/register` sayfasındaki auth yerleşimi korunur. Sağdaki kayıt formunun yerini **Mağaza bilgileri → Siteye bağla** kurulumu alır. İlk adımda yalnızca mağaza adı ve website adresi alınır; yeni mağazanın para birimi TRY olur, mevcut mağazanın para birimi korunur. Para birimi seçimi dashboard’daki mağaza ayarlarında kalır. Mağaza bilgileri kaydedilmeden bağlantı adımı açılmaz. Script bağlantısı doğrulanınca `/` ana sayfasındaki **Genel bakış** açılır; ürün, düğme eşlemesi veya yayın gerekmez. Ürün ekleme, düzenleme, düğme eşleştirme ve yayına alma yalnızca dashboard’da yapılır. Yarım kalan kurulum yenileme ve yeniden girişte `/register` üzerinde devam eder; kurulumu tamamlanmış kullanıcı ana sayfaya yönlendirilir.
-Mağaza bilgileri formunda yalnızca **Devam et** bulunur; bu eylem bilgileri kaydeder ve **Siteye bağla** adımını açar. Kaydetme başarısızsa hata formda gösterilir ve adım değişmez. **Geri** düğmesi yalnızca **Siteye bağla** adımında gösterilir. Dashboard ayarları ayrı **Değişiklikleri kaydet** ve **Vazgeç** eylemlerini korur.
-Kurulum adımları masaüstü ve mobilde yan yana, ikon ve başlıkları ortalanmış olarak gösterilir; adım numarası ve durum etiketleri bulunmaz. İki ikon arasındaki çizgi **Siteye bağla** adımına geçerken 600 ms boyunca soldan sağa vurgu rengiyle dolar; ilk adıma dönünce boşalır. Azaltılmış hareket tercihinde geçiş animasyonsuzdur. Klavyede sağ/sol ok ile odak, Enter veya Space ile adım seçimi yapılır.
-Kurulum alanı doğrudan adımlarla başlar; üstte ayrı kurulum başlığı veya açıklaması yoktur. Bağlantı çizgisi 2px kalınlığındadır ve iki ikonla arasında 12px boşluk bırakır.
-Adımlar tamamlandığında kendi mağaza/bağlantı ikonlarını korur; tik ikonuna dönüşmez.
-Adım geçişinde yalnızca seçili form görünür; yeni form 220 ms boyunca saydamdan görünür hâle gelir ve 4px yukarı kayar. Kurulum alanı masaüstünde dikey ortalanır. İkon renkleri 300 ms'de geçiş yapar. Azaltılmış hareket tercihinde animasyonlar kapatılır.
+Yerel loopback HTTP yalnızca `APP_ENV=local` ve `LOCAL_TEST_ACCOUNT=1` birlikteyken kabul edilir. Origin değişikliği doğrulamayı/yayını sıfırlar, site revizyonunu artırır, eski preview/editör grant'lerini ve eşlemeleri geçersiz kılar; özel ürün kataloğu korunur. Eski origin'e dönmek eski yayını geri getirmez.
 
-Auth ekranı masaüstünde tam genişliği eşit iki alana böler; görünür ayırıcı veya panel kenarlığı yoktur. Sol panelde yalnızca logo ve dekoratif desen bulunur; pazarlama metni yoktur. Giriş, kayıt ve kurulum formları sağdadır. 840 px ve altında içerik tek kolona geçer; sol panel en az 420 px yüksekliğindedir.
-Auth logosu masaüstünde üst ve sol kenardan 24px, mobilde soldan 16px ve üstten 20px içeride yer alır.
-Kayıt formunun üstünde `public/basket.png` 96px dekoratif görsel olarak ortalanır. Altında 28px “Sepet’e Hoş Geldin” başlığı ve 15px “Başlamak için bilgilerini gir.” açıklaması yer alır; giriş ekranı bu görseli kullanmaz.
+Bağlantı kontrolü son dönemdeki origin-bağlı script sinyalini gözlemler; **alan adı sahipliği kanıtı değildir**. Kurulum token'ı sayfada herkese açıktır ve owner/session/buyer yetkisi değildir. Merchant origin'indeki script'ler editöre teslim edilen taslak verisini görebilir; aynı origin bir güven sınırıdır. Popup/opener ve sitenin CSP/COOP kuralları editöre izin vermelidir.
 
-İkincil `outline` ve `ghost` butonlar, normal durumda da `secondary` renk token’larıyla dolgulu görünür; bağlantı türündeki `link` eylemleri metin olarak kalır.
+## Entegrasyon, cache ve sepet
 
-Auth sol panelinde [React Bits PatternWaves](https://github.com/DavidHDev/react-bits/tree/main/src/content/Backgrounds/PatternWaves) bileşeninin JavaScript + CSS sürümü `ogl` ile çalışır. `silk` deseni şeffaf arka plan ve %35 opaklıkla açık izler kullanır. Dekoratiftir ve form etkileşimlerini engellemez. Azaltılmış hareket tercihinde sabit çizilir; WebGL2 yoksa auth içeriği desensiz çalışır. Bileşen ve lisansı `src/components/PatternWaves/` altındadır.
-Desenin tamamı `--merchant-accent` yeşilini kullanır; noktalara ayrı renk serpiştirilmez.
-Desen masaüstünde sol panelin sağ sınırını panel genişliğinin %12’si kadar aşar; panel tarafından kırpılmaz. Genişletilmiş desenin %40’ından itibaren kademeli CSS maskesiyle şeffaflaşır; %82’de opaklığı %4’e düşer ve %90’da tamamen kaybolur. Son %10 görünmez bırakılarak fiziksel sağ kenarın belirginleşmesi önlenir. Mobilde genişliği ekranla sınırlıdır.
+Kurulum kodunu dashboard'dan aynen kopyalayın. Script React yüklemez; arayüzü ShadowDOM içinde render eder. Mevcut düğmelerin görünümü korunur. SPA değişimleri sınırlı mutation/delegated-event işleme kullanır; eski istekler iptal edilir.
 
-Genel bakış, kayıtlı ürün ve düğme sayılarını, ürün yönetimi ve isteğe bağlı yayın kontrollerini gösterir. Ödeme, checkout veya ülke kurulumu yoktur. Kurulum ilerlemesi mevcut mağaza ve bağlantı doğrulamasından türetilir. Ayrı bir tamamlanma alanı veya migration kullanılmaz. Ürünleri ya da son eşleştirmeyi kaldırmak kurulumu yeniden açmaz. Site kaynağı değişince kaydetmeden önce uyarı gösterilir. Kayıt sonrası yeni kodla bağlantı adımına dönülür.
+Canlı yapılandırma `GET /api/embed/read` ile alınır: `merchantId`, `token`, `pathname`, isteğe bağlı en fazla 50 `cartProducts` UUID'si. Yanıt exact-origin CORS ve kapsamlı güçlü ETag kullanır; `private, max-age=0, must-revalidate` cache politikası uygulanır. `If-None-Match` aynı kapsamda `304` alabilir. GET `last_seen_at` değiştirmez. Ayrı `POST /api/embed/seen` sayfa başına sinyal kaydeder ve küçük ACK döndürür; katalog/config okumaz. Yetkili preview POST'u `no-store` kullanır ve cache'e girmez.
 
-## Mağazayı bağlama
+Güncel embed sürümü `2` ve kurulum URL'si `/embed.js?v=2` olur. Public config `scriptVersion` ile desteklenen sürümü bildirir; uyumsuz açık sürümde config okunmaz. Heartbeat eski veya eksik sürümü yalnızca teşhis için kaydeder. Sürüm sinyali bağlantı, sahiplik veya ödeme yetkisi değildir. Query sürümü cache yenilemek içindir; geçmiş asset byte'larını sabitleme garantisi vermez.
 
-Kayıttan sonra mağaza adını, web sitesi adresini ve TRY, USD veya EUR para birimini seçin. Sayfanın verdiği `<script>` etiketini mağaza HTML'inde kapanış `</body>` etiketinden önce ekleyin. Yeni mağaza `draft` durumundadır. Script arka planda Sepet'e çalışma sinyali gönderir; normal ziyaretçiye sepet arayüzü göstermez. **Bağlantıyı test et** son iki dakikadaki sinyali kontrol eder. Önce mağaza sayfasını açın veya yenileyin. Bağlantıyı doğrulamak mağazayı yayına almaz.
+Ürün adayları yalnızca path eşlemeleri ve sınırlı sepet kimliklerinden alınır; boş path okuması 10.000 ürünün tamamını taramaz. Taslak/live metadata bağımsızdır. Son üç yayın rollback için tutulur; rollback ürünleri, eşlemeleri, mağaza adı ve para birimini tutarlı bir yeni revizyona dönüştürür. Eski revizyonla kayıt/yayın `409` alır; sessiz overwrite yoktur.
 
-**Önizleme bağlantısı oluştur**, kayıtlı site adresine mağazaya özel bir `commerce_preview` token'ı ekler. Bağlantı 30 dakika geçerlidir; bağlantıya sahip herkes mevcut yayın sürümünü görebilir. İlk ürün yayını öncesinde bu sürüm boş sepettir. Özel ürün ve buton taslağı bu bağlantıyla paylaşılmaz. Yalnızca güvendiğiniz kişilerle paylaşın. Script token'ı adres çubuğundan kaldırır ve süre dolunca önizleme arayüzünü kapatır. Geçersiz veya süresi dolmuş token, mağaza yayında olsa bile sepeti açmaz. Önizleme oluşturmak yayın durumunu değiştirmez.
+Ziyaretçi sepeti merchant/origin kapsamlı yerel kayıtta yalnızca ürün kimliği ve adedi tutar; owner veya ödeme credential'ı içermez. Ürünler yeniden doğrulanır; checkout fiyatı daima sunucudaki canlı katalogdan gelir. Başarısız/pending ödeme sepeti silmez. `postMessage` tek başına ödeme kanıtı değildir: backend'den paid doğrulanır ve yalnızca ödenmiş snapshot adetleri düşülür.
 
-Yayın kontrolleri kurulum bittikten sonra kullanılabilir; yönetim ekranına geçiş için yayın zorunlu değildir. **Mağaza ayarları → Yayına al** düğmesi yalnızca mağazayı `live` durumuna geçirir, ürün taslağını yayınlamaz. Sayfayı açan veya yenileyen normal ziyaretçiler mevcut yayın sürümünü görür. Tekrarlanan kurulum yayını ilk yayın zamanını değiştirmez. Ürün ve düğme taslağı aşağıdaki **Publish Changes** akışıyla ayrıca yayınlanır; onay genel bakış açıkken de görünür. Site origin'i değişirse kurulum doğrulaması sıfırlanır, mağaza yeniden taslak olur ve eski önizleme/editör oturumları geçersiz kalır. Özel ürün kataloğu korunur, buton eşlemeleri ve canlı yapılandırma sıfırlanır. Eski origin'e dönmek önceki yayını geri getirmez.
+Sepet görünümü typed theme/accent/radius/position/launcher-label ayarlarıdır; HTML/CSS/JS enjeksiyonu kabul edilmez. Görünüm ürün taslağından ayrı CAS/yayın sınırı kullanır. Dashboard iframe önizlemesindeki ürünler açıkça örnektir; gerçek satış verisi değildir.
 
-Yerel deneme için site adresi olarak `http://127.0.0.1:8790/` girin. Verilen kodun `data-sepet-merchant` kimliğini ve `data-sepet-token` değerini kullanarak ayrı terminalde `bun run scripts/demo-merchant.ts <mağaza-kimliği> <data-sepet-token>` çalıştırın. **Siteyi aç** düğmesi bu örnek sayfayı açar. Yerel HTTP adresleri yalnızca geliştirme ortamında kabul edilir; canlı mağaza adresi HTTPS olmalıdır.
+Yerel demo: website `http://127.0.0.1:8790/`, ardından `bun run scripts/demo-merchant.ts <merchant-id> <installation-token>`. Bu komut yalnızca yerel örnek merchant sayfasıdır; ürünler kataloğa otomatik aktarılmaz.
 
-Kontrol, tarayıcıda son dönemde çalışan script'i gözlemler. Her mağazanın kurulum kodundaki doğrulama değeri, mağaza kimliği ve kayıtlı origin için üretilir; origin değişirse eski kod geçersiz kalır. Kod sayfada herkese açıktır, bu nedenle önceden yayımlanmış bir kod yeniden kullanılarak sahte sinyal gönderilebilir. Kontrol alan adı sahipliğini kanıtlamaz. Sitenin CSP kuralları script veya ağ isteğini engelliyorsa başarısız olur. `verifiedAt` son başarılı kontrolün zamanıdır; kesintisiz çalışmanın garantisi değildir. Aynı mağaza için dakikada 300 sinyal sınırı aşılırsa yeni sayfalarda sepet açılmaz.
+## Checkout ve ödemeler
 
-`public/test-store.html` statik örnek ürünler gösterir; bu ürünler Sepet kataloğuna otomatik aktarılmaz. Yerel HTTP sunucusunda `?merchant=<mağaza-kimliği>&embedToken=<data-sepet-token>&embedOrigin=http%3A%2F%2F127.0.0.1%3A8787` parametreleriyle kendi kurulumunuzu seçebilirsiniz. Demo script'i yalnızca localhost üzerinde çalışır ve yalnızca sabit yerel Sepet origin'ini yükler. `#buy-button` mevcut buton, `#add-point` yeni buton alanıdır. Dosyayı doğrudan açmak entegrasyonu çalıştırmaz. `scripts/demo-merchant.ts` de aynı iki hedefi sunar.
+PayTR hosted iframe kart girişini yönetir; SepetKit kart numarası/CVV toplamaz veya saklamaz. Guest name/email/phone/address ve veri aktarımı onayı gerekir. Provider sınırları admission öncesi uygulanır: ad 60, ASCII e-posta 100, telefon 20, adres 400 karakter.
 
-## Siteyi düzenleme ve ürün yayını
+Sipariş ve kalemleri admission sırasında immutable snapshot olur. Fiyat/para birimi/store/customer/consent/site-publication revizyonları pinlenir. Sipariş idempotency anahtarı aynı gövdeyle tekrar kullanılabilir; farklı gövde conflict verir. Belirsiz transport hatasında aynı frozen request korunur; kesin admission validation reddinde müşteri girdileri düzeltilebilir.
 
-1. Dashboard'u doğrudan ayrı bir sekmede açıp **Siteyi düzenle** düğmesine basın. Başka bir sayfanın iframe'i içindeki dashboard düzenleme başlatamaz veya ürün yayını onaylayamaz. Kayıtlı site yeni pencerede açılır; dashboard'u açık tutun.
-2. Sitedeki özel editörde ürün adı ve TRY, USD veya EUR fiyatını girin. Fiyat en fazla iki ondalık basamak içerir ve pozitif olmalıdır.
-3. **Mevcut butonu seç** ile bir buton veya bağlantıyı ürüne eşleyin. **Yeni buton için yer seç** ile bir hedefin önüne, arkasına veya içine yeni bir Sepete ekle butonu yerleştirin. Seçim sırasında büyük panel kapanır; küçük seçim araçları görünür. Tab ile hedefe odaklanıp Enter ile de seçebilirsiniz. Escape seçimi iptal eder.
-4. **Taslağı kaydet** yalnızca özel taslağı kaydeder. Editördeki sepet taslağı gösterir; normal ziyaretçilerin ürünleri, fiyatları ve düğmeleri değişmez.
-5. **Publish Changes** son yerel değişiklikleri kaydeder ve dashboard'da ilgili revizyon için onay açar. Ürünleri, fiyatları ve eşleme sayısını inceleyip **Publish Changes · Sürüm N yayınla** ile onaylayın. Site penceresindeki istek tek başına yayın yapmaz. İlk ürün yayını doğrulanmış kurulumu da yayına alabilir.
+Checkout penceresi mağaza ve idempotency anahtarına bağlıdır. Aynı devam eden checkout tekrar açılmaz; önceki sonuç penceresi açık kalsa da yeni checkout ayrı pencerede başlar.
 
-Yayın tek D1 işlemiyle kaydedilmiş revizyonun tamamını canlı sürüme kopyalar. Ürünler ve eşlemeler birlikte değişir. Aynı revizyonun tekrar yayını idempotenttir. Başka bir editör taslağı değiştirdiyse eski kayıt/yayın isteği `409` alır; yerel çalışma otomatik ezilmez. Sunucu taslağını yeniden yüklemek kaydedilmemiş yerel değişikliklerden açıkça vazgeçer. Ziyaretçi yeni yayını sonraki sayfa yüklemesinde görür; zaten açık bir sepet eski snapshot'ını kullanır.
+PayTR credential'ları mağaza başına AES-GCM ile şifrelenir. Her attempt credential ve master-key sürümünü pinler. Callback URL'yi **Ödemeler** ekranından aynen PayTR paneline kopyalayın: platform origin'i + `/api/payments/paytr/callback`. Secret'lar tekrar açık gösterilmez veya loglanmaz.
 
-Düzenleme oturumu en fazla 15 dakika sürer ve mevcut Better Auth oturumuna, mağazaya ve site revizyonuna bağlıdır. İmzalı token yalnızca dashboard belleğinde kalır; site URL'sine, siteye gönderilen mesajlara veya tarayıcı depolamasına yazılmaz. Kopyalanmış bir editör bağlantısı düzenleme yetkisi vermez. Her özel istek güncel kullanıcı oturumunu ve token'ı birlikte doğrular. Çıkış yapmak, oturumu değiştirmek, süreyi doldurmak veya dashboard'u kapatmak editörü durdurur. Başka sekmedeki çıkış periyodik oturum kontrolüyle algılanır; arayüz 30 saniyelik yetki kira süresi kullanır. Arka plan timer'ları gecikebilir, yeniden odaklanmada yetki denetlenir. Sunucu özel istekleri oturum silinir silinmez reddeder.
+Callback HMAC, tam `merchant_oid + merchant_salt + status + total_amount` metni üzerinde doğrulanır. Başarılı signed collected total, immutable goods tutarından az olamaz; resmi PayTR akışında surcharge nedeniyle daha yüksek olabilir. Collected total ödeme event'inde, goods tutarı sipariş/revenue hesabında ayrı kalır. `test_mode`, `payment_amount`, `currency` HMAC kapsamı dışındadır: tutarsızlık veto edilir, bu alanlar tek başına ödeme kanıtı değildir. Resmi test callback'i `test_mode=1` taşır; live callback bunu atlayabilir. Test/live mismatch canlı settlement olarak kaydedilmez. Unsigned alanı çıkarma/değiştirme HMAC ile tespit edilemez; pinlenmiş signed initiation mode'u ve provider'ın gerçek callback sözleşmesi birlikte güven sınırıdır.
 
-Editör açık bir `window.opener` bağlantısı gerektirir. Tarayıcı popup izni ve sitenin Cross-Origin-Opener-Policy ayarı buna izin vermelidir. Üçüncü taraf cookie'lerine bağımlı değildir. Site script'leri, siteye zaten teslim edilmiş taslak verisini görebilir; aynı merchant origin'i bir güven sınırıdır. Opener'ı korumak siteye dashboard penceresini yönlendirme imkânı verir. Böyle bir yönlendirme düzenleme bağlantısını keser; token siteye aktarılmaz.
+Success/failure return URL siparişi paid yapmaz. Terminal callback transition, event, audit ve iki receipt işi atomik kaydedilir. Tekrarlanan/çelişkili callback mevcut terminal state'i yeniden açmaz. En fazla beş attempt vardır. Payment ve manuel fulfillment ayrı state'lerdir; test siparişleri canlı gelir ve fulfillment dışında kalır.
 
-Eşlemeler tam `pathname` ve tekil CSS seçicisine bağlıdır; sorgu ve hash ürün varyantı ayırmaz. Benzersiz bir HTML `id` tercih edin. Yapısal seçiciler DOM değişince bozulabilir. Eksik, belirsiz, iç içe etkileşimli veya güvenli olmayan hedefler çalıştırılmaz. iframe ve gölge DOM içindeki öğeler desteklenmez. Eşlemelerde kullanılan ürün silinmeden önce eşlemeleri kaldırılmalıdır. Sepet ürünleri, 1–99 adet ve toplam tutarı gösterir; sayfa belleğinde tutulur ve tam sayfa yenilemesinde sıfırlanır. Ödeme veya sipariş oluşturmaz.
+Buyer status erişimi süreli, ayrı opaque capability gerektirir. Public DTO ödeme durumunu ve gerekli özetleri verir; müşteri PII'si/merchant secret'ı yoktur. Result ekranı backend state'ini gösterir. Blank/engellenmiş iframe için sınırlı bekleme sonrası aynı doğrulanmış PayTR adresini açma yardımı vardır; yeni sipariş veya attempt yaratmaz.
 
-Mağaza adı ve para birimi ayarları yalnızca taslağın metadata'sını değiştirir; canlı sürüm **Publish Changes** yapılana kadar korunur. Para birimi değiştirmek fiyatları dönüştürmez, mevcut kuruş değerlerinin birimini değiştirir. Yayından önce fiyatları kontrol edin. `0004_secret_cobalt_man.sql` mevcut mağazalara adları ve para birimleriyle boş ürün/eşleme snapshot'ları ekler; kurulum yayın durumunu değiştirmez.
+## Resend ve operasyon
 
-Dashboard butonları, metin inputları ve kurulum adımı göstergeleri kenarlıksızdır; buton ve inputlarda klavye odağı görünür bir outline ile korunur.
-Arayüzün temel yazı boyutu 15px, ana başlıkları 28px'tir. Form butonları en az 48px, input ve seçim alanları en az 44px yüksekliğindedir; kurulum göstergeleri 40px'tir.
-Panelin vurgu rengi `#C6FF00`, vurgu üzerindeki metin rengi `#18181b` olarak kullanılır.
-Giriş ve kayıt ekranlarındaki auth kartları şeffaf, kenarlıksız ve gölgesizdir.
+Resend platform secret'ıdır; PayTR credential'ı merchant'a aittir. Resend dashboard'da gönderici domain'ini doğrulayın, verilen SPF/DKIM DNS kayıtlarını ve domain'in DMARC politikasını uygulayın. Gönderici adı/mailbox doğrulaması gerçek inbox delivery garantisi değildir.
 
-Yerel Worker çalışırken `bun run scripts/check-editor.ts` gerçek D1 üzerinde sahip/oturum kontrolünü, doğru imzalı süresi geçmiş token'ları, taslak/yayın ayrımını, eşzamanlı kayıt çakışmasını, yayın tekrarını, eski revizyonla geri alma engelini, origin değişimini ve çıkış sonrası iptali doğrular. Komut yalnızca `http://127.0.0.1:8787` adresini kullanır, rastgele test hesapları ve mağazalar oluşturur ve imza sınırlarını denemek için yerel `.dev.vars` secret'ını okur. Secret veya şifre yazdırmaz.
+Webhook'u `/api/email/resend/webhook` adresine bağlayıp `RESEND_WEBHOOK_SECRET` değerini server secret olarak ekleyin. `email.sent`, `email.delivered`, `email.delivery_delayed`, `email.bounced`, `email.complained`, `email.failed`, `email.suppressed` event'lerini seçin. Native WebCrypto Svix HMAC'ı bounded ham body ve beş dakikalık timestamp toleransıyla doğrular. Eski/duplicate event receipt state'ini yeniden diriltemez; webhook finansal state'i değiştirmez.
 
+Her doğrulanmış paid sipariş için customer ve merchant job'u vardır; test receipt'leri TEST olarak işaretlenir. Leased outbox aynı provider idempotency key'i ile retry yapar. Resend'in 24 saatlik deduplication penceresi bittikten sonra belirsiz teslimat otomatik tekrar gönderilmez; `held` olarak operatöre bırakılır. Order detail sağlayıcı kabulü, teslimat, bounce/suppression ve held durumlarını ayırır. Resend suppression listesi otomatik aşılmaz. Ham webhook PII'si saklanmaz; provider-id/state/time metadata'sı 30 gün sonra sınırlı batch ile temizlenir.
 
-## Altyapı ve güvenlik
+Beş dakikalık cron ödeme/abandoned-session bakımını ve outbox'ı çalıştırır. Yerel Wrangler cron'u otomatik tetiklemez; kontrollü fixture native `scheduled()` çalıştırır. Business order ve payment audit kayıtları otomatik silinmez.
 
-`alchemy.run.ts`, tek bir Cloudflare D1 veritabanı ve aynı origin'de çalışan Worker sitesi tanımlar. Worker, `/api/auth/*` yolunda Better Auth'a, `/api/register` yolunda kullanıcı adı kaydına hizmet eder. Better Auth oturumları D1 üzerinde tutar. Drizzle veritabanı erişimini sağlar. Kayıt için Better Auth'ın zorunlu tuttuğu e-posta, sunucuda `@accounts.invalid` adresi olarak üretilir. Bu hesaplarda e-posta doğrulaması ve e-postayla şifre kurtarma yoktur.
+## API ve güvenlik
 
-Wrangler için `wrangler login --use-keyring` ile Cloudflare oturumu açın. Alchemy dağıtımı kendi Cloudflare OAuth profilini kullanır. Üretim için en az 32 karakterlik `BETTER_AUTH_SECRET` değerini Git dışında kalan `.env` dosyasında tutun.
+- Private: `/api/account`, `/api/merchants/:id`, products/editor/appearance/payment/order/overview; exact-origin oturum + SQL owner/session guard.
+- Public: embed read/seen ve checkout; exact-origin sınırlaması, payload sınırları, risk bazlı rate limit ve bağımsız buyer capability.
+- Provider: PayTR callback ve Resend webhook; provider signature, bounded payload, idempotent state admission. Owner cookie veya browser redirect ödeme kanıtı değildir.
 
-`bun run infra:plan` sabit `prod` aşamasındaki değişiklikleri gösterir. `bun run infra:deploy` D1 migration'larını ve Worker'ı bu aşamaya dağıtır. `wrangler.dev.jsonc` yalnızca yerel D1 içindir; üretim dağıtımında kullanmayın.
+Worker safe error code ve request correlation ID verir; loglara raw body, e-posta, capability veya credential yazılmaz. HTML için CSP, no-referrer, nosniff, framing ve nonlocal HTTPS HSTS uygulanır. Merchant preview nedeniyle frame kaynakları geniştir; bu PayTR-only iframe allowlist olarak sunulmaz. Tema bootstrap'ı same-origin harici dosyadır; arbitrary inline script açılmaz.
 
-`test/test` hesabı yalnızca yerel geliştirmede oluşturulabilir. Alchemy 2 beta, Effect 4 beta ve Vite 8 sürümleri `bun.lock` ile sabitlenir.
+## Migration ve deployment
+
+Schema `src/db/schema.ts`, migration SQL ve bağlı snapshot'lar `drizzle/` altındadır. `0007` normalized katalog/membership, `0008` commerce immutable trigger/outbox, `0009` unique verification issuance, `0010` privacy-minimized delivery metadata, `0011` merchant-time retry index, `0012` süreli OTP/rate-limit temizlik index'lerini ekler. `0013`, mevcut mağazaları koruyarak saat dilimi, hukuki bağlantı ve son script sürümü alanlarını ekler. Cron business identity/store/order verilerine dokunmadan batch başına en fazla 500 expired verification ve 500 eski temporary rate-limit kaydını temizler. `0009` yalnızca duplicate temporary verification namespace'lerini temizler.
+
+```sh
+bun run db:generate
+bun run typecheck
+bun test
+bun run build
+```
+
+Custom SQL trigger'lar ve backfill'ler Drizzle snapshot'ında temsil edilmez. Gelecekte generated SQLite table rebuild'inde immutable trigger'ları ayrıca koruyup gerçek D1 üzerinde doğrulayın. Migration geçmişini değiştirmeyin; üretim öncesi backup/restore ve staging migration kabulü yapın.
+
+Alchemy için `.env.example` içindeki gerekli değerleri Git dışında `.env` dosyasına koyun; Cloudflare OAuth profilini yapılandırın. `APP_ENV` üretimde `production`, ayrı staging kaynağında `staging` olmalıdır. Alchemy başka değeri kaynak oluşturmadan reddeder; loopback/seed izni yalnızca yerel Wrangler'a aittir. Staging için üretimden ayrı Alchemy stage, D1 ve secret seti kullanın. `PAYMENT_CREDENTIALS_KEY_VERSION` initial default `1` olsa da rotasyonda açıkça artırılmalıdır. Eski anahtarları `PAYMENT_CREDENTIALS_PREVIOUS_KEYS` JSON keyring'inde onlara referans veren credential envelope'ları, pending attempt ve buyer capability'ler kaldığı sürece tutun. Bkz. [ödeme güvenliği](docs/payment-security.md).
+
+`bun run infra:plan` ve `bun run infra:deploy` mevcut `prod` aşamasını kullanır. Deploy migration ve Worker değişikliklerini üretime uygular; yalnızca açık onayla çalıştırın. Yerel `wrangler.dev.jsonc` ile üretim deploy yapmayın. Bu çalışma kapsamında deployment yapılmadı.
+
+## Gerçek runtime kabulü
+
+Yerel Worker çalışırken:
+
+```sh
+bun run scripts/check-editor.ts
+bun run scripts/check-cart-appearance.ts
+```
+
+Bunlar gerçek Wrangler/D1 signed oturumlarla tenant/session/CAS/draft-live/origin/logout/config cache davranışını çalıştırır. Rastgele test kullanıcıları oluşturur; secret veya parola yazdırmaz.
+
+Node 24 ve derlenmiş native Worker kabulü:
+
+```sh
+bunx wrangler deploy --dry-run --config wrangler.dev.jsonc --outdir .wrangler/smoke
+node scripts/check-worker.ts .wrangler/smoke/worker.js
+```
+
+`--dry-run` deployment değildir. Fixture yalnızca resmi Resend ve PayTR get-token ağ sınırlarını simüle eder; gerçek Worker/D1/WebCrypto/callback/cron/outbox state'leri çalışır. Bağımsız Node HMAC üretimi, provider body/key deduplication, races, rollback, mode/surcharge ve immutable-data sınırları doğrulanır.
+
+`--serve` seçeneği aynı fixture'ı `8788` üzerinde tarayıcıya açar. D1 geçicidir; `.wrangler/smoke/` içindeki OTP/dummy-credential/callback fixture dosyalarını paylaşmayın veya commit etmeyin. Frontend yeniden derlendiyse assets manifest'i yenilemek için fixture'ı yeniden başlatın.
+
+Tarayıcıda gerçek mapping-only entegrasyon için dashboard'dan mağaza ID'sini ve public `data-sepet-token` değerini alın:
+
+```sh
+bun run scripts/demo-merchant.ts <merchant-id> <data-sepet-token> http://127.0.0.1:8788
+```
+
+Demo `8790` üzerinde mevcut iki merchant düğmesi sunar; son argüman yalnızca loopback HTTP platform origin'idir, varsayılan `8787`dir. `--serve` fixture loopback merchant kurulumunu açar; normal native kabul bunu açmaz. Embed, WebCrypto ve `Promise.withResolvers` destekleyen güncel tarayıcı gerektirir; merchant düğmelerine stil veya yeni ürün düğmesi eklemez.
+
+### Troubleshooting ve dış kabul sınırları
+
+- OTP `503`: Resend key/from/domain, provider rejection ve suppression kayıtlarını kontrol edin; secret'ı loglamayın.
+- `409`: stale draft/site/appearance revizyonu; girdileri koruyup açıkça reload/discard yapın.
+- Embed görünmüyor: origin/site revision/installation token, live publication ve merchant CSP'yi kontrol edin; GET config ile seen ACK'ını karıştırmayın.
+- Editör bağlanmıyor: popup/opener, COOP, exact origin ve güncel oturumu kontrol edin.
+- Ödeme pending: return URL değil signed callback, pinlenmiş credential/key version, amount/mode tutarlılığı ve provider callback panelini kontrol edin.
+- Held e-posta: provider kabulü ile inbox teslimatını ayırın; 24 saat sonrası otomatik resend'i zorlamayın.
+
+Simulated-provider kabulü gerçek PayTR iframe/3DS, merchant hesap aktivasyonu, callback internet erişimi veya gerçek Resend DNS/inbox/bounce teslimatını kanıtlamaz. Bunlar gerçek credential ve staging domain üzerinde ayrıca çalıştırılmalıdır; fixture sonucundan canlı ödeme kabulü iddia edilmez.
+
+Resmi kaynaklar: [PayTR initiation](https://dev.paytr.com/en/iframe-api/iframe-api-1-adim), [PayTR callback](https://dev.paytr.com/en/iframe-api/iframe-api-2-adim), [Resend event'leri](https://resend.com/docs/webhooks/event-types), [Svix native doğrulama](https://docs.svix.com/receiving/verifying-payloads/how-manual).

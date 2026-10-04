@@ -140,17 +140,17 @@
             </div>
           </article>
         </div>
-        <div id="add-point" tabindex="0" style="border:1px dashed var(--accent);padding:20px;margin-top:24px">
-          <strong>Yeni buton deneme alanı · #add-point</strong>
-          <p class="description">Düzenleyicide bir ürün oluşturup bu alanın önüne, arkasına veya içine gerçek bir Sepete ekle butonu yerleştirebilirsiniz.</p>
+        <div style="border:1px dashed var(--accent);padding:20px;margin-top:24px">
+          <button type="button" class="add" id="add-point">İkinci mevcut buton</button>
+          <p class="description">Düzenleyicide bir ürün oluşturup mevcut #add-point butonunu bu ürünle eşleyebilirsiniz. Butonun yazısı ve görünümü değişmez.</p>
         </div>
       </section>
       <section class="about" id="hakkinda" aria-labelledby="about-title">
         <h2 id="about-title">Bir test alanı.</h2>
-        <p>Bu yerel demo statik örnek ürünler gösterir; ürünler Sepet kataloğuna otomatik aktarılmaz. Düzenleyiciden kendi ürününüzü ve fiyatını oluşturun, mevcut <strong>#buy-button</strong> butonunu eşleyin veya <strong>#add-point</strong> alanına yeni bir buton yerleştirin. Taslak sadece yetkili düzenleyicide görünür. Yayından sonra ziyaretçinin sayfayı yeniden yüklemesi gerekir. Sepet sayfa belleğindedir; ödeme veya sipariş alınmaz.</p>
+        <p>Bu yerel demo statik örnek ürünler gösterir; ürünler SepetKit kataloğuna otomatik aktarılmaz. Düzenleyiciden kendi ürününüzü ve fiyatını oluşturun, mevcut <strong>#buy-button</strong> veya <strong>#add-point</strong> butonunu ürününüzle eşleyin. SepetKit ürün butonu oluşturmaz; mağazanın mevcut buton ve linklerini kullanır. Taslak sadece yetkili düzenleyicide görünür. Yayından sonra ziyaretçinin sayfayı yeniden yüklemesi gerekir. Sepet sayfa belleğindedir; ödeme veya sipariş alınmaz.</p>
       </section>
     </main>
-    <footer>Toprak Atölye · Sepet için örnek mağaza. Ürünler ve fiyatlar test verisidir.</footer>
+    <footer>Toprak Atölye · SepetKit için örnek mağaza. Ürünler ve fiyatlar test verisidir.</footer>
     <script id="merchantembed">
       (() => {
         if (!["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) return;

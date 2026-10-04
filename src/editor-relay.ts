@@ -6,8 +6,10 @@ import {
   type EditorSessionResponse,
   type LivePublication,
   type StoreDocument,
+  type Binding,
 } from "./editor-document";
 import type { MerchantView } from "./merchant";
+import { parseAppearanceSnapshot } from "./cart-appearance.js";
 
 export type RelayState =
   | { kind: "idle" | "connecting" | "connected" }
@@ -26,11 +28,12 @@ type Envelope = {
   merchantId: string;
   documentNonce: string;
 };
-type Hello = Envelope & { action: "hello"; channelId?: string };
-type Command = Envelope & { channelId: string; requestId: string } & (
+type Hello = Envelope & { action: "hello"; channelId?: string; pathname: string };
+type Command = Envelope & { channelId: string; requestId: string; pathname: string } & (
   | { action: "read" | "check" | "exit" }
-  | { action: "save"; expectedDraftRevision: number; document: StoreDocument }
+  | { action: "save"; expectedDraftRevision: number; bindings: readonly Binding[] }
   | { action: "publish"; expectedDraftRevision: number }
+  | { action: "products"; q: string; cursor: string | null; limit: number }
 );
 type Publication = {
   request: Extract<Command, { action: "publish" }>;
@@ -44,6 +47,7 @@ type Connection = {
   child: Window;
   merchant: MerchantView;
   siteOrigin: string;
+  pathname: string;
   channelId: string;
   controller: AbortController;
   pageController: AbortController;
@@ -106,8 +110,9 @@ function parseMessage(input: unknown): Hello | Command {
     typeof value.merchantId !== "string" || value.merchantId.length < 1 || value.merchantId.length > 128) {
     throw new Error("invalid_input");
   }
-  const envelope = { merchantId: value.merchantId, documentNonce: uuid(value.documentNonce) };
-  const common = ["type", "version", "merchantId", "documentNonce", "action"];
+  if (typeof value.pathname !== "string" || !value.pathname.startsWith("/") || /[?#\s]/.test(value.pathname) || value.pathname.length > 2048) throw new Error("invalid_input");
+  const envelope = { merchantId: value.merchantId, documentNonce: uuid(value.documentNonce), pathname: value.pathname };
+  const common = ["type", "version", "merchantId", "documentNonce", "action", "pathname"];
   if (value.action === "hello") {
     keys(value, common, ["channelId"]);
     return Object.hasOwn(value, "channelId")
@@ -117,12 +122,26 @@ function parseMessage(input: unknown): Hello | Command {
   const command = { ...envelope, channelId: uuid(value.channelId), requestId: uuid(value.requestId) };
   const commandKeys = [...common, "channelId", "requestId"];
   if (value.action === "save") {
-    keys(value, [...commandKeys, "expectedDraftRevision", "document"]);
-    return { ...command, action: "save", expectedDraftRevision: integer(value.expectedDraftRevision), document: parseStoreDocument(value.document) };
+    keys(value, [...commandKeys, "expectedDraftRevision", "bindings"]);
+    if (!Array.isArray(value.bindings) || value.bindings.length > 500) throw new Error("invalid_input");
+    const bindings: Binding[] = value.bindings.map(item => {
+      const b = object(item), t = object(b.target);
+      keys(b, ["kind", "id", "productId", "target"]); keys(t, ["pathname", "selector"]);
+      if (b.kind !== "existing" || t.pathname !== command.pathname || typeof t.selector !== "string" || !t.selector.trim() || t.selector.length > 512) throw new Error("invalid_input");
+      return { kind: "existing", id: uuid(b.id), productId: uuid(b.productId), target: { pathname: command.pathname, selector: t.selector } };
+    });
+    return { ...command, action: "save", expectedDraftRevision: integer(value.expectedDraftRevision), bindings };
   }
   if (value.action === "publish") {
     keys(value, [...commandKeys, "expectedDraftRevision"]);
     return { ...command, action: "publish", expectedDraftRevision: integer(value.expectedDraftRevision) };
+  }
+  if (value.action === "products") {
+    keys(value, [...commandKeys, "q"], ["cursor", "limit"]);
+    if (typeof value.q !== "string" || value.q.length > 120 || (value.cursor !== undefined && value.cursor !== null && typeof value.cursor !== "string")) throw new Error("invalid_input");
+    const limit = value.limit === undefined ? 25 : integer(value.limit);
+    if (limit > 100) throw new Error("invalid_input");
+    return { ...command, action: "products", q: value.q, cursor: typeof value.cursor === "string" ? value.cursor : null, limit };
   }
   if (value.action === "read" || value.action === "check" || value.action === "exit") {
     keys(value, commandKeys);
@@ -149,18 +168,20 @@ function parseLive(input: unknown, siteRevision: number): LivePublication {
 
 function parseRead(input: unknown, connection: Connection): EditorReadResponse {
   const value = object(input);
-  keys(value, ["draft", "live", "expiresAt"]);
+  keys(value, ["draft", "live", "cartAppearance", "expiresAt"]);
   const draft = parseDraft(value.draft, connection.merchant.siteRevision);
   const live = parseLive(value.live, connection.merchant.siteRevision);
   if (live.revision > draft.revision) throw new Error("invalid_response");
-  return { draft, live, expiresAt: parseExpiry(value.expiresAt, connection.expiresAt) };
+  const cartAppearance = parseAppearanceSnapshot(value.cartAppearance);
+  if (cartAppearance.merchantId !== connection.merchant.id) throw new Error("invalid_response");
+  return { draft, live, cartAppearance, expiresAt: parseExpiry(value.expiresAt, connection.expiresAt) };
 }
 
 function parsePublish(input: unknown, connection: Connection): EditorPublishResponse {
   const value = object(input);
-  keys(value, ["draft", "live", "expiresAt", "outcome"]);
+  keys(value, ["draft", "live", "cartAppearance", "expiresAt", "outcome"]);
   if (value.outcome !== "published" && value.outcome !== "already-published") throw new Error("invalid_response");
-  const data = parseRead({ draft: value.draft, live: value.live, expiresAt: value.expiresAt }, connection);
+  const data = parseRead({ draft: value.draft, live: value.live, cartAppearance: value.cartAppearance, expiresAt: value.expiresAt }, connection);
   return { ...data, outcome: value.outcome };
 }
 
@@ -194,7 +215,7 @@ class RequestFailure extends Error {
   }
 }
 
-async function request(path: string, body: unknown, signal: AbortSignal): Promise<unknown> {
+async function request(path: string, body: unknown, signal: AbortSignal, method = "POST"): Promise<unknown> {
   const controller = new AbortController();
   const abort = () => controller.abort();
   signal.addEventListener("abort", abort, { once: true });
@@ -202,11 +223,11 @@ async function request(path: string, body: unknown, signal: AbortSignal): Promis
   const timeout = window.setTimeout(abort, 10_000);
   try {
     const response = await fetch(path, {
-      method: "POST",
+      method,
       credentials: "same-origin",
       cache: "no-store",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: method === "GET" ? undefined : JSON.stringify(body),
       signal: controller.signal,
     });
     const text = await response.text();
@@ -214,7 +235,7 @@ async function request(path: string, body: unknown, signal: AbortSignal): Promis
     const data: unknown = JSON.parse(text);
     if (response.ok) return data;
     const error = object(data);
-    keys(error, ["error"], ["draft"]);
+    keys(error, ["error"], ["draft", "revision", "draftSummary"]);
     if (typeof error.error !== "string" || !/^[a-z_]{1,64}$/.test(error.error)) throw new Error("invalid_response");
     if (Object.hasOwn(error, "draft")) {
       const draft = object(error.draft);
@@ -313,7 +334,7 @@ export function createEditorRelay({ onState, onPublished, onDraft }: {
     if (!alive(connection, generation) || !connection.token || connection.checking) return;
     connection.checking = true;
     try {
-      const value = object(await request("/api/merchant/editor/check", { token: connection.token }, connection.pageController.signal));
+      const value = object(await request(`/api/merchants/${connection.merchant.id}/editor/check`, { token: connection.token, pathname: connection.pathname }, connection.pageController.signal));
       if (!alive(connection, generation)) return;
       keys(value, ["expiresAt"]);
       authorize(connection, parseExpiry(value.expiresAt, connection.expiresAt));
@@ -380,8 +401,9 @@ export function createEditorRelay({ onState, onPublished, onDraft }: {
     }
     const generation = connection.generation;
     connection.handshaking = true;
+    connection.pathname = message.pathname;
     try {
-      const raw = await request("/api/merchant/editor/read", { token: connection.token }, connection.pageController.signal);
+      const raw = await request(`/api/merchants/${connection.merchant.id}/editor/read`, { token: connection.token, pathname: connection.pathname }, connection.pageController.signal);
       if (!alive(connection, generation)) return;
       const data = parseRead(raw, connection);
       authorize(connection, data.expiresAt);
@@ -407,10 +429,21 @@ export function createEditorRelay({ onState, onPublished, onDraft }: {
       return;
     }
     try {
+      connection.pathname = command.pathname;
+      if (command.action === "products") {
+        const query = new URLSearchParams({ channel: "draft", q: command.q, limit: String(command.limit) });
+        if (command.cursor) query.set("cursor", command.cursor);
+        const page = object(await request(`/api/merchants/${connection.merchant.id}/products?${query}`, undefined, connection.pageController.signal, "GET"));
+        keys(page, ["items", "nextCursor", "revision", "siteRevision"]);
+        if (!Array.isArray(page.items) || (page.nextCursor !== null && typeof page.nextCursor !== "string") || integer(page.siteRevision) !== connection.merchant.siteRevision) throw new Error("invalid_response");
+        integer(page.revision);
+        result(connection, command, generation, page);
+        return;
+      }
       if (command.action === "publish") {
         const publication: Publication = { kind: "reading", request: command, generation };
         connection.publication = publication;
-        const raw = await request("/api/merchant/editor/read", { token: connection.token }, connection.pageController.signal);
+        const raw = await request(`/api/merchants/${connection.merchant.id}/editor/read`, { token: connection.token, pathname: connection.pathname }, connection.pageController.signal);
         if (!alive(connection, generation) || connection.publication !== publication) return;
         const data = parseRead(raw, connection);
         authorize(connection, data.expiresAt);
@@ -429,9 +462,9 @@ export function createEditorRelay({ onState, onPublished, onDraft }: {
         return;
       }
       const body = command.action === "save"
-        ? { token: connection.token, expectedDraftRevision: command.expectedDraftRevision, document: command.document }
-        : { token: connection.token };
-      const raw = await request(`/api/merchant/editor/${command.action}`, body, connection.pageController.signal);
+        ? { token: connection.token, expectedDraftRevision: command.expectedDraftRevision, bindings: command.bindings, pathname: command.pathname }
+        : { token: connection.token, pathname: command.pathname };
+      const raw = await request(`/api/merchants/${connection.merchant.id}/editor/${command.action}`, body, connection.pageController.signal);
       if (!alive(connection, generation)) return;
       let data: EditorReadResponse | { expiresAt: number };
       if (command.action === "check") {
@@ -483,7 +516,7 @@ export function createEditorRelay({ onState, onPublished, onDraft }: {
 
   async function launch(connection: Connection) {
     try {
-      const raw = await request("/api/merchant/editor-session", {
+      const raw = await request(`/api/merchants/${connection.merchant.id}/editor-session`, {
         siteRevision: connection.merchant.siteRevision, channelId: connection.channelId,
       }, connection.controller.signal);
       if (!alive(connection)) return;
@@ -521,16 +554,16 @@ export function createEditorRelay({ onState, onPublished, onDraft }: {
         onState({ kind: "error", reason: "popup_blocked" });
         return;
       }
-      child.document.title = "Sepet editörü açılıyor";
+      child.document.title = "SepetKit editörü açılıyor";
       const referrer = child.document.createElement("meta");
       referrer.name = "referrer";
       referrer.content = "no-referrer";
       child.document.head.append(referrer);
       const notice = child.document.createElement("p");
-      notice.textContent = "Sepet editörü hazırlanıyor. Bu pencereyi ve mağaza panelini açık tutun.";
+      notice.textContent = "SepetKit editörü hazırlanıyor. Bu pencereyi ve mağaza panelini açık tutun.";
       child.document.body.append(notice);
       const connection: Connection = {
-        child, merchant, siteOrigin: website.origin, channelId: crypto.randomUUID(),
+        child, merchant, siteOrigin: website.origin, pathname: website.pathname, channelId: crypto.randomUUID(),
         controller: new AbortController(), pageController: new AbortController(),
         token: null, expiresAt: 0, deadline: Infinity, leaseUntil: Infinity,
         connectUntil: performance.now() + LEASE_MS, nextCheck: performance.now() + CHECK_MS,
@@ -567,8 +600,8 @@ export function createEditorRelay({ onState, onPublished, onDraft }: {
     connection.mutationQueue = connection.mutationQueue.then(async () => {
       if (!alive(connection, approved.generation) || connection.publication !== approved || !connection.token) return;
       try {
-        const raw = await request("/api/merchant/editor/publish", {
-          token: connection.token, expectedDraftRevision: approved.draft.revision,
+        const raw = await request(`/api/merchants/${connection.merchant.id}/editor/publish`, {
+          token: connection.token, expectedDraftRevision: approved.draft.revision, pathname: connection.pathname,
         }, connection.pageController.signal);
         if (!alive(connection, approved.generation) || connection.publication !== approved) return;
         const data = parsePublish(raw, connection);

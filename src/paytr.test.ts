@@ -24,6 +24,14 @@ describe("PayTR security boundary", () => {
     expect(await verifyPaytrCallback(credentials, { ...callback, hash: "not-base64" })).toBe(false);
   });
 
+  test("official callback HMAC does not authenticate mode, original amount or currency", async () => {
+    const callback = { ...signedCallback("5490"), testMode: "1", paymentAmount: "4990", currency: "TL" };
+    expect(await verifyPaytrCallback(credentials, callback)).toBe(true);
+    const changedUnsignedFields = { ...callback, testMode: "0", paymentAmount: "1", currency: "USD" };
+    expect(await verifyPaytrCallback(credentials, changedUnsignedFields)).toBe(true);
+    expect(await verifyPaytrCallback(credentials, { ...callback, totalAmount: "4990" })).toBe(false);
+  });
+
   test("preserves Unicode and exact minor-unit basket prices", () => {
     const basket = paytrBasket([{ name: "Çay ☕", unitPriceMinor: 4990, quantity: 2 }]);
     expect(JSON.parse(Buffer.from(basket, "base64").toString("utf8"))).toEqual([["Çay ☕", "49.90", 2]]);

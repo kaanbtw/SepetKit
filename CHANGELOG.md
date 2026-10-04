@@ -1,0 +1,17 @@
+# Changelog
+
+## Unreleased
+
+- Replace normal username/password login with Better Auth email OTP and awaited server-side Resend delivery; preserve controlled fresh-password legacy attachment and user/store identity.
+- Enforce one active OTP issuance per namespace, bounded attempts/resends, enumeration-safe missing-name checks, single-use enrollment SQL admission and session/grant revocation.
+- Add owner memberships and multistore dashboard, normalized paginated draft/live catalog, strict mapping commands, atomic publication, retained rollback and scoped ETag public reads separate from heartbeat writes.
+- Add immutable guest checkout/order snapshots, separate payment/fulfillment states, encrypted version-pinned merchant PayTR credentials and hosted iframe initiation.
+- Authenticate PayTR callbacks, distinguish signed collected totals from goods totals, veto documented mode/amount/currency mismatches, and atomically admit terminal events/audit/outbox jobs.
+- Add bounded payment retries, abandoned-session maintenance, leased Resend deduplication-window-aware receipts, authenticated delivery/bounce/suppression metadata and merchant notification visibility.
+- Migrate dashboard controls and confirmations to HeroUI3; preserve auth visuals, improve dirty/pending ownership, customer validation recovery, consent composition and blocked-payment-frame help.
+- Preserve merchant buttons and persistent scoped cart; clear only backend-confirmed paid quantities. Keep theme bootstrap compatible with CSP and key version configurable for rotation.
+- Add additive merchant timezone and HTTPS legal-link settings, authority-checked checkout disclosure, outdated-script diagnostics, merchant-local day filters and safe provider references in order detail.
+- Project confirmed-paid browser messages to the closed protocol envelope, recover clipboard error state after successful retries, and format test-product prices in the server's live catalog currency.
+- Keep rejected account email-change requests on the editable form with a resend cooldown, preventing an immediate corrected request from entering an undelivered-code verification step.
+- Scope checkout popup names to the store and idempotency key so a retained paid window cannot strand a later checkout on its old result screen.
+- Add native compiled Worker/D1/provider-boundary acceptance, environment examples and deployment/rotation/troubleshooting documentation. Real PayTR iframe/3DS and Resend DNS/inbox delivery require separate credentialed staging acceptance; no deployment performed.

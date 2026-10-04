@@ -1,4 +1,6 @@
-const appOrigin = "http://127.0.0.1:8787";
+const platformUrl = new URL(Bun.argv[4] ?? "http://127.0.0.1:8787");
+if (platformUrl.protocol !== "http:" || platformUrl.hostname !== "127.0.0.1" || platformUrl.username || platformUrl.password) throw new Error("Demo platform origin must be loopback HTTP without credentials");
+const appOrigin = platformUrl.origin;
 const merchantIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const defaultMerchantId = Bun.argv[2];
 const token = Bun.argv[3];
@@ -15,9 +17,10 @@ Bun.serve({
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Demo mağaza</title></head>
 <body style="margin:0;padding:4rem;font:18px system-ui;background:#f2f0ea;color:#17221c">
   <h1>Demo mağaza</h1>
-  <p>Bu sayfa Sepet entegrasyonunu farklı bir origin üzerinde çalıştırır.</p>
+  <p>Bu sayfa SepetKit entegrasyonunu farklı bir origin üzerinde çalıştırır.</p>
   <button id="buy-button" type="button">Mevcut satın alma butonu</button>
-  <section id="add-point"><h2>Yeni sepete ekle noktası</h2><p>Editörde bu alanı seçerek yeni bir buton ekleyin.</p></section>
+  <button id="add-point" type="button">İkinci mevcut satın alma butonu</button>
+  <p>Editörde mevcut butonları ürünlerle eşleyin. SepetKit butonların yazısını veya görünümünü değiştirmez ve ürün butonu oluşturmaz.</p>
   <script src="${appOrigin}/embed.js" data-sepet-merchant="${merchantId}" data-sepet-token="${token}" defer></script>
 </body>
 </html>`, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
