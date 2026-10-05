@@ -220,6 +220,19 @@ code, kbd { border-radius: var(--radius-badge); }
 }
 .merchant-content { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 28px; min-width: 0; padding: clamp(24px, 4vw, 48px); }
 .merchant-content--onboarding { max-width: 960px; width: 100%; margin-inline: auto; }
+.merchant-setup-shell { min-height: 100svh; display: grid; place-items: center; padding: 24px clamp(20px, 4vw, 48px); background: var(--merchant-bg); color: var(--merchant-ink); }
+.merchant-setup { width: min(100%, 640px); min-width: 0; }
+.merchant-setup-heading { margin-bottom: 28px; text-align: center; }
+.merchant-setup-heading .merchant-brand { justify-content: center; }
+.merchant-setup-heading h1 { margin: 24px 0 10px; font-size: clamp(26px, 4vw, 34px); font-weight: 500; letter-spacing: -.04em; }
+.merchant-setup-heading p { margin: 0; color: var(--merchant-muted); }
+.merchant-setup-steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 0 0 24px; padding: 0; list-style: none; }
+.merchant-setup-steps li { display: flex; align-items: center; gap: 10px; padding-block: 12px; border-bottom: 2px solid var(--merchant-line); color: var(--merchant-muted); font-size: 14px; }
+.merchant-setup-steps li[aria-current="step"] { border-color: var(--merchant-accent); color: var(--merchant-ink); }
+.merchant-setup-steps li[data-complete="true"] { color: var(--merchant-ink); }
+.merchant-setup-steps li > span { display: grid; place-items: center; flex: 0 0 28px; height: 28px; border: 1px solid var(--merchant-line); border-radius: 50%; font-variant-numeric: tabular-nums; }
+.merchant-setup-steps li[aria-current="step"] > span { border-color: var(--merchant-accent); }
+.merchant-setup .merchant-panel { box-shadow: none; }
 .merchant-content--management { gap: 24px; }
 .merchant-onboarding-heading { min-width: 0; margin-bottom: 24px; }
 .merchant-eyebrow, .merchant-detail-label, .auth-kicker { color: var(--merchant-muted); font-size: 14px; font-weight: 500; letter-spacing: .075em; text-transform: uppercase; }

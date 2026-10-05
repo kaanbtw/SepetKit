@@ -50,8 +50,8 @@
       "when": 1791074447094,
       "tag": "0006_existing_button_bindings",
       "breakpoints": true
-    }
-    ,{
+    },
+    {
       "idx": 7,
       "version": "6",
       "when": 1791075000000,
@@ -64,40 +64,47 @@
       "when": 1791075000001,
       "tag": "0008_commerce",
       "breakpoints": true
-    }
-    ,{
+    },
+    {
       "idx": 9,
       "version": "6",
       "when": 1791096819001,
       "tag": "0009_unique_verification_issuance",
       "breakpoints": true
-    }
-    ,{
+    },
+    {
       "idx": 10,
       "version": "6",
       "when": 1791096819002,
       "tag": "0010_email_delivery",
       "breakpoints": true
-    }
-    ,{
+    },
+    {
       "idx": 11,
       "version": "6",
       "when": 1791096819003,
       "tag": "0011_payment_retry_index",
       "breakpoints": true
-    }
-    ,{
+    },
+    {
       "idx": 12,
       "version": "6",
       "when": 1791096819004,
       "tag": "0012_temporary_auth_retention",
       "breakpoints": true
-    }
-    ,{
+    },
+    {
       "idx": 13,
       "version": "6",
       "when": 1791096819005,
       "tag": "0013_merchant_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1791167159590,
+      "tag": "0014_user_onboarding",
       "breakpoints": true
     }
   ]

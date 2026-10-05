@@ -9,4 +9,6 @@ export type MerchantView = Pick<MerchantRecord,
   "status" | "publishedAt" | "siteRevision"
 > & { draftRevision: number; liveRevision: number };
 export type MerchantResponse = { merchant: MerchantView | null; embedCode: string | null; draftSummary: DraftSummary | null };
+export type MerchantsResponse = { merchants: MerchantView[]; onboardingCompletedAt: number | null };
+export type OnboardingFinishResponse = { onboardingCompletedAt: number };
 export type PreviewResponse = { previewUrl: string; expiresAt: number };

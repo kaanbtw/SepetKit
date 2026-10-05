@@ -19,6 +19,7 @@ export const user = sqliteTable("user", {
     .notNull(),
   username: text("username").unique(),
   displayUsername: text("display_username"),
+  onboardingCompletedAt: integer("onboarding_completed_at"),
 });
 
 export const merchant = sqliteTable("merchant", {

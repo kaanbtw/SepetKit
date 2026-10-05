@@ -40,6 +40,10 @@ Eski hesap taşımasını denemek için yalnızca yerelde `LOCAL_TEST_ACCOUNT=1`
 
 ## Merchant akışı
 
+Yeni hesap doğrulandıktan sonra `/` dashboard adresi açılır. Kurulum bitene kadar normal menü ve dashboard içeriği gösterilmez. Ortadaki iki adımlı ekran önce mağaza adı, web sitesi ve para birimini alır, ardından siteye eklenecek kodu ve bağlantı kontrolünü gösterir. Bağlantı doğrulandıktan sonra **Kurulumu tamamla** ile normal dashboard açılır. Sayfa yenilendiğinde kaydedilmiş mağazadan ikinci adıma devam edilir.
+
+Tamamlanma kullanıcı hesabındaki `onboarding_completed_at` alanında saklanır. Site adresinin değiştirilmesi veya başka mağaza eklenmesi ilk kayıt kurulumunu yeniden açmaz. `0014_user_onboarding.sql`, mevcut owner mağazası olan kullanıcıları bu yeni kurulumdan muaf tutar. Bu muafiyet site bağlantısının doğrulandığı anlamına gelmez. Saat dilimi ve hukuki bağlantılar genel ayarlardan düzenlenir.
+
 1. Mağaza adı, HTTPS website, TRY/USD/EUR para birimi ve IANA saat dilimini kaydedin. Varsayılan saat dilimi `Europe/Istanbul` olur. Sipariş kayıtları UTC, dashboard tarihleri ve gün filtreleri mağazanın saat dilimindedir. Bir hesap birden fazla mağazaya sahip olabilir; yetki owner membership ve güncel oturumdan türetilir.
 2. Verilen sürümlü script'i sitenin kapanış `</body>` etiketinden önce ekleyin. Sitenizi açıp bağlantıyı doğrulayın. Eski script sinyali dashboard'da güncelleme uyarısı gösterir.
 3. Dashboard'da ürün ekleyin; fiyatları integer küçük para biriminde saklayın. Liste sunucuda sayfalanır ve aranır; tüm katalog tarayıcıya yüklenmez.
