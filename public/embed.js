@@ -36,6 +36,22 @@
   }
   const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
   const keys = (value, required, optional = []) => object(value) && required.every((key) => Object.hasOwn(value, key)) && Object.keys(value).every((key) => required.includes(key) || optional.includes(key));
+  let localDevelopment = null;
+  if (dashboardOrigin === location.origin && location.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname)) {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 3000);
+    void fetch("/api/dev/runtime", { credentials: "same-origin", cache: "no-store", redirect: "error", signal: controller.signal })
+      .then(async response => {
+        if (!response.ok || response.headers.get("content-type")?.split(";", 1)[0]?.trim() !== "application/json") return;
+        const value = await response.json();
+        if (keys(value, ["kind", "version", "appOrigin", "capability", "storeUrl", "inboxUrl", "autoConfirm"]) &&
+          value.kind === "local-demo" && value.version === 1 && value.appOrigin === location.origin &&
+          typeof value.capability === "string" && value.capability.length >= 32 && value.capability.length <= 128 && !/[^A-Za-z0-9_-]/.test(value.capability) &&
+          value.storeUrl === "/dev/store" && value.inboxUrl === "/dev/inbox" && value.autoConfirm === true) localDevelopment = Object.freeze(value);
+      })
+      .catch(() => {})
+      .finally(() => window.clearTimeout(timeout));
+  }
   const integer = (value, minimum = 1) => Number.isSafeInteger(value) && value >= minimum;
   const text = (value, max) => typeof value === "string" && value.trim().length > 0 && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value);
   const currencies = ["TRY", "USD", "EUR"];
@@ -507,6 +523,79 @@
     }
     throw new Error("Kalıcı ve tekil seçici üretilemedi. Hedefe benzersiz bir id ekleyin.");
   }
+  function mountFloatingGroup(tray, buttons) {
+    const highlight = element("span", undefined, "dock-highlight");
+    highlight.setAttribute("aria-hidden", "true");
+    tray.prepend(highlight);
+    tray.setAttribute("role", "toolbar");
+    tray.setAttribute("aria-orientation", "horizontal");
+    const events = new AbortController();
+    let hovered = null;
+    let focused = null;
+    let active = null;
+    let visible = false;
+    let pressed = false;
+    function place() {
+      const target = hovered && !hovered.disabled ? hovered : focused;
+      active = target;
+      if (!target || target.disabled) { highlight.style.opacity = "0"; visible = false; return; }
+      const outer = tray.getBoundingClientRect();
+      const box = target.getBoundingClientRect();
+      const scale = outer.width ? tray.offsetWidth / outer.width : 1;
+      const dpr = window.devicePixelRatio || 1;
+      const x = Math.round((box.left - outer.left) * scale * dpr) / dpr - tray.clientLeft;
+      const y = Math.round((box.top - outer.top) * scale * dpr) / dpr - tray.clientTop;
+      if (!visible) {
+        highlight.style.transition = "none";
+        highlight.style.transform = `translate(${x}px,${y}px) scale(.94)`;
+        highlight.style.width = `${box.width * scale}px`;
+        highlight.style.height = `${box.height * scale}px`;
+        void highlight.offsetWidth;
+        highlight.style.transition = "";
+      }
+      highlight.style.transform = `translate(${x}px,${y}px) scale(${pressed ? ".965" : "1"})`;
+      highlight.style.width = `${box.width * scale}px`;
+      highlight.style.height = `${box.height * scale}px`;
+      highlight.style.opacity = "1";
+      highlight.toggleAttribute("data-pressing", pressed);
+      visible = true;
+    }
+    for (const [index, node] of buttons.entries()) {
+      node.tabIndex = index === 0 ? 0 : -1;
+      const label = element("span", node.textContent, "dock-label");
+      node.replaceChildren(label);
+      node.addEventListener("pointermove", event => { if (event.pointerType !== "touch") { hovered = node; place(); } }, { signal: events.signal });
+      node.addEventListener("pointerdown", event => { if (node.disabled || event.button !== 0) return; hovered = node; pressed = true; place(); }, { signal: events.signal });
+      node.addEventListener("focus", () => {
+        buttons.forEach(button => { button.tabIndex = button === node ? 0 : -1; });
+        focused = node.matches(":focus-visible") ? node : null;
+        place();
+      }, { signal: events.signal });
+    }
+    tray.addEventListener("pointerleave", () => { hovered = null; pressed = false; place(); }, { signal: events.signal });
+    window.addEventListener("pointerup", event => { pressed = false; if (event.pointerType === "touch") hovered = null; place(); }, { signal: events.signal });
+    tray.addEventListener("pointercancel", () => { hovered = null; pressed = false; place(); }, { signal: events.signal });
+    tray.addEventListener("focusout", event => { if (!tray.contains(event.relatedTarget)) { focused = null; pressed = false; place(); } }, { signal: events.signal });
+    tray.addEventListener("keydown", event => {
+      const index = buttons.indexOf(tray.getRootNode().activeElement);
+      if (index < 0) return;
+      if (event.key === "Enter" || event.key === " ") { pressed = true; place(); return; }
+      const enabled = buttons.filter(node => !node.disabled);
+      if (!enabled.length) return;
+      let target;
+      if (event.key === "Home") target = enabled[0];
+      else if (event.key === "End") target = enabled[enabled.length - 1];
+      else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+        const current = enabled.indexOf(buttons[index]);
+        target = enabled[(current + (event.key === "ArrowRight" ? 1 : -1) + enabled.length) % enabled.length];
+      } else return;
+      event.preventDefault(); hovered = null; focused = target; target.focus(); place();
+    }, { signal: events.signal });
+    tray.addEventListener("keyup", event => { if (event.key === "Enter" || event.key === " ") { pressed = false; place(); } }, { signal: events.signal });
+    const resize = new ResizeObserver(() => { if (active) place(); });
+    resize.observe(tray); buttons.forEach(node => resize.observe(node));
+    return () => { events.abort(); resize.disconnect(); };
+  }
   function mountEditor(data) {
     let saved = clone(data.draft);
     let savedAppearance = clone(data.cartAppearance);
@@ -534,7 +623,22 @@
     let searching = false;
     let searchGeneration = 0;
     const { host, root } = shadowHost("position:fixed;left:50%;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:2147483647;width:min(440px,calc(100vw - 24px));pointer-events:none");
-    root.append(element("style", ".editor{max-height:calc(100dvh - 112px - env(safe-area-inset-bottom) - env(safe-area-inset-top));overflow:auto;overscroll-behavior:contain;margin-bottom:10px;pointer-events:auto}.tools{border-top:2px solid var(--accent);padding-top:12px;margin-top:12px}.issues{max-height:100px;overflow:auto}.summary{color:var(--muted);font-size:12px;letter-spacing:.08em;text-transform:uppercase}.dock{display:flex;gap:6px;padding:8px;pointer-events:auto;justify-content:center}.dock button{font-size:13px;flex:1;padding:8px}.dock button[aria-expanded=true]{background:var(--accent);color:white}.compact{padding:5px 8px;min-height:44px}.color-controls{display:flex;gap:8px}.color-controls input[type=color]{width:64px;flex:none}.panel-head{display:flex;justify-content:space-between;align-items:center;gap:8px}@media(max-width:480px){.box{padding:16px}.dock{padding:6px}.dock button{padding:6px;font-size:12px}}"));
+    root.append(element("style", `
+      .editor{max-height:calc(100dvh - 112px - env(safe-area-inset-bottom) - env(safe-area-inset-top));overflow:auto;overscroll-behavior:contain;margin-bottom:10px;pointer-events:auto}
+      .tools{border-top:2px solid var(--accent);padding-top:12px;margin-top:12px}.issues{max-height:100px;overflow:auto}.summary{color:var(--muted);font-size:12px;letter-spacing:.08em;text-transform:uppercase}
+      .dock{position:relative;isolation:isolate;display:flex;flex-wrap:nowrap;align-items:center;gap:4px;padding:5px;margin-inline:auto;width:max-content;max-width:100%;border:1px solid color-mix(in oklab,var(--ink) 12%,transparent);border-radius:16px;background:var(--paper);color:var(--muted);box-shadow:0 2px 5px #0003,0 12px 40px #0004;pointer-events:auto;-webkit-tap-highlight-color:transparent}
+      .dock button{flex:none;min-height:44px;padding:0 14px;border:0;border-radius:10px;background:transparent;color:var(--muted);font-size:13px;white-space:nowrap;transition:color .15s ease}
+      .dock button:hover,.dock button:focus-visible,.dock button[aria-pressed=true]{color:var(--ink)}
+      .dock button[aria-pressed=true]{background:color-mix(in oklab,var(--accent) 12%,transparent)}
+      .dock button:active:not(:disabled){transform:none}.dock button:focus-visible{outline:none}
+      .dock-label{position:relative;z-index:2;font-weight:500}
+      .dock-highlight{position:absolute;z-index:1;left:0;top:0;border-radius:10px;background:color-mix(in oklab,var(--ink) 9%,transparent);pointer-events:none;opacity:0;transition:transform .28s cubic-bezier(.22,1,.36,1),width .28s cubic-bezier(.22,1,.36,1),height .28s cubic-bezier(.22,1,.36,1),opacity .15s ease,background-color .12s ease}
+      .dock-highlight[data-pressing]{background:color-mix(in oklab,var(--ink) 15%,transparent)}
+      .dock-separator{flex:none;width:1px;height:20px;margin-inline:2px;background:color-mix(in oklab,var(--ink) 12%,transparent)}
+      .compact{padding:5px 8px;min-height:44px}.color-controls{display:flex;gap:8px}.color-controls input[type=color]{width:64px;flex:none}.panel-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+      @media(max-width:480px){.box{padding:16px}.dock{padding:4px;gap:3px}.dock button{padding-inline:10px;font-size:12px}}
+      @media(prefers-reduced-motion:reduce){.dock-highlight{transition:opacity .09s linear,background-color .09s linear}.dock button{transition:none}}
+    `));
     root.append(element("style", "@media(max-width:960px){.editor{margin-bottom:112px;max-height:calc(100dvh - 224px - env(safe-area-inset-bottom) - env(safe-area-inset-top))}}"));
     const panel = element("section", undefined, "box editor");
     panel.setAttribute("aria-label", "SepetKit mağaza düzenleyicisi");
@@ -610,11 +714,14 @@
     const appearanceReload = button("Kaydedilmiş görünümü yeniden yükle", () => void reloadAppearance());
     const appearanceControls = element("div", undefined, "row tools"); appearanceControls.append(appearanceSave, resetAppearance, appearanceReload);
     appearancePanel.append(appearanceHead, element("p", "Görünüm kaydedildiğinde ziyaretçiler sonraki sayfa yüklemesinde görür. Ürünler ve buton eşlemeleri yayınlanmaz.", "small"), appearanceBody, validation, appearanceStatus, appearanceMessage, appearanceControls);
-    const dock = element("nav", undefined, "box dock"); dock.setAttribute("aria-label", "Mağaza düzenleme araçları");
+    const dock = element("div", undefined, "dock"); dock.setAttribute("aria-label", "Mağaza düzenleme araçları");
     const mappingTool = button("Butonları eşle", () => setTool(activeTool === "mapping" ? "none" : "mapping"));
     const appearanceTool = button("Sepeti düzenle", () => setTool(activeTool === "appearance" ? "none" : "appearance"));
     mappingTool.setAttribute("aria-controls", panel.id); appearanceTool.setAttribute("aria-controls", appearancePanel.id);
-    dock.append(mappingTool, appearanceTool, button("Çık", exitEditor));
+    const separator = element("span", undefined, "dock-separator"); separator.setAttribute("role", "separator"); separator.setAttribute("aria-orientation", "vertical");
+    const exitTool = button("Çık", exitEditor);
+    dock.append(mappingTool, appearanceTool, separator, exitTool);
+    const disposeDock = mountFloatingGroup(dock, [mappingTool, appearanceTool, exitTool]);
     root.append(panel, appearancePanel, pickerToolbar, dock);
     function setTool(tool, restoreFocus = true) {
       if (disposed) return;
@@ -623,6 +730,7 @@
       if (tool !== "none" && compactViewport.matches) closePreviewCart();
       panel.hidden = tool !== "mapping"; appearancePanel.hidden = tool !== "appearance";
       mappingTool.setAttribute("aria-expanded", String(tool === "mapping")); appearanceTool.setAttribute("aria-expanded", String(tool === "appearance"));
+      mappingTool.setAttribute("aria-pressed", String(tool === "mapping")); appearanceTool.setAttribute("aria-pressed", String(tool === "appearance"));
       if (restoreFocus) {
         if (tool === "none") (previousTool === "appearance" ? appearanceTool : mappingTool).focus();
         else (tool === "mapping" ? panel : appearancePanel).querySelector("button,input,select")?.focus();
@@ -632,8 +740,8 @@
     function mutationBusy() { return publishing || !!saving || appearanceSaving || reading; }
     function parsedAppearance() { try { return parseCartAppearance(workingAppearance); } catch { return null; } }
     function appearanceDirty() { const parsed = parsedAppearance(); return !parsed || canonicalCartAppearance(parsed) !== canonicalCartAppearance(savedAppearance.appearance); }
-    function exitEditor() { if (!authorized()) return; if ((canonical(working) !== canonical(saved.document) || appearanceDirty() || mutationBusy()) && !window.confirm("Kaydedilmemiş veya sonucu beklenen değişiklikler var. Düzenleyiciden çıkılsın mı?")) return; stopEditor("", true); }
-    function beforeUnload(event) { if (!disposed && (canonical(working) !== canonical(saved.document) || appearanceDirty() || mutationBusy())) { event.preventDefault(); event.returnValue = ""; } }
+    function exitEditor() { if (!authorized() || (localDevelopment && mutationBusy())) return; if (!localDevelopment && (canonical(working) !== canonical(saved.document) || appearanceDirty() || mutationBusy()) && !window.confirm("Kaydedilmemiş veya sonucu beklenen değişiklikler var. Düzenleyiciden çıkılsın mı?")) return; stopEditor("", true); }
+    function beforeUnload(event) { if (!disposed && (mutationBusy() || (!localDevelopment && (canonical(working) !== canonical(saved.document) || appearanceDirty())))) { event.preventDefault(); event.returnValue = ""; } }
     window.addEventListener("beforeunload", beforeUnload);
     function syncAppearanceInputs() { theme.value = workingAppearance.theme; hex.value = workingAppearance.accent; radius.value = String(workingAppearance.radius); position.value = workingAppearance.position; launcherLabel.value = workingAppearance.launcherLabel; }
     function updateAppearance() {
@@ -849,7 +957,7 @@
     }
     async function reloadDraft() {
       if (!authorized() || mutationBusy()) return;
-      if (canonical(working) !== canonical(saved.document) && !window.confirm("Kaydedilmemiş buton eşlemeleri silinecek. Sunucu taslağı yeniden yüklensin mi?")) return;
+      if (!localDevelopment && canonical(working) !== canonical(saved.document) && !window.confirm("Kaydedilmemiş buton eşlemeleri silinecek. Sunucu taslağı yeniden yüklensin mi?")) return;
       reading = true; renderState();
       try {
         const current = await readCurrent();
@@ -876,7 +984,7 @@
     }
     async function reloadAppearance() {
       if (!authorized() || mutationBusy() || location.pathname !== editorPath) return;
-      if (!window.confirm("Kaydedilmiş sepet görünümü yüklensin mi? Yerel görünüm değişikliklerinden vazgeçilir; buton eşlemeleri değişmez.")) return;
+      if (!localDevelopment && !window.confirm("Kaydedilmiş sepet görünümü yüklensin mi? Yerel görünüm değişikliklerinden vazgeçilir; buton eşlemeleri değişmez.")) return;
       reading = true; appearanceMessage.textContent = ""; renderState();
       try {
         const current = await readCurrent();
@@ -888,12 +996,13 @@
     syncAppearanceInputs(); updateAppearance();
     panel.hidden = true; appearancePanel.hidden = true;
     mappingTool.setAttribute("aria-expanded", "false"); appearanceTool.setAttribute("aria-expanded", "false");
+    mappingTool.setAttribute("aria-pressed", "false"); appearanceTool.setAttribute("aria-pressed", "false");
     renderLists();
     queueMicrotask(() => { if (!disposed) preview(); });
     renderState();
     return {
       pathChanged() { cancelPick?.(); message.textContent = location.pathname === editorPath ? "" : "Sayfa yolu değişti. Yerel eşlemeler korundu; kaydedin ve yeni sayfayı panelden açın."; renderState(); },
-      dispose() { disposed = true; cancelPick?.(); compactViewport.removeEventListener("change", compactChanged); window.removeEventListener("beforeunload", beforeUnload); draftDispose?.(); draftCart = null; closePreviewCart = () => {}; host.remove(); }
+      dispose() { disposed = true; cancelPick?.(); disposeDock(); compactViewport.removeEventListener("change", compactChanged); window.removeEventListener("beforeunload", beforeUnload); draftDispose?.(); draftCart = null; closePreviewCart = () => {}; host.remove(); }
     };
   }
   window.addEventListener("message", receive);

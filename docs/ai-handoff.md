@@ -4,7 +4,7 @@ Updated: 2026-10-05. This is a verification snapshot, not a production-readiness
 
 ## Current status
 
-The repository implementation and local acceptance work are complete. On 2026-10-05, the user authorized deployment of the unified site editor to the existing Worker. The current application is deployed at https://sepet-website-prod-mvzt4zuqqi26s3kg.alsokaan.workers.dev, version `8bd15ac0-9054-4359-a520-510ec571e143`, with live payments disabled. Real-provider production acceptance remains open.
+The current application is deployed at https://sepet-website-prod-mvzt4zuqqi26s3kg.alsokaan.workers.dev, version `85fc6770-b40c-43b7-a0e6-115f8a795a2e` (2026-10-05), with live payments disabled. The local-demo host is not part of the hosted Worker; hosted authentication and approval controls remain normal. Real-provider production acceptance remains open.
 
 The user grants standing approval to deploy verified application changes to the existing production Worker after each change. Build and exercise the changed behavior, deploy, and verify the live page. Preserve Worker/D1 identities and secrets. This approval does not cover destructive database changes, new infrastructure, DNS changes, enabling live payments, real-money tests, or customer messages.
 
@@ -23,6 +23,14 @@ The unified site editor is deployed. `Siteyi düzenle` opens the merchant popup 
 Local acceptance passed typecheck, build, 99 tests, and both real Worker/D1 editor and appearance acceptance scripts against port 8788 with the local-test flag enabled. Browser checks exercised direct launch, mapping saves, appearance preview and persistence, preserved cart items, invalid input, appearance conflicts and domain-only reload, explicit publication through dashboard refreshes, and dirty-confirmation launch. Compact-screen cart/tool separation and overflow checks passed at 320, 390, 768, 960, and 1365 pixels.
 
 Deployment acceptance passed typecheck, 99 tests, build, and Wrangler dry run before uploading code and assets with `--keep-vars`. The existing production D1 binding and Alchemy tags were retained; no migration or secret upload was performed. Live entry HTML, app JS, CSS, embed JS, and cart renderer matched the local build by SHA-256. The live login page rendered without browser errors; unauthenticated session read returned 200/null and merchant access returned 401. Authenticated live dock editing was not exercised.
+
+Local development now defaults to an isolated Node/tsx loopback host, outside the production Worker import graph. `bun run dev` provides a genuine automatic demo session, persistent ready store, current embed, local automatic approvals, simulated signed payment settlement and simulated inbox. It does not read `.dev.vars` or call real payment/email providers. `.wrangler/local-demo/` is separate from manual Wrangler state; `bun run dev:strict` retains normal OTP and manual approvals.
+
+Local-demo acceptance passed typecheck, 101 tests (533 assertions), and `scripts/check-development.ts`: exact host/origin/capability denial, normal owner authorization, verified publication, test-only checkout, nonce denial, signed settlement, simulated receipts, and profile/store/pending-token persistence across host restart. The same compiled normal Worker rejected demo routes even with local flags.
+
+Actual Chromium acceptance exercised automatic login, archive approval, dirty-discard popup launch with a retained opener, automatic publication (live revision 4 → 5), logout persistence after reload, explicit demo login, paid checkout/cart clearing, declined checkout/cart retention, and successful retry. Browser proof caught two issues corrected before release: `no-referrer` made native form POST use `Origin: null`, and automatic top navigation lost the original cart handshake. Local HTML now uses same-origin referrers, while exact origin/nonce checks remain; simulator completion stays inside the iframe so ordinary checkout polling verifies payment and reconciles the cart.
+
+Latest deployment acceptance: frontend build, release dry run, normal compiled Worker OTP/payment/commerce/mail-delivery acceptance, and the local-demo checks passed before deploying with `--keep-vars`. Existing Worker/D1 identities, Alchemy tags and production/0 payment policy were retained; no migration or secret upload was performed. The live login page rendered without browser errors or a demo notice; session was null, unauthenticated merchant access returned 401, and runtime/session/payment-frame/legacy-seed demo API routes returned 404. Entry HTML, actual app module, CSS, theme, checkout module, embed and cart renderer matched the verified build by SHA-256. No live OTP, authenticated merchant mutation, real payment or customer email was exercised.
 
 Read [README](../README.md), [payment security](payment-security.md), [changelog](../CHANGELOG.md), and [decision/evidence log](../decisions.tsv) before making changes. Follow the repository's supplied agent instructions as well.
 
@@ -60,6 +68,8 @@ Read [README](../README.md), [payment security](payment-security.md), [changelog
 | Dashboard | `src/main.tsx`, `src/product-catalog.tsx`, `src/settings-page.tsx`, `src/payment-page.tsx`, `src/orders-page.tsx` |
 | Timezone boundaries | `src/date-time.ts` |
 | Database/infrastructure | `src/db/schema.ts`, `drizzle/`, `alchemy.run.ts`, `wrangler.dev.jsonc` |
+| Local-only demo host/bootstrap/providers | `scripts/dev.ts`, `scripts/development-bootstrap.ts`, `scripts/development-providers.ts` |
+| Local browser capability/acceptance | `src/development.ts`, `src/development.test.ts`, `scripts/check-development.ts` |
 
 ## Verified evidence and limits
 
@@ -122,11 +132,11 @@ bunx wrangler deploy --dry-run --config wrangler.dev.jsonc --outdir .wrangler/sm
 node scripts/check-worker.ts .wrangler/smoke/worker.js
 ```
 
-The native harness requires Node 24. The dry-run does not deploy. For actual local Worker checks, start `bun run dev` with private local configuration, then run:
+The native harness requires Node 24. The dry-run does not deploy. `bun run dev:check` builds and exercises the isolated local demo, including restart persistence, without real provider calls or modifying user data. For the older editor/appearance fixtures, start `bun run dev:strict` with private local configuration, then run:
 
 ```sh
 bun run scripts/check-editor.ts
 bun run scripts/check-cart-appearance.ts
 ```
 
-For browser acceptance, see the README's `--serve` fixture and demo-merchant instructions. Restart the fixture after frontend rebuilds to refresh its asset manifest. Its D1 is ephemeral. Wait for SDK readiness and completed modal animations rather than assuming navigation/click completion means the surface is settled. Browser automation's controlled-input/date `fill` helper produced incorrect values during prior acceptance; native keyboard/input events were used instead, and actual saved/rendered state was checked.
+For default browser acceptance, run `bun run dev`; use `/dev/store` and `/dev/inbox`. Its generated keys and D1 persist under `.wrangler/local-demo/`; restart after rebuilding assets. The README's `--serve` fixture and separate demo-merchant command remain available for manual acceptance; that fixture's D1 is ephemeral. Wait for SDK readiness and completed modal animations rather than assuming navigation/click completion means the surface is settled. Browser automation's controlled-input/date `fill` helper produced incorrect values during prior acceptance; native keyboard/input events were used instead, and actual saved/rendered state was checked.

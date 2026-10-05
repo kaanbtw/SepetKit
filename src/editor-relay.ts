@@ -10,6 +10,7 @@ import {
 } from "./editor-document";
 import type { MerchantView } from "./merchant";
 import { parseAppearanceSnapshot, parseCartAppearance, type CartAppearance } from "./cart-appearance.js";
+import { localDevelopment } from "./development";
 
 export type RelayState =
   | { kind: "idle" | "connecting" | "connected" }
@@ -614,7 +615,7 @@ export function createEditorRelay({ onState, onPublished, onDraft }: {
     const connection = active;
     const publication = connection?.publication;
     if (!connection || publication?.kind !== "awaiting" || window.top !== window ||
-      !navigator.userActivation.isActive || !alive(connection, publication.generation)) return;
+      (!navigator.userActivation.isActive && !localDevelopment()) || !alive(connection, publication.generation)) return;
     const approved: Publication = { ...publication, kind: "publishing" };
     connection.publication = approved;
     onState({ kind: "publishing", revision: approved.draft.revision });

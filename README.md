@@ -4,6 +4,8 @@ SepetKit mevcut bir web sitesine ürün eşleme, sepet ve PayTR hosted checkout 
 
 React 19, Tailwind CSS 4, HeroUI 3, Cloudflare Workers/D1, Drizzle, Better Auth ve Alchemy korunur. Dashboard kontrolleri HeroUI kullanır; auth yerleşimi ve dekoratif PatternWaves ayrı görsel sınırdır. `data-sepet-*`, `sepet-theme` ve mevcut altyapı kaynak kimlikleri değişmez.
 
+Dashboard ayarlarının açılır alt menüsü [Rare UI HookSidebar](https://rareui.com/components/hooksidebar) bileşeninden uyarlanmıştır. Copyright © 2026 Swami Malode. MIT + Commons Clause + Attribution koşulları kaynak bileşende korunur.
+
 Current implementation status, verified evidence, and the remaining staging/provider acceptance steps are recorded in the English [AI handoff report](docs/ai-handoff.md).
 
 ## Yerel geliştirme
@@ -12,21 +14,29 @@ Current implementation status, verified evidence, and the remaining staging/prov
 bun install --frozen-lockfile
 ```
 
-`.dev.vars.example` dosyasını `.dev.vars` olarak kopyalayın ve yer tutucuları gerçek değerlerle değiştirin. Mevcut secret dosyalarının üzerine yazmayın. `BETTER_AUTH_SECRET` en az 32 karakter; `PAYMENT_CREDENTIALS_ENCRYPTION_KEY` base64 kodlu 32 rastgele byte olmalıdır. Secret üretirken terminale değer yazdırmak yerine doğrudan Git dışında kalan dosyaya kaydedin.
-
-Yerel örnek `RESEND_FROM_EMAIL=onboarding@resend.dev` kullanır. Bu deneme göndericisi yalnızca Resend hesabınıza bağlı e-posta adresine gönderim yapabilir; diğer merchant ve müşteri adresleri için doğrulanmış gönderici domain'i gerekir. API anahtarının kaydedilmiş olması geçerlilik veya teslimat kanıtı değildir. Eksik veya reddedilen gönderim `503 DELIVERY_UNAVAILABLE` verir; başarılı HTTP yanıtı gelen kutusuna teslimat garantisi değildir. Bkz. [Resend deneme domain'i sınırı](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain).
-
 ```sh
 bun run dev
 ```
 
-Bu komut yerel D1 migration'larını uygular, frontend'i derler ve aynı-origin Worker'ı `http://127.0.0.1:8787` üzerinde başlatır. `.dev.vars`, `.env`, `.wrangler/` ve derleme çıktıları Git dışında tutulur. Wrangler yapılandırması yalnızca yerel D1 içindir.
+`http://127.0.0.1:8787` üzerinde hazır yerel demo açılır: gerçek Better Auth oturumuyla otomatik giriş, iki ürün, mevcut düğme eşlemeleri, doğrulanmış site ve test ödeme ayarları. `/dev/store` gerçek embed betiğini, `/dev/inbox` simüle edilmiş e-postaları gösterir. Geliştirme onayları otomatik geçilir; sahiplik, veri doğrulama, revizyon çakışmaları ve imzalı ödeme bildirimi kontrolleri çalışmaya devam eder.
 
-Yeni bilgisayarda `/api/auth/get-session` isteği `503 configuration_error` döndürüyorsa önce `.dev.vars` dosyasını kontrol edin: Git dışında olduğu için clone ile taşınmaz. Yerel ortamda `BETTER_AUTH_SECRET` eksik veya 32 karakterden kısaysa tüm API istekleri bu yanıtı verir. Dosyayı hazırladıktan sonra çalışan `bun run dev` sürecini durdurup yeniden başlatın; dosyanın sonradan oluşturulması çalışan sürece otomatik yüklenmeyebilir. Giriş ekranının açılması OTP teslimatını doğrulamaz; kod göndermek için gerçek `RESEND_API_KEY` gerekir. Mevcut veritabanını da taşıyorsanız ödeme credential'larını çözebilmek için önceki `PAYMENT_CREDENTIALS_ENCRYPTION_KEY` ve key-version değerlerini koruyun.
+Demo `.dev.vars` okumaz; gerçek PayTR veya Resend çağrısı yapmaz. Node/tsx host'u yalnızca loopback üzerinde çalışır ve normal Worker paketinin dışındadır. Yerel yetki bellekte tutulur; hosted Worker üzerinde `APP_ENV=local` bile demo uçlarını açmaz. Checkout kurgusal alıcı bilgileriyle doldurulur; yerel çerçeveden başarılı/reddedilmiş ödeme seçilir. Başarısız ödeme sepeti korur; doğrulanmış ödeme yalnızca ödenen adetleri düşürür.
 
-Yerel secret dosyasında `APP_ENV=local`, `AUTH_ORIGIN=http://127.0.0.1:8787` ve `ALLOW_LIVE_PAYMENTS=0` kullanın. Canlı ödeme yalnızca `APP_ENV=production` ve tam olarak `ALLOW_LIVE_PAYMENTS=1` birlikte sağlandığında mümkün olur; local/staging ortamlarında flag `1` olsa bile engellenir. Şu anki çalışma yalnızca geliştirme içindir; bu değerleri canlı ödeme veya deployment için değiştirmeyin.
+Veri ve üretilen yerel anahtarlar Git dışında kalan `.wrangler/local-demo/` içinde yeniden başlatmalar arasında korunur; mevcut `.wrangler/state/` verisi değiştirilmez. Aynı veri dizini aynı origin/port ile kullanılmalıdır. `LOCAL_DEMO_PORT` ilk başlatmada farklı port seçebilir. `bun run dev:check` ayrı, geçici veriyle oturum, origin/yetki sınırı, yayın, ödeme, e-posta ve yeniden başlatma kabulünü çalıştırır.
 
-Eski hesap taşımasını denemek için yalnızca yerelde `LOCAL_TEST_ACCOUNT=1` ve `bun run seed:local` kullanın. `test/test` hesabı normal parola girişinde değil, eski hesap taşıma akışında kullanılabilir. Üretimde flag `0` kalır; bu zayıf credential üretim verisine eklenmez.
+### Gerçek sağlayıcılı, manuel yerel geliştirme
+
+Otomatik demo yerine normal giriş ve onay akışları için `bun run dev:strict` kullanın. Bu komut yerel D1 migration'larını uygular, frontend'i derler ve Wrangler Worker'ını `http://127.0.0.1:8787` üzerinde başlatır. Aynı porttaki demo sürecini önce durdurun.
+
+`.dev.vars.example` dosyasını `.dev.vars` olarak kopyalayın ve yer tutucuları gerçek değerlerle değiştirin. Mevcut secret dosyalarının üzerine yazmayın. `BETTER_AUTH_SECRET` en az 32 karakter; `PAYMENT_CREDENTIALS_ENCRYPTION_KEY` base64 kodlu 32 rastgele byte olmalıdır. Secret üretirken terminale değer yazdırmak yerine doğrudan Git dışında kalan dosyaya kaydedin. `.dev.vars`, `.env`, `.wrangler/` ve derleme çıktıları Git dışında tutulur.
+
+Yerel örnek `RESEND_FROM_EMAIL=onboarding@resend.dev` kullanır. Bu deneme göndericisi yalnızca Resend hesabınıza bağlı e-posta adresine gönderim yapabilir; diğer merchant ve müşteri adresleri için doğrulanmış gönderici domain'i gerekir. API anahtarının kaydedilmiş olması geçerlilik veya teslimat kanıtı değildir. Eksik veya reddedilen gönderim `503 DELIVERY_UNAVAILABLE` verir; başarılı HTTP yanıtı gelen kutusuna teslimat garantisi değildir. Bkz. [Resend deneme domain'i sınırı](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain).
+
+Manuel modda `/api/auth/get-session` isteği `503 configuration_error` döndürüyorsa `.dev.vars` içindeki auth secret'ını kontrol edin; dosya clone ile taşınmaz. Dosyayı hazırladıktan sonra `bun run dev:strict` sürecini yeniden başlatın. OTP göndermek için gerçek `RESEND_API_KEY` gerekir. Mevcut veritabanını taşıyorsanız önceki encryption key ve key-version değerlerini koruyun.
+
+Yerel secret dosyasında `APP_ENV=local`, `AUTH_ORIGIN=http://127.0.0.1:8787` ve `ALLOW_LIVE_PAYMENTS=0` kullanın. Canlı ödeme yalnızca `APP_ENV=production` ve tam olarak `ALLOW_LIVE_PAYMENTS=1` birlikte sağlandığında mümkün olur; local/staging ortamlarında flag `1` olsa bile engellenir.
+
+Eski hesap taşımasını denemek için yalnızca manuel yerel modda `LOCAL_TEST_ACCOUNT=1` ve `bun run seed:local` kullanın. `test/test` hesabı normal parola girişinde değil, eski hesap taşıma akışında kullanılabilir. Üretimde flag `0` kalır; bu zayıf credential üretim verisine eklenmez.
 
 ## Giriş ve hesap
 
@@ -52,6 +62,8 @@ Tamamlanma kullanıcı hesabındaki `onboarding_completed_at` alanında saklanı
 2. Verilen sürümlü script'i sitenin kapanış `</body>` etiketinden önce ekleyin. Sitenizi açıp bağlantıyı doğrulayın. Eski script sinyali dashboard'da güncelleme uyarısı gösterir.
 3. Dashboard'da ürün ekleyin; fiyatları integer küçük para biriminde saklayın. Liste sunucuda sayfalanır ve aranır; tüm katalog tarayıcıya yüklenmez.
 4. Dashboard'da **Siteyi düzenle** seçeneğine basın. Kayıtlı mağaza siteniz ayrı pencerede açılır. Alttaki floating dock'tan **Butonları eşle** veya **Sepeti düzenle** aracını açın. Mevcut düğmeleri seçilen ürüne eşleyin. Eşlemeler pathname ve tekil CSS seçicisine bağlıdır. iframe ve shadow-root içindeki merchant düğmeleri desteklenmez. Araç değiştirmek kaydedilmemiş eşlemeleri veya görünümü silmez.
+
+   Floating dock, [Arc Floating Button Group](https://uiarc.dev/components/floating-button-group) tasarım ve etkileşimlerinin bağımsız Shadow DOM uyarlamasıdır; merchant sitesine React yüklemez. Tab ile tek duraktan girilir; sol/sağ oklar araçlar arasında, Home/End ilk/son araca geçer. Enter/Space aracı çalıştırır; Escape açık aracı kapatır. Hareket azaltma tercihi desteklenir.
 5. Taslak revizyonunu açıkça onaylayarak yayınlayın. Ürünler, eşlemeler ve mağaza metadata'sı aynı D1 batch ile atomik canlı sürüme geçer. Site yayın eylemi de tüm bu taslağı yayınlar; ayrı bir ürün-yayınlama garantisi vermez.
 6. Mağazaya ait PayTR credential'larını test modunda kaydedin. Kurulum, doğrulanmış owner mailbox, canlı yayın ve checkout etkinliği tamamlanmadan checkout açılmaz.
 7. Test siparişiyle hosted akışı kontrol edin. Geliştirme ortamında canlı mod kaydedilemez. Eski bir canlı ayar varsa test modunu açıkça kaydedin; eski canlı siparişler yeniden etiketlenmez, ödeme bağlantısı ve yeniden deneme açılmaz. Gerçek PayTR test callback'i için sağlayıcının erişebildiği HTTPS adres gerekir; loopback callback adresini gerçek PayTR paneline bağlamayın.
@@ -82,7 +94,7 @@ Ziyaretçi sepeti merchant/origin kapsamlı yerel kayıtta yalnızca ürün kiml
 
 Sepet görünümü typed theme/accent/radius/position/launcher-label ayarlarıdır; HTML/CSS/JS enjeksiyonu kabul edilmez. **Sepeti düzenle** aracı, gerçek mağaza sayfasındaki özel taslak sepetini anında günceller. Bu önizleme ödeme almaz. Görünüm ürün taslağından ayrı CAS sınırı kullanır. **Görünümü kaydet**, ürünleri veya eşlemeleri yayınlamadan görünümü kaydeder; ziyaretçiler sonraki sayfa yüklemesinde görür. Çakışma veya belirsiz kayıt sonucu yerel girdileri korur; yeniden kaydetmeden önce görünümü açıkça yükleyin. Dar ekranlarda sepet açıldığında araç paneli daralır; araç açıldığında sepet kapanır. Sepetteki ürünler korunur.
 
-Yerel demo: website `http://127.0.0.1:8790/`, ardından `bun run scripts/demo-merchant.ts <merchant-id> <installation-token>`. Bu komut yalnızca yerel örnek merchant sayfasıdır; ürünler kataloğa otomatik aktarılmaz.
+Manuel moda ait ayrı website örneği: `http://127.0.0.1:8790/`, ardından `bun run scripts/demo-merchant.ts <merchant-id> <installation-token>`. Ürünler kataloğa otomatik aktarılmaz. Varsayılan `bun run dev` demosu bu ek komutu gerektirmez.
 
 ## Checkout ve ödemeler
 

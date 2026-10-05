@@ -3,7 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "bun run db:local && bun run build && wrangler dev --local --config wrangler.dev.jsonc --ip 127.0.0.1 --port 8787",
+    "dev": "bun run dev:bundle && node --import tsx scripts/dev.ts",
+    "dev:bundle": "bun run build && wrangler deploy --config wrangler.dev.jsonc --dry-run --outdir .wrangler/local-demo-bundle",
+    "dev:check": "bun run dev:bundle && node --import tsx scripts/check-development.ts",
+    "dev:strict": "bun run db:local && bun run build && wrangler dev --local --config wrangler.dev.jsonc --ip 127.0.0.1 --port 8787",
     "build": "vite build && bun build ./src/cart-appearance.js ./src/cart-view.js --target browser --format esm --outdir ./dist",
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
@@ -23,6 +26,7 @@
     "clsx": "^2.1.1",
     "drizzle-orm": "0.45.3",
     "effect": "4.0.0-beta.107",
+    "motion": "^14.0.0",
     "ogl": "^1.0.11",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
@@ -45,6 +49,7 @@
     "drizzle-kit": "0.31.11",
     "miniflare": "5.20260926.1-alpha",
     "tailwindcss": "^4.3.3",
+    "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.3.1",
     "wrangler": "^4.143.1"

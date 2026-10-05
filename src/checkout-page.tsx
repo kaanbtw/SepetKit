@@ -7,8 +7,10 @@ import { api, CheckoutCustomerFields, checkoutCustomerErrors, ErrorNotice, error
 import type { CustomerErrors } from "./ui/application";
 import { parseCheckoutHandoff, trustedPaymentUrl, verifiedPaidMessage } from "./ui/checkout-handoff";
 import type { CheckoutHandoff, BuyerCapability } from "./ui/checkout-handoff";
+import { developmentPaymentFrame, localDevelopment } from "./development";
 
 type Entry = { kind: "cart"; handoff: CheckoutHandoff } | { kind: "result"; capability: BuyerCapability } | { kind: "test"; checkout: CheckoutResponse } | { kind: "invalid"; message: string };
+type LocalFrame = { paymentUrl: string; kind: "loading" } | { paymentUrl: string; kind: "ready"; frameUrl: string } | { paymentUrl: string; kind: "error"; message: string };
 function entry(): Entry {
   try {
     const decoded: unknown = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(location.hash.slice(1).replace(/-/g, '+').replace(/_/g, '/')), char => char.charCodeAt(0))));
@@ -20,14 +22,16 @@ function entry(): Entry {
   } catch { return { kind: 'invalid', message: 'Sepet bağlantısı eksik veya geçersiz. Mağazanızdaki sepetten yeniden açın; sepetiniz korunur.' }; }
 }
 export function CheckoutPage({ testCheckout }: { testCheckout?: CheckoutResponse }) {
+  const development = localDevelopment();
   const [initial] = useState<Entry>(() => testCheckout ? { kind: 'test', checkout: testCheckout } : entry());
   const [checkout, setCheckout] = useState<CheckoutResponse | null>(testCheckout ?? null);
   const [status, setStatus] = useState<BuyerOrderStatus | null>(testCheckout ?? null);
-  const [customer, setCustomer] = useState<CheckoutCustomer>({ name: '', email: '', phone: '', address: '' });
-  const [consent, setConsent] = useState(false); const [pending, setPending] = useState(false); const [error, setError] = useState(''); const [pollError, setPollError] = useState(''); const [pollRevision, setPollRevision] = useState(0); const [retryNonce, setRetryNonce] = useState<string | null>(null);
+  const [customer, setCustomer] = useState<CheckoutCustomer>(() => development ? { name: 'Demo Alıcı', email: 'demo.buyer@example.test', phone: '+90 555 000 00 00', address: 'Demo Sokak 1, Kurgusal Mahalle, İstanbul' } : { name: '', email: '', phone: '', address: '' });
+  const [consent, setConsent] = useState(Boolean(development)); const [pending, setPending] = useState(false); const [error, setError] = useState(''); const [pollError, setPollError] = useState(''); const [pollRevision, setPollRevision] = useState(0); const [retryNonce, setRetryNonce] = useState<string | null>(null);
   const frozen = useRef<CheckoutRequest | null>(null);
   const [fieldErrors, setFieldErrors] = useState<CustomerErrors>({});
   const [frameHelpUrl, setFrameHelpUrl] = useState<string | null>(null);
+  const [localFrame, setLocalFrame] = useState<LocalFrame | null>(null);
   const [context, setContext] = useState<CheckoutContext | null>(null);
   const [contextError, setContextError] = useState("");
   const [contextRevision, setContextRevision] = useState(0);
@@ -46,10 +50,22 @@ export function CheckoutPage({ testCheckout }: { testCheckout?: CheckoutResponse
   let paymentUrl: string | null = null;
   if (!status?.paymentRestriction && status?.paymentUrl && status.status === 'pending') { try { paymentUrl = trustedPaymentUrl(status.paymentUrl); } catch { paymentUrl = null; } }
   useEffect(() => {
-    if (!paymentUrl) return;
-    const timer = window.setTimeout(() => setFrameHelpUrl(paymentUrl), 10000);
+    if (!development || !paymentUrl) return;
+    const controller = new AbortController();
+    const source = paymentUrl;
+    setLocalFrame({ paymentUrl: source, kind: 'loading' });
+    void developmentPaymentFrame(source, controller.signal)
+      .then(frameUrl => { if (!controller.signal.aborted) setLocalFrame({ paymentUrl: source, kind: 'ready', frameUrl }); })
+      .catch(cause => { if (!controller.signal.aborted) setLocalFrame({ paymentUrl: source, kind: 'error', message: errorText(cause) }); });
+    return () => controller.abort();
+  }, [development, paymentUrl]);
+  const frameUrl = development ? localFrame?.paymentUrl === paymentUrl && localFrame.kind === 'ready' ? localFrame.frameUrl : null : paymentUrl;
+  useEffect(() => {
+    setFrameHelpUrl(null);
+    if (!frameUrl) return;
+    const timer = window.setTimeout(() => setFrameHelpUrl(frameUrl), 10000);
     return () => window.clearTimeout(timer);
-  }, [paymentUrl]);
+  }, [frameUrl]);
   useEffect(() => {
     if (!capability) return;
     const controller = new AbortController(); let timer: number | undefined; let failures = 0;
@@ -105,12 +121,13 @@ export function CheckoutPage({ testCheckout }: { testCheckout?: CheckoutResponse
     try { const next = await api<CheckoutResponse>(`/api/public/orders/${encodeURIComponent(capability.orderPublicId)}/retry`, { method: 'POST', headers: { Authorization: `Bearer ${capability.orderAccessToken}` }, body: JSON.stringify({ idempotencyKey: nonce }) }); setCheckout(next); setStatus(next); setRetryNonce(null); setPollRevision(value => value + 1); }
     catch (error) { setError(errorText(error)); } finally { setPending(false); }
   }
-  return <main className="checkout-shell"><section className="merchant-panel checkout-card"><header className="merchant-section-heading"><a className="merchant-brand" href="/">SepetKit<span>.</span></a><h1>Güvenli ödeme</h1><p>Kart bilgileriniz yalnızca PayTR’nin güvenli ödeme ekranında girilir.</p></header>
+  return <main className="checkout-shell"><section className="merchant-panel checkout-card"><header className="merchant-section-heading"><a className="merchant-brand" href="/">SepetKit<span>.</span></a><h1>{development ? 'Yerel demo ödemesi' : 'Güvenli ödeme'}</h1><p>{development ? 'Yalnızca yerel ödeme simülatörü kullanılır. Gerçek kart bilgisi girmeyin; ödeme sonucu normal sunucu bildirimiyle doğrulanır.' : 'Kart bilgileriniz yalnızca PayTR’nin güvenli ödeme ekranında girilir.'}</p></header>
     {initial.kind === 'invalid' ? <ErrorNotice message={initial.message} /> : !capability && initial.kind === 'cart' ? <form noValidate onSubmit={submit} className="merchant-form">
       {!context && !contextError && <p role="status">Mağaza bilgileri doğrulanıyor…</p>}
       <ErrorNotice message={contextError} />{contextError && <Button variant="outline" onClick={() => setContextRevision(value => value + 1)}>Mağaza bilgilerini yeniden yükle</Button>}
       {context && <p>Satıcı: {context.storeName}.</p>}
       <p>{initial.handoff.items.reduce((total, item) => total + item.quantity, 0)} ürün. Fiyatlar ve uygunluk mağazanın yayındaki kataloğundan ödeme öncesinde doğrulanır.</p>
+      {development && <p className="ui-test-badge">Kurgusal demo alıcı bilgileri ve demo onayı önceden dolduruldu. Bu bir gerçek satış veya gerçek kişi onayı değildir.</p>}
       <CheckoutCustomerFields prefix="buyer" customer={customer} errors={fieldErrors} disabled={!context || pending || Boolean(frozen.current)} onChange={(field, value) => { setCustomer(customer => ({ ...customer, [field]: value })); setFieldErrors(errors => ({ ...errors, [field]: undefined })); }} />
       <details className="ui-legal"><summary>Ödeme ve kişisel veri bilgilendirmesi</summary><p>Siparişin satıcısı, sepeti açtığınız mağazadır. Adınız, iletişim ve adres bilgileriniz sipariş ve ödeme işlemleri için mağaza ve ödeme sağlayıcısıyla paylaşılır. Satış, teslimat, iptal ve iade koşullarını mağazanın sitesinden kontrol edin. SepetKit kart bilgilerini almaz veya saklamaz. Ödeme dönüş sayfası ödendi anlamına gelmez; sonuç yalnızca doğrulanmış sağlayıcı bildirimiyle kesinleşir.</p></details>
       {context && <nav className="merchant-actions" aria-label="Satıcının hukuki metinleri">
@@ -119,11 +136,13 @@ export function CheckoutPage({ testCheckout }: { testCheckout?: CheckoutResponse
         {context.refundPolicyUrl && <a href={context.refundPolicyUrl} target="_blank" rel="noopener noreferrer">İptal ve iade koşulları</a>}
       </nav>}
       <Checkbox isSelected={consent} isDisabled={!context || pending || Boolean(frozen.current)} onChange={setConsent}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control><Label>Bilgilendirmeyi ve varsa satıcının bağlantılı koşullarını okudum; sipariş ve ödeme için bilgilerimin işlenmesini onaylıyorum.</Label></Checkbox.Content></Checkbox>
-      <ErrorNotice message={error} /><Button type="submit" disabled={!context || pending || !consent}>{pending ? 'Sipariş hazırlanıyor…' : frozen.current ? 'Aynı siparişi yeniden al' : 'PayTR ile ödemeye devam et'}</Button><p>Ödeme tamamlanmadan sepetiniz temizlenmez.</p>
+      <ErrorNotice message={error} /><Button type="submit" disabled={!context || pending || !consent}>{pending ? 'Sipariş hazırlanıyor…' : frozen.current ? 'Aynı siparişi yeniden al' : development ? 'Demo ödemeye devam et' : 'PayTR ile ödemeye devam et'}</Button><p>Ödeme tamamlanmadan sepetiniz temizlenmez.</p>
     </form> : <>
       <div role="status" aria-live="polite"><h2>{status?.paymentRestriction ? 'Canlı ödeme bu ortamda kapalı' : buyerStatus === 'paid' ? 'Ödemeniz doğrulandı' : buyerStatus === 'failed' ? 'Ödeme başarısız' : buyerStatus === 'expired' ? 'Ödeme süresi doldu' : 'Ödeme sonucu bekleniyor'}</h2>{status?.paymentRestriction && <p>Bu sipariş canlı ödeme olarak oluşturulmuş. Geliştirme ortamında ödeme ekranı açılamaz veya ödeme yeniden denenemez. Siparişin kayıtlı durumu değiştirilmedi.</p>}{status?.isTest && <p className="ui-test-badge">TEST ÖDEMESİ · Gerçek satış değildir.</p>}{status && <p>{money(status.amountMinor, status.currency)} · Sipariş {status.orderPublicId}</p>}{buyerStatus === 'paid' ? <p>Siparişiniz kaydedildi. Mağaza sepeti yalnızca bu doğrulanmış sonuçla güncellenir.</p> : <p>Başarısız, bekleyen veya süresi dolan ödemede sepetiniz korunur. Aynı ödeme sürerken yeni ödeme başlatmayın.</p>}</div>
       {checkout && <ul className="ui-checkout-items">{checkout.items.map(item => <li key={item.productId}><span>{item.name} × {item.quantity}</span><strong>{money(item.unitPriceMinor * item.quantity, checkout.currency)}</strong></li>)}</ul>}
-      {paymentUrl && <><iframe key={paymentUrl} title="PayTR güvenli ödeme ekranı" className="checkout-payment-frame" src={paymentUrl} allow="payment" referrerPolicy="no-referrer" onError={() => setFrameHelpUrl(paymentUrl)} />{frameHelpUrl === paymentUrl && <div role="status"><p>Ödeme ekranı boş kaldıysa tarayıcı veya ağınız çerçeveyi engelliyor olabilir. Aynı PayTR ödeme ekranını yeni sekmede açabilirsiniz. Bu işlem yeni sipariş veya ödeme denemesi oluşturmaz.</p><a href={paymentUrl} target="_blank" rel="noopener noreferrer" className="ui-return-link">Aynı PayTR ödeme ekranını yeni sekmede aç</a><p>Ödeme sonucu bu sayfada sunucudan doğrulanmaya devam eder.</p></div>}</>}
+      {development && paymentUrl && localFrame?.paymentUrl === paymentUrl && localFrame.kind === 'loading' && <p role="status">Yerel ödeme ekranı hazırlanıyor…</p>}
+      {development && paymentUrl && localFrame?.paymentUrl === paymentUrl && localFrame.kind === 'error' && <ErrorNotice message={localFrame.message} />}
+      {frameUrl && <><iframe key={frameUrl} title={development ? "Yerel demo ödeme ekranı" : "PayTR güvenli ödeme ekranı"} className="checkout-payment-frame" src={frameUrl} allow="payment" referrerPolicy="no-referrer" onError={() => setFrameHelpUrl(frameUrl)} />{frameHelpUrl === frameUrl && <div role="status"><p>{development ? 'Yerel demo çerçevesi yüklenmediyse aynı yerel ödeme ekranını yeni sekmede açabilirsiniz. Gerçek ödeme sağlayıcısına yönlendirilmezsiniz.' : 'Ödeme ekranı boş kaldıysa tarayıcı veya ağınız çerçeveyi engelliyor olabilir. Aynı PayTR ödeme ekranını yeni sekmede açabilirsiniz. Bu işlem yeni sipariş veya ödeme denemesi oluşturmaz.'}</p><a href={frameUrl} target="_blank" rel="noopener noreferrer" className="ui-return-link">{development ? 'Aynı yerel demo ödeme ekranını yeni sekmede aç' : 'Aynı PayTR ödeme ekranını yeni sekmede aç'}</a><p>Ödeme sonucu bu sayfada sunucudan doğrulanmaya devam eder.</p></div>}</>}
       {status?.paymentUrl && !paymentUrl && !status.paymentRestriction && buyerStatus === 'pending' && <ErrorNotice message="Güvenli ödeme adresi doğrulanamadı. Kart bilgilerinizi başka bir sayfaya girmeyin." />}
       <ErrorNotice message={error || pollError} />{pollError && <Button variant="outline" onClick={() => setPollRevision(value => value + 1)}>Ödeme durumunu tekrar kontrol et</Button>}{status?.canRetry && !status.paymentRestriction && <Button disabled={pending} onClick={() => void retry()}>Başarısız ödemeyi yeniden dene</Button>}{initial.kind === 'cart' && <a href={initial.handoff.returnUrl} rel="noopener noreferrer" className="ui-return-link">Mağazaya dön</a>}
     </>}

@@ -6,6 +6,7 @@ import { Skeleton } from "../components/ui/skeleton";
 import { Input } from "../components/ui/input";
 import { Field, FieldLabel } from "../components/ui/field";
 import type { CheckoutCustomer } from "../commerce-contracts";
+import { localDevelopment } from "../development";
 
 export class ApiError extends Error { constructor(public status: number, message: string, public code?: string) { super(message); } }
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -105,7 +106,14 @@ export function Choice({ label, value, options, onChange, disabled, id }: { labe
     </Select>
   );
 }
-export function Confirmation({ open, title, children, onClose, onConfirm, busy, confirmLabel = "Onayla" }: PropsWithChildren<{ open: boolean; title: string; onClose: () => void; onConfirm: () => void; busy?: boolean; confirmLabel?: string }>) {
+export function Confirmation({ open, title, children, onClose, onConfirm, busy, autoConfirm = true, confirmLabel = "Onayla" }: PropsWithChildren<{ open: boolean; title: string; onClose: () => void; onConfirm: () => void; busy?: boolean; autoConfirm?: boolean; confirmLabel?: string }>) {
+  const attempted = useRef(false);
+  useEffect(() => {
+    if (!open) { attempted.current = false; return; }
+    if (busy || attempted.current || !autoConfirm || !localDevelopment()) return;
+    attempted.current = true;
+    onConfirm();
+  }, [open, busy, autoConfirm, onConfirm]);
   return <Modal isOpen={open} onOpenChange={value => { if (!value && !busy) onClose(); }}><Modal.Backdrop isDismissable={!busy} isKeyboardDismissDisabled={busy}><Modal.Container><Modal.Dialog><Modal.Header><Modal.Heading>{title}</Modal.Heading></Modal.Header><Modal.Body style={{ color: "var(--merchant-muted)" }}>{children}</Modal.Body><Modal.Footer style={{ flexWrap: "wrap" }}><Button autoFocus variant="outline" style={{ maxWidth: "100%", whiteSpace: "normal", overflowWrap: "anywhere" }} disabled={busy} onClick={() => { if (!busy) onClose(); }}>Vazgeç</Button><Button style={{ maxWidth: "100%", whiteSpace: "normal", overflowWrap: "anywhere" }} disabled={busy} onClick={() => { if (!busy) onConfirm(); }}>{busy ? "İşleniyor…" : confirmLabel}</Button></Modal.Footer></Modal.Dialog></Modal.Container></Modal.Backdrop></Modal>;
 }
 const dirtyOwners = new Set<symbol>();
@@ -124,8 +132,8 @@ export function useDirty(dirty: boolean, pending = false) {
     for (const listener of pendingListeners) listener();
     const node = document.documentElement;
     if (dirtyOwners.size > 0) node.dataset.unsaved = "true";
-    const handler = (event: BeforeUnloadEvent) => { if (dirtyOwners.has(id)) { event.preventDefault(); event.returnValue = ""; } };
-    if (dirty) window.addEventListener("beforeunload", handler);
+    const handler = (event: BeforeUnloadEvent) => { if (localDevelopment() ? hasPendingChanges() : dirtyOwners.has(id)) { event.preventDefault(); event.returnValue = ""; } };
+    if (dirty || pending) window.addEventListener("beforeunload", handler);
     return () => {
       window.removeEventListener("beforeunload", handler);
       dirtyOwners.delete(id); pendingOwners.delete(id);
