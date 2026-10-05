@@ -55,7 +55,7 @@ function cartFixture({ stored = null, unavailable = false, enabled = true } = {}
   const events = [];
   const launched = [];
   const controller = mountCart({ container, document: { storeName: 'Shop', currency: 'TRY', products: [{ id: productId, name: 'Tea', priceMinor: 4990 }] }, appearance: DEFAULT_CART_APPEARANCE, active: () => true, persistence: { key: 'cart', siteRevision: 3 }, checkout: { enabled, providerReady: true, launch: items => launched.push(items) }, onEvent: (type, detail) => events.push({ type, detail }) });
-  return { controller, container, data, events, launched, documentEvents, button: text => container.shadowRoot.querySelectorAll().find(node => node.textContent === text) };
+  return { controller, container, data, events, launched, documentEvents, viewEvents, button: text => container.shadowRoot.querySelectorAll().find(node => node.textContent === text) };
 }
 describe('cart controller behavior', () => {
   test('caps quantities, persists only IDs and quantities, and restores reloads', () => {
@@ -88,6 +88,17 @@ describe('cart controller behavior', () => {
     expect(fixture.controller.getItems()).toEqual([]);
     fixture.controller.dispose();
     expect(fixture.documentEvents.size).toBe(0);
+  });
+  test('detached iframe cleanup releases listeners and leaves the cart inactive', () => {
+    const fixture = cartFixture();
+    fixture.controller.addProduct(productId);
+    fixture.container.ownerDocument.defaultView = null;
+    fixture.controller.dispose();
+    expect(fixture.documentEvents.size).toBe(0);
+    expect(fixture.viewEvents.size).toBe(0);
+    expect(fixture.container.shadowRoot.children).toEqual([]);
+    fixture.controller.addProduct(productId);
+    expect(fixture.controller.getItems()).toEqual([{ productId, quantity: 1 }]);
   });
 });
 test('cart keyboard focus stays inside its own panel and Escape restores launcher', () => {

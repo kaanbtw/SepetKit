@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix dashboard navigation crashes after leaving the cart appearance preview: retain the window used for cart listeners so cleanup still works after its iframe document loses `defaultView`. Add a detached-frame regression covering cleanup and inactive cart behavior.
 - Fix editor sessions being rejected by browser/server clock skew. Validate the fifteen-minute grant against server `issuedAt`, subtract request time, and normalize relay expiry timestamps to the browser clock without extending signed server authority.
 - Report embed script version 2 on installation heartbeats, preventing current integrations from being recorded as legacy version 1 and incorrectly flagged as outdated.
 - Allow first-signup onboarding to return from integration to prefilled store details and update the same store, preserving origin-change confirmation and verification reset. Add logout to both setup steps with shared dirty-change confirmation and pending-action guards.

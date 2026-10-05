@@ -25,6 +25,8 @@ export function subtractPurchased(items, purchased) {
 }
 export function mountCart({ container, document: store, appearance, active, persistence, checkout, onEvent }) {
   const doc = container.ownerDocument;
+  // Detached iframe documents lose defaultView before their controller is disposed.
+  const view = doc.defaultView;
   const root = container.attachShadow({ mode: 'open' });
   const node = (tag, text, className) => { const value = doc.createElement(tag); if (text !== undefined) value.textContent = text; if (className) value.className = className; return value; };
   let disposed = false;
@@ -33,7 +35,7 @@ export function mountCart({ container, document: store, appearance, active, pers
   const quantities = new Map();
   let storage;
   let stored = [];
-  try { storage = persistence ? doc.defaultView.localStorage : null; if (persistence) stored = parseStoredCart(storage?.getItem(persistence.key), persistence.siteRevision); } catch {}
+  try { storage = persistence ? view.localStorage : null; if (persistence) stored = parseStoredCart(storage?.getItem(persistence.key), persistence.siteRevision); } catch {}
   if (persistence?.initialItems && validItems(persistence.initialItems)) stored = persistence.initialItems;
   for (const item of stored) quantities.set(item.productId, item.quantity);
   const money = new Intl.NumberFormat('tr-TR', { style: 'currency', currency: store.currency });
@@ -114,13 +116,13 @@ export function mountCart({ container, document: store, appearance, active, pers
   };
   doc.addEventListener('keydown', keyboard);
   const sync = event => { if (persistence && event.key === persistence.key) { quantities.clear(); for (const item of parseStoredCart(event.newValue, persistence.siteRevision)) quantities.set(item.productId, item.quantity); render(); } };
-  doc.defaultView.addEventListener('storage', sync);
+  view.addEventListener('storage', sync);
   setAppearance(settings);
   return {
     addProduct(id) { if (!products.has(id)) return; const quantity = quantities.get(id) || 0; if (quantity >= 99) { announce('Bir ürün en fazla 99 adet olabilir.'); return; } change(id, quantity + 1); },
     getItems: items,
     confirmPaid(purchased) { const remaining = subtractPurchased(items(), purchased); quantities.clear(); for (const item of remaining) quantities.set(item.productId, item.quantity); save(); render(); announce('Ödeme doğrulandı. Satın alınan ürünler sepetten kaldırıldı.'); emit('checkout-paid'); },
     setAppearance,
-    dispose() { disposed = true; doc.removeEventListener('keydown', keyboard); doc.defaultView.removeEventListener('storage', sync); root.replaceChildren(); }
+    dispose() { disposed = true; doc.removeEventListener('keydown', keyboard); view.removeEventListener('storage', sync); root.replaceChildren(); }
   };
 }
