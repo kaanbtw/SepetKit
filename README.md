@@ -33,6 +33,7 @@ Eski hesap taşımasını denemek için yalnızca yerelde `LOCAL_TEST_ACCOUNT=1`
 - Challenge ve isim sayfa yenilemesinde süreli sessionStorage kaydından devam eder. Başarılı girişte challenge oturum yenilenmeden önce silinir.
 - D1 oturumları yedi günlüktür. Cookie `HttpOnly`, `SameSite=Lax`, HTTPS üzerinde `Secure`; cookie cache kapalıdır. Oturum token'ı localStorage'a yazılmaz.
 - Eski `@accounts.invalid` hesapları otomatik birleştirilmez. Eski kullanıcı adı/parolasıyla taze sahiplik kanıtı ve yeni mailbox OTP gerekir. Kullanıcı kimliği ve mağazaları korunur; başka hesaba ait e-posta devralınmaz.
+- Giriş ve kayıt ekranlarında eski kullanıcı adı hesabını taşıma seçeneği yoktur. Bu ekranlar yalnızca e-posta OTP akışını kullanır. Hesap ayarlarındaki eski hesaba e-posta bağlama işlemi korunur.
 - Normal e-posta değişikliği mevcut ve yeni adresin kodlarını gerektirir. Mevcut kod request adımından da yeniden gönderilebilir. Yeni enrollment eskisini geçersiz kılar; SQL admission aynı aktif grant'i atomik denetler. Başarılı değişiklik eski oturumları ve editör yetkilerini iptal eder.
 - E-posta değişikliği isteği reddedildiğinde alanlar düzeltilebilir kalır, fakat yeniden gönderim 60 saniye bekler. Bu bekleme, hemen düzeltilen isteğin sunucu throttle'ına takılıp teslim edilmemiş bir kod adımına ilerlemesini engeller.
 - Raw Better Auth HTTP yüzeyi yalnızca `get-session` ve `sign-out` ile sınırlıdır. Genel password login/register endpoint'i yoktur.

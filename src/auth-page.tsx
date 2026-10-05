@@ -23,15 +23,15 @@ export function AuthLayout({ children, labelledBy }: PropsWithChildren<{ labelle
   );
 }
 
-type Challenge = { email: string; name: string; proof: string | null; resendAt: number; expiresAt: number };
-const storageKey = "sepetkit:auth-challenge:v1";
+type Challenge = { email: string; name: string; resendAt: number; expiresAt: number };
+const storageKey = "sepetkit:auth-challenge:v2";
 function restoreChallenge(): Challenge | null {
   try {
     const value: unknown = JSON.parse(sessionStorage.getItem(storageKey) ?? "null");
     if (!value || typeof value !== "object" || !("email" in value) || typeof value.email !== "string" || !("name" in value) || typeof value.name !== "string" ||
-      !("proof" in value) || (value.proof !== null && typeof value.proof !== "string") || !("resendAt" in value) || typeof value.resendAt !== "number" ||
+      !("resendAt" in value) || typeof value.resendAt !== "number" ||
       !("expiresAt" in value) || typeof value.expiresAt !== "number" || value.expiresAt < Date.now()) return null;
-    return { email: value.email, name: value.name, proof: value.proof, resendAt: value.resendAt, expiresAt: value.expiresAt };
+    return { email: value.email, name: value.name, resendAt: value.resendAt, expiresAt: value.expiresAt };
   } catch { return null; }
 }
 function explainError(code: unknown): string {
@@ -51,9 +51,6 @@ export function AuthScreen({ page = "login", refreshSession }: { page?: "login" 
   const [email, setEmail] = useState(challenge?.email ?? "");
   const [name, setName] = useState(challenge?.name ?? "");
   const [otp, setOtp] = useState("");
-  const [legacy, setLegacy] = useState(challenge?.proof !== null && challenge?.proof !== undefined);
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [now, setNow] = useState(Date.now());
@@ -73,19 +70,16 @@ export function AuthScreen({ page = "login", refreshSession }: { page?: "login" 
 
   async function requestCode() {
     if (pending || remaining > 0) return;
-    if (legacy && (!username || !password)) { setChallenge(null); setError("Eski hesabınızın kullanıcı adı ve şifresini yeniden girin."); return; }
     setPending(true); setError("");
     try {
-      const response = await fetch(legacy ? "/api/account/legacy/request" : "/api/account/otp/request", {
+      const response = await fetch("/api/account/otp/request", {
         method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(legacy ? { username, password, email, name } : { email }),
+        body: JSON.stringify({ email }),
       });
       const body: unknown = await response.json();
       if (!response.ok) { setError(explainError(body && typeof body === "object" && "error" in body ? body.error : null)); return; }
-      const proof = body && typeof body === "object" && "proof" in body && typeof body.proof === "string" ? body.proof : null;
-      setChallenge({ email: email.trim().toLowerCase(), name: name.trim(), proof, resendAt: Date.now() + 60_000, expiresAt: Date.now() + 300_000 });
+      setChallenge({ email: email.trim().toLowerCase(), name: name.trim(), resendAt: Date.now() + 60_000, expiresAt: Date.now() + 300_000 });
       setOtp("");
-      setPassword("");
     } catch { setError(explainError(null)); } finally { setPending(false); }
   }
 
@@ -95,9 +89,9 @@ export function AuthScreen({ page = "login", refreshSession }: { page?: "login" 
     if (pending || expired) return;
     setPending(true); setError("");
     try {
-      const response = await fetch(challenge.proof ? "/api/account/legacy/verify" : "/api/account/otp/verify", {
+      const response = await fetch("/api/account/otp/verify", {
         method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(challenge.proof ? { proof: challenge.proof, otp } : { email: challenge.email, name, otp }),
+        body: JSON.stringify({ email: challenge.email, name, otp }),
       });
       const body: unknown = await response.json();
       if (!response.ok) { setError(explainError(body && typeof body === "object" && "error" in body ? body.error : null)); return; }
@@ -113,7 +107,7 @@ export function AuthScreen({ page = "login", refreshSession }: { page?: "login" 
       <header className={isRegister ? "merchant-section-heading auth-register-heading" : "merchant-section-heading"}>
         {isRegister ? <img className="auth-basket" src="/basket.png" alt="" width={96} height={96} /> : <p className="auth-kicker">MAĞAZANA DÖN</p>}
         <h1 id="auth-title">{isRegister ? "SepetKit’e Hoş Geldin" : "Giriş yap"}</h1>
-        <p>{challenge ? `${challenge.email} adresine kod gönderilebildiyse gelen kutunuzda bulabilirsiniz.` : legacy ? "Eski hesabınızı doğrulanmış bir e-posta adresine taşıyın. Şifre yalnızca sahiplik doğrulaması içindir." : isRegister ? "Başlamak için bilgilerini gir." : "Mağazanı yönetmek için hesabına giriş yap."}</p>
+        <p>{challenge ? `${challenge.email} adresine kod gönderilebildiyse gelen kutunuzda bulabilirsiniz.` : isRegister ? "Başlamak için bilgilerini gir." : "Mağazanı yönetmek için hesabına giriş yap."}</p>
       </header>
       <form onSubmit={submit} className="merchant-form">
         <fieldset disabled={pending}>
@@ -124,13 +118,9 @@ export function AuthScreen({ page = "login", refreshSession }: { page?: "login" 
                 <Input className="min-h-11" id="email" name="email" type="email" autoComplete="email" required maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} />
               </Field>
               <Field className="merchant-field gap-2" data-disabled={pending}>
-                <FieldLabel htmlFor="name">Ad soyad{!isRegister && !legacy ? " (yeni hesap için)" : ""}</FieldLabel>
-                <Input className="min-h-11" id="name" name="name" autoComplete="name" required={isRegister || legacy} minLength={2} maxLength={80} value={name} onChange={(event) => setName(event.target.value)} />
+                <FieldLabel htmlFor="name">Ad soyad{!isRegister ? " (yeni hesap için)" : ""}</FieldLabel>
+                <Input className="min-h-11" id="name" name="name" autoComplete="name" required={isRegister} minLength={2} maxLength={80} value={name} onChange={(event) => setName(event.target.value)} />
               </Field>
-              {legacy && <>
-                <Field className="merchant-field gap-2"><FieldLabel htmlFor="legacy-username">Eski kullanıcı adı</FieldLabel><Input className="min-h-11" id="legacy-username" name="username" autoComplete="username" required value={username} onChange={(event) => setUsername(event.target.value)} /></Field>
-                <Field className="merchant-field gap-2"><FieldLabel htmlFor="legacy-password">Sahiplik doğrulama şifresi</FieldLabel><Input className="min-h-11" id="legacy-password" name="password" type="password" autoComplete="current-password" required maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} /><FieldDescription>Bu işlem şifreyle giriş yapmaz. Hesap yalnızca e-posta kodunu doğruladıktan sonra taşınır.</FieldDescription></Field>
-              </>}
             </>}
             {challenge && <>
               <Field className="merchant-field gap-2" data-disabled={pending}>
@@ -138,7 +128,7 @@ export function AuthScreen({ page = "login", refreshSession }: { page?: "login" 
                 <Input className="min-h-11" id="otp" name="otp" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required autoFocus value={otp} onChange={(event) => setOtp(event.target.value.replace(/\D/g, "").slice(0, 6))} aria-describedby="otp-hint" />
                 <FieldDescription id="otp-hint">{expired ? "Kodun süresi doldu. Yeni bir kod isteyin." : "Kod 5 dakika geçerli. En fazla 3 kez deneyebilirsiniz."}</FieldDescription>
               </Field>
-              {!legacy && <Field className="merchant-field gap-2"><FieldLabel htmlFor="verified-name">Ad soyad (yeni hesap için)</FieldLabel><Input id="verified-name" className="min-h-11" autoComplete="name" minLength={2} maxLength={80} value={name} onChange={(event) => setName(event.target.value)} /></Field>}
+              <Field className="merchant-field gap-2"><FieldLabel htmlFor="verified-name">Ad soyad (yeni hesap için)</FieldLabel><Input id="verified-name" className="min-h-11" autoComplete="name" minLength={2} maxLength={80} value={name} onChange={(event) => setName(event.target.value)} /></Field>
             </>}
             {error && <p role="alert" className="merchant-error">{error}</p>}
             <Button type="submit" disabled={pending || expired} aria-busy={pending} variant="default" className="merchant-button w-full">
@@ -149,7 +139,6 @@ export function AuthScreen({ page = "login", refreshSession }: { page?: "login" 
               <Button type="button" variant="outline" disabled={pending || remaining > 0} onClick={() => void requestCode()} className="merchant-button w-full">{remaining > 0 ? `Yeniden gönder (${remaining} sn)` : "Yeni kod gönder"}</Button>
               <Button type="button" variant="link" disabled={pending} onClick={() => { setChallenge(null); setOtp(""); setError(""); }} className="w-full">Yanlış e-posta mı? Değiştir</Button>
             </>}
-            {!challenge && <Button type="button" variant="link" onClick={() => { setLegacy(!legacy); setPassword(""); setError(""); }} className="w-full">{legacy ? "E-posta koduyla girişe dön" : "Eski kullanıcı adı hesabımı taşı"}</Button>}
           </FieldGroup>
         </fieldset>
       </form>
