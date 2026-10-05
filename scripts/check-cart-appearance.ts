@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { file } from "bun";
 import type { AppearanceSnapshot, CartAppearance } from "../src/cart-appearance.js";
 import type { Binding, DraftSummary, EditorPublishResponse, EditorReadResponse, EditorSessionResponse, LivePublication } from "../src/editor-document";
 import type { ProductCommandResponse, ProductPage } from "../src/contracts";
 import type { MerchantView } from "../src/merchant";
+import { signToken } from "../src/token";
 import { createLocalAuthFixture } from "./auth-fixture";
 
 const origin = "http://127.0.0.1:8787";
@@ -50,6 +52,18 @@ async function publicView(installation: string, options: { requestOrigin?: strin
 
 async function readEditor(account: Account, store: string, token: string): Promise<EditorReadResponse> {
   return json<EditorReadResponse>(await request(`${store}/editor/read`, { token, pathname: "/" }, account), 200, "Read path-scoped product state");
+}
+
+async function signedVariant(token: string, changes: Readonly<Record<string, unknown>>): Promise<string> {
+  const encodedClaims = token.split(".")[1];
+  assert.ok(encodedClaims);
+  const claims: unknown = JSON.parse(Buffer.from(encodedClaims, "base64url").toString("utf8"));
+  assert.ok(claims && typeof claims === "object" && !Array.isArray(claims));
+  const variables = await file(".dev.vars").text();
+  const secret = /^BETTER_AUTH_SECRET=(.+)$/m.exec(variables)?.[1]?.trim().replace(/^["']|["']$/g, "");
+  assert.ok(secret);
+  const encoded = Buffer.from(JSON.stringify({ ...claims, ...changes })).toString("base64url");
+  return `se1.${encoded}.${await signToken(`sepet-editor-v1:${encoded}`, secret)}`;
 }
 
 const owner = await createLocalAuthFixture({ origin });
@@ -102,11 +116,15 @@ assert.equal((await json<Setup>(await fetch(`${origin}${store}`, { headers: { Co
 const simultaneousAppearance: CartAppearance = { ...appearance.appearance, radius: 24, accent: "#ffffff", launcherLabel: "Sepetim" };
 const [productResponse, appearanceResponse] = await Promise.all([
   request(`${store}/products/${publishedProduct.id}`, { expectedDraftRevision: productState.draft.revision, product: { name: "Unpublished replacement", priceMinor: 99999 } }, owner, origin, "PATCH"),
-  request(`${store}/cart-appearance`, { expectedRevision: appearance.revision, appearance: simultaneousAppearance }, owner),
+  request(`${store}/editor/appearance-save`, { token: grant.token, pathname: "/", expectedRevision: appearance.revision, appearance: simultaneousAppearance }, owner),
 ]);
 const pending = await json<ProductCommandResponse>(productResponse, 200, "Concurrent single-product draft write succeeds");
 const pendingProduct = pending.item;
-appearance = await json<AppearanceSnapshot>(appearanceResponse, 200, "Appearance revision remains independent");
+const savedAppearanceState = await json<EditorReadResponse>(appearanceResponse, 200, "Editor appearance revision remains independent of product draft writes");
+appearance = savedAppearanceState.cartAppearance;
+assert.deepEqual(savedAppearanceState.live, originalLive, "Editor appearance save cannot publish a product draft");
+assert.equal(savedAppearanceState.expiresAt, grant.expiresAt, "Appearance response retains the existing editor grant expiry");
+assert.equal("token" in savedAppearanceState, false, "Appearance responses never expose the dashboard grant");
 assert.equal((await publicResponse(installation, { etag: liveEtag })).status, 200, "Appearance changes cannot get an old 304");
 const visible = await publicView(installation);
 assert.equal(visible.mode, "live");
@@ -119,23 +137,28 @@ assert.deepEqual(privateState.cartAppearance, appearance);
 const page = await json<ProductPage>(await fetch(`${origin}${store}/products?channel=draft&limit=1&q=Unpublished`, { headers: { Cookie: owner.cookie } }), 200, "Read actual paginated draft products");
 assert.equal(page.items[0]?.id, pendingProduct.id);
 assert.equal(page.nextCursor, null);
-const same = await json<AppearanceSnapshot>(await request(`${store}/cart-appearance`, { expectedRevision: appearance.revision, appearance: appearance.appearance }, owner), 200, "Identical save preserves revision");
-assert.deepEqual(same, appearance);
+const same = await json<EditorReadResponse>(await request(`${store}/editor/appearance-save`, { token: grant.token, pathname: "/", expectedRevision: appearance.revision, appearance: appearance.appearance }, owner), 200, "Identical editor appearance save preserves every revision");
+assert.deepEqual(same, privateState);
 const raceResponses = await Promise.all([
-  request(`${store}/cart-appearance`, { expectedRevision: appearance.revision, appearance: { ...appearance.appearance, accent: "#112233" } }, owner),
-  request(`${store}/cart-appearance`, { expectedRevision: appearance.revision, appearance: { ...appearance.appearance, accent: "#aabbcc" } }, owner),
+  request(`${store}/editor/appearance-save`, { token: grant.token, pathname: "/", expectedRevision: appearance.revision, appearance: { ...appearance.appearance, accent: "#112233" } }, owner),
+  request(`${store}/editor/appearance-save`, { token: grant.token, pathname: "/", expectedRevision: appearance.revision, appearance: { ...appearance.appearance, accent: "#aabbcc" } }, owner),
 ]);
 assert.deepEqual(raceResponses.map(response => response.status).sort(), [200, 409], "Only one same-revision appearance write wins");
 const winner = raceResponses.find(response => response.status === 200);
 const loser = raceResponses.find(response => response.status === 409);
 assert.ok(winner && loser);
 const previous = appearance;
-appearance = await winner.json() as AppearanceSnapshot;
-const conflict = await loser.json() as { error: string; current: AppearanceSnapshot };
-assert.equal(conflict.error, "stale_appearance");
-assert.deepEqual(conflict.current, appearance);
+const winningState = await winner.json() as EditorReadResponse;
+appearance = winningState.cartAppearance;
+const conflict = await loser.json() as { error: string };
+assert.deepEqual(conflict, { error: "stale_appearance" }, "Editor CAS conflict requires an explicit read rather than a forwarded snapshot");
+assert.deepEqual(winningState.draft, privateState.draft, "Cosmetic CAS cannot advance or replace the product draft");
+assert.deepEqual(winningState.live, originalLive);
+assert.deepEqual((await readEditor(owner, store, grant.token)).cartAppearance, appearance, "Explicit editor read returns the CAS winner");
 assert.equal(appearance.revision, previous.revision + 1);
 assert.equal((await request(`${store}/cart-appearance`, { expectedRevision: previous.revision, appearance: appearance.appearance }, owner)).status, 409, "Even identical values cannot overwrite a stale revision");
+assert.equal((await request(`${store}/editor/appearance-save`, { token: grant.token, pathname: "/", expectedRevision: previous.revision, appearance: appearance.appearance }, owner)).status, 409, "Identical cosmetics cannot bypass editor stale CAS");
+assert.deepEqual(await getAppearance(owner, merchantId), appearance, "Rejected editor CAS preserves server state");
 
 const malformed: readonly unknown[] = [
   { ...appearance.appearance, accent: "red;display:none" },
@@ -158,13 +181,30 @@ assert.equal((await request(`${store}/cart-appearance`, { expectedRevision: appe
 assert.equal((await request(`${store}/cart-appearance`, { expectedRevision: 1.5, appearance: appearance.appearance }, owner)).status, 400);
 assert.equal((await request(`${store}/cart-appearance`, { expectedRevision: appearance.revision, appearance: appearance.appearance, extra: "x".repeat(5000) }, owner)).status, 413, "The actual 4096-byte configuration boundary rejects oversize writes");
 assert.deepEqual(await getAppearance(owner, merchantId), appearance);
+assert.equal((await request(`${store}/editor/appearance-save`, { token: grant.token, pathname: "/", expectedRevision: appearance.revision, appearance: appearance.appearance, extra: true }, owner)).status, 400, "Editor appearance envelope rejects unknown fields");
+assert.equal((await request(`${store}/editor/appearance-save`, { token: grant.token, pathname: "/", expectedRevision: appearance.revision, appearance: { ...appearance.appearance, css: "body{}" } }, owner)).status, 400, "Editor uses the strict shared appearance schema");
+assert.equal((await request(`${store}/editor/appearance-save`, { token: grant.token, pathname: "/", expectedRevision: 1.5, appearance: appearance.appearance }, owner)).status, 400);
+const editorAppearanceBody = { token: grant.token, pathname: "/", expectedRevision: appearance.revision, appearance: customized };
+assert.equal((await request(`${store}/editor/appearance-save`, { ...editorAppearanceBody, token: "invalid" }, owner)).status, 403);
+assert.equal((await request(`${store}/editor/appearance-save`, editorAppearanceBody)).status, 401);
+assert.equal((await request(`${store}/editor/appearance-save`, editorAppearanceBody, owner, siteOrigin)).status, 403, "The merchant site cannot use the dashboard-only mutation route");
+const anotherSession = await createLocalAuthFixture({ origin, userId: owner.userId });
+assert.equal((await request(`${store}/editor/appearance-save`, editorAppearanceBody, anotherSession)).status, 403, "A same-owner session cannot reuse another session's grant");
+const now = Date.now();
+for (const changes of [{ issuedAt: now - 1000, expiresAt: now - 1 }, { issuedAt: now + 1000, expiresAt: now + 2000 }, { sessionId: crypto.randomUUID() }]) {
+  const token = await signedVariant(grant.token, changes);
+  assert.equal((await request(`${store}/editor/appearance-save`, { ...editorAppearanceBody, token }, owner)).status, 403, "Signed expired, future, and wrong-session grants cannot mutate appearance");
+}
+assert.deepEqual(await getAppearance(owner, merchantId), appearance);
 const outsider = await createLocalAuthFixture({ origin });
 assert.ok([403, 404].includes((await fetch(`${origin}${store}/cart-appearance`, { headers: { Cookie: outsider.cookie } })).status), "Another tenant cannot read appearance");
 assert.ok([403, 404].includes((await request(`${store}/cart-appearance`, { expectedRevision: appearance.revision, appearance: customized }, outsider)).status), "Another tenant cannot write appearance");
+assert.equal((await request(`${store}/editor/appearance-save`, editorAppearanceBody, outsider)).status, 403, "Another tenant cannot mutate through an owner grant");
 assert.equal((await request(`${store}/cart-appearance`, { expectedRevision: appearance.revision, appearance: customized })).status, 401);
 assert.equal((await request(`${store}/cart-appearance`, { expectedRevision: appearance.revision, appearance: customized }, owner, siteOrigin)).status, 403);
 const sibling = await json<Setup>(await request("/api/merchants", { name: "Independent appearance store", websiteUrl: `${siteOrigin}/`, currency: "EUR" }, owner), 201, "Create second store for same owner");
 const siblingAppearance = await getAppearance(owner, sibling.merchant.id);
+assert.equal((await request(`/api/merchants/${sibling.merchant.id}/editor/appearance-save`, editorAppearanceBody, owner)).status, 403, "Same-owner grants remain scoped to one merchant");
 await json<AppearanceSnapshot>(await request(`/api/merchants/${sibling.merchant.id}/cart-appearance`, { expectedRevision: siblingAppearance.revision, appearance: { ...siblingAppearance.appearance, accent: "#445566" } }, owner), 200, "Edit second store independently");
 assert.deepEqual(await getAppearance(owner, merchantId), appearance, "Same-owner stores have independent appearance state");
 const siblingToken = /data-sepet-token="([0-9a-f]{64})"/.exec(sibling.embedCode)?.[1];
@@ -191,10 +231,13 @@ assert.equal((await publicResponse(installation, { pathname: "/another", cartPro
 const finalSetup = await json<Setup>(await fetch(`${origin}${store}`, { headers: { Cookie: owner.cookie } }), 200, "Read current catalog CAS before site move");
 const moved = await json<Setup>(await request(store, { expectedDraftRevision: finalSetup.draftSummary.draftRevision, name: "Moved store", websiteUrl: "http://localhost:8797/", currency: "USD" }, owner, origin, "PATCH"), 200, "Move website with catalog CAS");
 assert.deepEqual(await getAppearance(owner, merchantId), appearance);
+assert.equal((await request(`${store}/editor/appearance-save`, { token: grant.token, pathname: "/", expectedRevision: appearance.revision, appearance: customized }, owner)).status, 409, "A previous-site grant cannot save appearance after a site move");
+assert.deepEqual(await getAppearance(owner, merchantId), appearance, "Rejected previous-site grants preserve appearance");
 assert.equal((await publicResponse(installation, { etag: cartEtag })).status, 404, "Old origin and installation cannot use conditional metadata");
 const movedToken = /data-sepet-token="([0-9a-f]{64})"/.exec(moved.embedCode)?.[1];
 assert.ok(movedToken);
 assert.equal((await publicView(`${merchantId}:${movedToken}`, { requestOrigin: "http://localhost:8797" })).mode, "hidden", "Styling never bypasses new-origin verification");
 await json(await request("/api/auth/sign-out", {}, owner), 200, "Revoke real local session");
 assert.equal((await request(`${store}/cart-appearance`, { expectedRevision: appearance.revision, appearance: customized }, owner)).status, 401);
+assert.equal((await request(`${store}/editor/appearance-save`, { token: grant.token, pathname: "/", expectedRevision: appearance.revision, appearance: customized }, owner)).status, 401, "Logout revokes editor appearance writes");
 console.log("PASS: real signed sessions, multistore appearance isolation, bounded validation and CAS, mapping-only publication, independent draft/live cosmetics, scoped conditional GET, canonical cart IDs, uncached preview, origin invalidation and logout revocation");

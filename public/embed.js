@@ -6,10 +6,13 @@
   const dashboardOrigin = new URL(script.src).origin;
   const modules = Promise.all([import(new URL("/cart-appearance.js?v=2", script.src).href), import(new URL("/cart-view.js?v=2", script.src).href)]);
   let parseAppearanceSnapshot;
+  let parseCartAppearance;
+  let canonicalCartAppearance;
+  let defaultCartAppearance;
   let mountCart;
   let parseStoredCart;
   let checkoutHandoff;
-  const modulesReady = modules.then(([appearance, view]) => { parseAppearanceSnapshot = appearance.parseAppearanceSnapshot; mountCart = view.mountCart; parseStoredCart = view.parseStoredCart; checkoutHandoff = view.checkoutHandoff; });
+  const modulesReady = modules.then(([appearance, view]) => { parseAppearanceSnapshot = appearance.parseAppearanceSnapshot; parseCartAppearance = appearance.parseCartAppearance; canonicalCartAppearance = appearance.canonicalCartAppearance; defaultCartAppearance = appearance.DEFAULT_CART_APPEARANCE; mountCart = view.mountCart; parseStoredCart = view.parseStoredCart; checkoutHandoff = view.checkoutHandoff; });
   modulesReady.catch(() => notice("SepetKit arayüzü yüklenemedi. Sayfayı yeniden yükleyin."));
   function appearanceValid(value) { try { return parseAppearanceSnapshot(value).merchantId === merchantId; } catch { return false; } }
   const publicBody = `${merchantId}:${publicToken}`;
@@ -160,7 +163,7 @@
     }
     return resolved;
   }
-  function mountDocument(doc, appearance, notice, active, onIssues, cartLayer = 2147483645, publicConfig) {
+  function mountDocument(doc, appearance, notice, active, onIssues, cartLayer = 2147483645, publicConfig, onCart) {
     ensureFonts();
     const host = element("div");
     owned.add(host);
@@ -169,6 +172,7 @@
     const cart = mountCart({ container: host, document: doc, appearance, active,
       ...(publicConfig ? { persistence: { key: cartKey, siteRevision: publicConfig.live.siteRevision, ...(publicCartMemory?.siteRevision === publicConfig.live.siteRevision ? { initialItems: publicCartMemory.items } : {}) }, checkout: { enabled: publicConfig.checkoutEnabled, providerReady: publicConfig.providerReady, launch: (items) => launchCheckout(publicConfig, items) }, onEvent: (type, detail) => window.dispatchEvent(new CustomEvent(`sepetkit:${type}`, { detail: { merchantId, ...detail } })) } : {}) });
     if (publicConfig) publicCart = cart;
+    onCart?.(cart, host);
     let noticeHost;
     if (notice) {
       const mountedNotice = shadowHost("position:fixed;right:12px;top:12px;z-index:2147483645;max-width:min(300px,calc(100vw - 24px))");
@@ -505,7 +509,18 @@
   }
   function mountEditor(data) {
     let saved = clone(data.draft);
-    let appearance = data.cartAppearance.appearance;
+    let savedAppearance = clone(data.cartAppearance);
+    let workingAppearance = clone(savedAppearance.appearance);
+    let lastValidAppearance = clone(workingAppearance);
+    let appearanceBlocked = false;
+    let appearanceSaving = false;
+    let reading = false;
+    let activeTool = "none";
+    let draftCart;
+    let closePreviewCart = () => {};
+    const compactViewport = window.matchMedia("(max-width:960px)");
+    const compactChanged = () => { if (compactViewport.matches && activeTool !== "none") closePreviewCart(); };
+    compactViewport.addEventListener("change", compactChanged);
     let working = clone(saved.document);
     let conflict = false;
     let saving = null;
@@ -518,8 +533,9 @@
     let nextCursor = null;
     let searching = false;
     let searchGeneration = 0;
-    const { host, root } = shadowHost("position:fixed;left:12px;top:12px;z-index:2147483647;width:min(360px,calc(100vw - 24px))");
-    root.append(element("style", ".editor{max-height:calc(100dvh - 100px);overflow:auto}.tools{border-top:2px solid var(--accent);padding-top:12px;margin-top:12px}.issues{max-height:100px;overflow:auto}.summary{color:var(--muted);font-size:12px;letter-spacing:.08em;text-transform:uppercase} .compact{padding:5px 8px;min-height:44px}"));
+    const { host, root } = shadowHost("position:fixed;left:50%;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:2147483647;width:min(440px,calc(100vw - 24px));pointer-events:none");
+    root.append(element("style", ".editor{max-height:calc(100dvh - 112px - env(safe-area-inset-bottom) - env(safe-area-inset-top));overflow:auto;overscroll-behavior:contain;margin-bottom:10px;pointer-events:auto}.tools{border-top:2px solid var(--accent);padding-top:12px;margin-top:12px}.issues{max-height:100px;overflow:auto}.summary{color:var(--muted);font-size:12px;letter-spacing:.08em;text-transform:uppercase}.dock{display:flex;gap:6px;padding:8px;pointer-events:auto;justify-content:center}.dock button{font-size:13px;flex:1;padding:8px}.dock button[aria-expanded=true]{background:var(--accent);color:white}.compact{padding:5px 8px;min-height:44px}.color-controls{display:flex;gap:8px}.color-controls input[type=color]{width:64px;flex:none}.panel-head{display:flex;justify-content:space-between;align-items:center;gap:8px}@media(max-width:480px){.box{padding:16px}.dock{padding:6px}.dock button{padding:6px;font-size:12px}}"));
+    root.append(element("style", "@media(max-width:960px){.editor{margin-bottom:112px;max-height:calc(100dvh - 224px - env(safe-area-inset-bottom) - env(safe-area-inset-top))}}"));
     const panel = element("section", undefined, "box editor");
     panel.setAttribute("aria-label", "SepetKit mağaza düzenleyicisi");
     const title = element("h2", "Mağaza düzenleyicisi");
@@ -547,7 +563,7 @@
     focused.hidden = true;
     const pickCancel = button("Seçimi iptal et", () => cancelPick?.());
     pickCancel.hidden = true;
-    const pickerToolbar = element("section", undefined, "box");
+    const pickerToolbar = element("section", undefined, "box editor");
     pickerToolbar.setAttribute("aria-label", "Sayfa hedefi seçimi");
     pickerToolbar.hidden = true;
     pickerToolbar.append(pickStatus, focused, pickCancel);
@@ -561,8 +577,78 @@
     reload.hidden = true;
     controls.append(save, publish, reload);
     body.append(element("h3", "Sepete ekleme eşlemeleri"), element("p", "Ürünleri kontrol panelinden yönetin; burada yalnızca mevcut site butonlarını eşleyin.", "small"), searchForm, selectLabel, button("Mevcut butonu seç", () => pick()), bindings, issues);
-    panel.append(element("p", "SEPETKIT / ÖZEL TASLAK", "summary"), title, element("p", "Değişiklikler sadece bu pencerede görünür. Yayın için kontrol panelindeki açık onay gerekir.", "small"), status, message, body, controls, element("p", "Eşlemeler tam sayfa yoluna bağlıdır; sorgu ve hash ayrılmaz. iframe, gölge DOM ve iç içe etkileşimli hedefler desteklenmez. Kaydedilmemiş değişiklikler yeniden yüklemede kaybolur.", "small"), button("Düzenleyiciden çık", () => stopEditor("", true)));
-    root.append(panel, pickerToolbar);
+    const mappingHead = element("div", undefined, "panel-head");
+    mappingHead.append(title, button("Daralt", () => setTool("none")));
+    panel.id = "sepet-mapping-panel";
+    panel.append(element("p", "SEPETKIT / ÖZEL TASLAK", "summary"), mappingHead, element("p", "Eşlemeler sadece bu pencerede görünür. Yayın için kontrol panelindeki açık onay gerekir.", "small"), status, message, body, controls, element("p", "Eşlemeler tam sayfa yoluna bağlıdır; sorgu ve hash ayrılmaz. iframe, gölge DOM ve iç içe etkileşimli hedefler desteklenmez.", "small"));
+    const appearancePanel = element("section", undefined, "box editor");
+    appearancePanel.id = "sepet-appearance-panel";
+    appearancePanel.setAttribute("aria-label", "Sepet görünümü");
+    const appearanceHead = element("div", undefined, "panel-head");
+    appearanceHead.append(element("h2", "Sepet görünümü"), button("Daralt", () => setTool("none")));
+    const appearanceBody = element("fieldset");
+    function appearanceField(label, input) { const field = element("label", label); field.append(input); appearanceBody.append(field); return field; }
+    function choices(options) { const input = element("select"); for (const [value, label] of options) { const option = element("option", label); option.value = value; input.append(option); } return input; }
+    const theme = choices([["dark", "Koyu"], ["light", "Açık"]]);
+    appearanceField("Tema", theme);
+    const color = element("input"); color.type = "color"; color.setAttribute("aria-label", "Vurgu rengini seç");
+    const hex = element("input"); hex.maxLength = 7; hex.spellcheck = false; hex.setAttribute("aria-label", "HEX renk"); hex.setAttribute("aria-describedby", "sepet-appearance-validation");
+    const colors = element("div", undefined, "color-controls"); colors.append(color, hex);
+    appearanceField("Vurgu rengi · HEX", colors);
+    const radius = element("input"); radius.type = "range"; radius.min = "0"; radius.max = "24"; radius.step = "1";
+    const radiusLabel = appearanceField("Köşe yuvarlaklığı", radius);
+    const position = choices([["bottom-right", "Sağ alt"], ["bottom-left", "Sol alt"]]);
+    appearanceField("Ekrandaki konum", position);
+    const launcherLabel = element("input"); launcherLabel.setAttribute("aria-describedby", "sepet-appearance-validation");
+    appearanceField("Sepet düğmesi metni · 1–40 karakter", launcherLabel);
+    const validation = element("p", "", "error small"); validation.id = "sepet-appearance-validation"; validation.setAttribute("role", "alert");
+    const appearanceStatus = element("p", "", "status"); appearanceStatus.setAttribute("aria-live", "polite");
+    const appearanceMessage = element("p", "", "error"); appearanceMessage.setAttribute("aria-live", "polite");
+    const appearanceSave = button("Görünümü kaydet", () => void saveAppearance());
+    appearanceSave.className = "primary";
+    const resetAppearance = button("Varsayılana sıfırla", () => { if (!authorized() || mutationBusy()) return; workingAppearance = clone(defaultCartAppearance); syncAppearanceInputs(); updateAppearance(); });
+    const appearanceReload = button("Kaydedilmiş görünümü yeniden yükle", () => void reloadAppearance());
+    const appearanceControls = element("div", undefined, "row tools"); appearanceControls.append(appearanceSave, resetAppearance, appearanceReload);
+    appearancePanel.append(appearanceHead, element("p", "Görünüm kaydedildiğinde ziyaretçiler sonraki sayfa yüklemesinde görür. Ürünler ve buton eşlemeleri yayınlanmaz.", "small"), appearanceBody, validation, appearanceStatus, appearanceMessage, appearanceControls);
+    const dock = element("nav", undefined, "box dock"); dock.setAttribute("aria-label", "Mağaza düzenleme araçları");
+    const mappingTool = button("Butonları eşle", () => setTool(activeTool === "mapping" ? "none" : "mapping"));
+    const appearanceTool = button("Sepeti düzenle", () => setTool(activeTool === "appearance" ? "none" : "appearance"));
+    mappingTool.setAttribute("aria-controls", panel.id); appearanceTool.setAttribute("aria-controls", appearancePanel.id);
+    dock.append(mappingTool, appearanceTool, button("Çık", exitEditor));
+    root.append(panel, appearancePanel, pickerToolbar, dock);
+    function setTool(tool, restoreFocus = true) {
+      if (disposed) return;
+      const previousTool = activeTool;
+      cancelPick?.(); activeTool = tool;
+      if (tool !== "none" && compactViewport.matches) closePreviewCart();
+      panel.hidden = tool !== "mapping"; appearancePanel.hidden = tool !== "appearance";
+      mappingTool.setAttribute("aria-expanded", String(tool === "mapping")); appearanceTool.setAttribute("aria-expanded", String(tool === "appearance"));
+      if (restoreFocus) {
+        if (tool === "none") (previousTool === "appearance" ? appearanceTool : mappingTool).focus();
+        else (tool === "mapping" ? panel : appearancePanel).querySelector("button,input,select")?.focus();
+      }
+    }
+    root.addEventListener("keydown", event => { if (event.key === "Escape" && !cancelPick && activeTool !== "none") { event.preventDefault(); event.stopPropagation(); setTool("none"); } });
+    function mutationBusy() { return publishing || !!saving || appearanceSaving || reading; }
+    function parsedAppearance() { try { return parseCartAppearance(workingAppearance); } catch { return null; } }
+    function appearanceDirty() { const parsed = parsedAppearance(); return !parsed || canonicalCartAppearance(parsed) !== canonicalCartAppearance(savedAppearance.appearance); }
+    function exitEditor() { if (!authorized()) return; if ((canonical(working) !== canonical(saved.document) || appearanceDirty() || mutationBusy()) && !window.confirm("Kaydedilmemiş veya sonucu beklenen değişiklikler var. Düzenleyiciden çıkılsın mı?")) return; stopEditor("", true); }
+    function beforeUnload(event) { if (!disposed && (canonical(working) !== canonical(saved.document) || appearanceDirty() || mutationBusy())) { event.preventDefault(); event.returnValue = ""; } }
+    window.addEventListener("beforeunload", beforeUnload);
+    function syncAppearanceInputs() { theme.value = workingAppearance.theme; hex.value = workingAppearance.accent; radius.value = String(workingAppearance.radius); position.value = workingAppearance.position; launcherLabel.value = workingAppearance.launcherLabel; }
+    function updateAppearance() {
+      const parsed = parsedAppearance();
+      if (parsed) { lastValidAppearance = parsed; draftCart?.setAppearance(parsed); }
+      color.value = lastValidAppearance.accent;
+      radiusLabel.firstChild.textContent = `Köşe yuvarlaklığı · ${workingAppearance.radius} px`;
+      validation.textContent = parsed ? "" : "Altı basamaklı HEX renk ve 1–40 karakterlik tek satırlı düğme metni girin.";
+      hex.setAttribute("aria-invalid", String(!/^#[0-9a-f]{6}$/i.test(workingAppearance.accent)));
+      launcherLabel.setAttribute("aria-invalid", String(!parsed && /^#[0-9a-f]{6}$/i.test(workingAppearance.accent)));
+      renderState();
+    }
+    for (const [input, key] of [[theme, "theme"], [hex, "accent"], [radius, "radius"], [position, "position"], [launcherLabel, "launcherLabel"]]) input.addEventListener("input", () => { if (disposed || mutationBusy() || !authorized()) return; workingAppearance[key] = key === "radius" ? Number(input.value) : input.value; appearanceMessage.textContent = ""; updateAppearance(); });
+    color.addEventListener("input", () => { if (disposed || mutationBusy() || !authorized()) return; workingAppearance.accent = color.value; hex.value = color.value; appearanceMessage.textContent = ""; updateAppearance(); });
+    function syncCleanAppearance(snapshot) { if (appearanceDirty() || appearanceBlocked) return; savedAppearance = clone(snapshot); workingAppearance = clone(snapshot.appearance); syncAppearanceInputs(); updateAppearance(); }
     const errorMessages = {
       publication_cancelled: "Yayınlama iptal edildi. Kaydedilmiş taslağınız korunur.",
       installation_not_verified: "Yayınlamadan önce kontrol panelinde Bağlantıyı test et düğmesiyle site kurulumunu doğrulayın.",
@@ -577,17 +663,31 @@
       if (disposed) return;
       const dirty = canonical(working) !== canonical(saved.document);
       status.textContent = conflict ? "Çakışma · Yerel değişiklikler korundu" : publishing ? "Yayın onayı için kontrol paneline geçin" : saving ? "Taslak kaydediliyor…" : dirty ? "Kaydedilmemiş yerel değişiklikler" : `Taslak kaydedildi · Revizyon ${saved.revision}`;
-      body.disabled = publishing || location.pathname !== editorPath;
+      body.disabled = publishing || appearanceSaving || reading || location.pathname !== editorPath;
       searchButton.disabled = searching;
       moreProducts.disabled = searching;
-      save.disabled = publishing || conflict || !!saving;
-      publish.disabled = publishing || conflict || !!saving;
+      save.disabled = mutationBusy() || conflict;
+      publish.disabled = mutationBusy() || conflict;
       reload.hidden = !conflict;
-      reload.disabled = publishing || !!saving;
+      reload.disabled = mutationBusy();
+      appearanceBody.disabled = mutationBusy() || location.pathname !== editorPath;
+      appearanceSave.disabled = mutationBusy() || appearanceBlocked || !parsedAppearance() || !appearanceDirty() || location.pathname !== editorPath;
+      appearanceSave.setAttribute("aria-busy", String(appearanceSaving));
+      resetAppearance.disabled = mutationBusy() || location.pathname !== editorPath;
+      appearanceReload.disabled = mutationBusy() || location.pathname !== editorPath;
+      appearanceReload.textContent = appearanceDirty() || appearanceBlocked ? "Değişikliklerden vazgeç ve yeniden yükle" : "Kaydedilmiş görünümü yeniden yükle";
+      appearanceStatus.textContent = appearanceBlocked ? "Kaydetme engellendi · Girdileriniz korundu" : appearanceSaving ? "Görünüm kaydediliyor…" : reading ? "Sunucu okunuyor…" : appearanceDirty() ? "Kaydedilmemiş görünüm değişiklikleri" : `Görünüm kaydedildi · Revizyon ${savedAppearance.revision}`;
     }
     function preview() {
       draftDispose?.();
-      draftDispose = mountDocument(working, appearance, "Özel taslak önizlemesi · Ziyaretçiler canlı sürümü görür", () => !disposed && authorized(), (items) => { issues.textContent = items.length ? "Hedef uyarıları: " + items.join(" · ") : ""; }, 2147483647);
+      draftDispose = mountDocument(working, lastValidAppearance, "", () => !disposed && authorized(), (items) => { issues.textContent = items.length ? "Hedef uyarıları: " + items.join(" · ") : ""; }, 2147483646, undefined, (cart, cartHost) => {
+        draftCart = cart;
+        const cartRoot = cartHost.shadowRoot;
+        const cartPanel = cartRoot.querySelector(".cart");
+        closePreviewCart = () => { if (!cartPanel.hidden) cartPanel.querySelector(".head button").click(); };
+        cartRoot.addEventListener("focusin", () => { if (compactViewport.matches && cartPanel.contains(cartRoot.activeElement)) setTool("none", false); });
+        cartHost.shadowRoot.append(element("style", "@media(max-width:960px){.dock{bottom:calc(88px + env(safe-area-inset-bottom));max-height:calc(100dvh - 104px - env(safe-area-inset-bottom) - env(safe-area-inset-top))}}"));
+      });
     }
     function renderLists() {
       const pickerProducts = new Map([...working.products, ...catalogItems].map(product => [product.id, product]));
@@ -607,7 +707,7 @@
       }
     }
     function change(action) {
-      if (disposed || publishing || !authorized()) return;
+      if (disposed || publishing || appearanceSaving || reading || !authorized()) return;
       try {
         action();
         const referenced = new Set(working.bindings.map(binding => binding.productId));
@@ -633,7 +733,7 @@
       } finally { searching = false; renderState(); }
     }
     function pick() {
-      if (publishing || !authorized() || location.pathname !== editorPath) return;
+      if (publishing || appearanceSaving || reading || !authorized() || location.pathname !== editorPath) return;
       cancelPick?.();
       if (!selectedProduct.value) { showError(new Error("Kontrol panelinde ürün oluşturun, sonra burada arayıp seçin.")); return; }
       const productId = selectedProduct.value;
@@ -646,7 +746,7 @@
       highlight.style.cssText = "position:fixed;pointer-events:none;border:3px solid #0485f7;border-radius:12px;background:#0485f71f;z-index:2147483645";
       document.body.append(highlight);
       function cleanup() {
-        abort.abort(); highlight.remove(); focused.hidden = true; pickCancel.hidden = true; pickStatus.hidden = true; pickerToolbar.hidden = true; panel.hidden = false; cancelPick = null;
+        abort.abort(); highlight.remove(); focused.hidden = true; pickCancel.hidden = true; pickStatus.hidden = true; pickerToolbar.hidden = true; panel.hidden = activeTool !== "mapping"; cancelPick = null;
       }
       cancelPick = cleanup;
       pickStatus.hidden = false;
@@ -656,7 +756,7 @@
       pickerToolbar.hidden = false;
       pickStatus.textContent = "Sayfadaki hedefe tıklayın veya Tab ile odaklanıp Enter / Odaktaki öğeyi seç kullanın. Escape iptal eder.";
       function choose(node) {
-        if (!authorized() || publishing || location.pathname !== editorPath) { cleanup(); return; }
+        if (!authorized() || publishing || appearanceSaving || reading || location.pathname !== editorPath) { cleanup(); return; }
         try {
           if (!eligible(node)) throw new Error("Bu hedef desteklenmiyor. Mevcut ve etkin bir buton veya link seçin.");
           const selection = selectorFor(node);
@@ -695,7 +795,6 @@
     }
     async function readCurrent() {
       const current = await request("read", { pathname: editorPath });
-      appearance = current.cartAppearance.appearance;
       if (current.draft.siteRevision !== saved.siteRevision) { stopEditor("Site adresi değişti. Siteyi panelden yeniden açın."); throw new Error("stale_site"); }
       return current;
     }
@@ -718,21 +817,20 @@
         if (disposed) throw new Error("Düzenleyici kapalı");
         if (response.draft.siteRevision !== saved.siteRevision) { stopEditor("Site değişti. Düzenleyiciyi yeniden açın."); throw new Error("stale_site"); }
         saved = clone(response.draft);
-        appearance = response.cartAppearance.appearance;
-        preview();
+        syncCleanAppearance(response.cartAppearance);
         renderState();
       }
     }
     function saveDraft() {
       if (saving) return saving;
-      if (!authorized() || conflict) return Promise.reject(new Error("Kaydetmeden önce oturumu veya çakışmayı çözün."));
+      if (!authorized() || conflict || appearanceSaving || reading) return Promise.reject(new Error("Kaydetmeden önce oturumu, devam eden işlemi veya çakışmayı çözün."));
       message.textContent = "";
       saving = drainSaves().finally(() => { saving = null; renderState(); });
       renderState();
       return saving;
     }
     async function publishChanges() {
-      if (publishing || conflict || !authorized()) return;
+      if (mutationBusy() || conflict || !authorized()) return;
       cancelPick?.();
       publishing = true;
       message.textContent = "Son yerel değişiklikler kaydediliyor; ardından kontrol panelinde bu revizyonu onaylayın.";
@@ -741,9 +839,8 @@
         await saveDraft();
         const expectedDraftRevision = saved.revision;
         const result = await request("publish", { expectedDraftRevision });
-        appearance = result.cartAppearance.appearance;
-        preview();
         if (disposed) return;
+        syncCleanAppearance(result.cartAppearance);
         message.textContent = `Canlı sürüm yayınlandı · Revizyon ${result.live.revision}. Ziyaretçiler sonraki yüklemede görür.`;
       } catch (error) {
         if (error.code === "stale_draft") conflict = true;
@@ -751,18 +848,52 @@
       } finally { publishing = false; renderState(); }
     }
     async function reloadDraft() {
-      if (!authorized() || publishing || saving) return;
-      if (canonical(working) !== canonical(saved.document) && !window.confirm("Kaydedilmemiş yerel değişiklikler silinecek. Sunucu taslağı yeniden yüklensin mi?")) return;
-      const current = await readCurrent();
-      if (disposed) return;
-      saved = clone(current.draft); working = clone(saved.document); conflict = false; catalogItems = []; nextCursor = null; message.textContent = "Sunucu taslağı yüklendi."; renderLists(); preview(); renderState();
+      if (!authorized() || mutationBusy()) return;
+      if (canonical(working) !== canonical(saved.document) && !window.confirm("Kaydedilmemiş buton eşlemeleri silinecek. Sunucu taslağı yeniden yüklensin mi?")) return;
+      reading = true; renderState();
+      try {
+        const current = await readCurrent();
+        if (disposed) return;
+        saved = clone(current.draft); working = clone(saved.document); conflict = false; catalogItems = []; nextCursor = null; message.textContent = "Sunucu taslağı yüklendi."; renderLists(); preview();
+      } finally { reading = false; renderState(); }
     }
+    async function saveAppearance() {
+      const submitted = parsedAppearance();
+      if (!submitted || !appearanceDirty() || appearanceBlocked || mutationBusy() || !authorized() || location.pathname !== editorPath) return;
+      cancelPick?.(); appearanceSaving = true; appearanceMessage.textContent = ""; renderState();
+      try {
+        const current = await request("appearance-save", { pathname: editorPath, expectedRevision: savedAppearance.revision, appearance: submitted });
+        if (disposed) return;
+        if (current.draft.siteRevision !== saved.siteRevision) { stopEditor("Site değişti. Düzenleyiciyi yeniden açın."); return; }
+        if (canonicalCartAppearance(current.cartAppearance.appearance) !== canonicalCartAppearance(submitted) || current.cartAppearance.revision <= savedAppearance.revision) throw new Error("invalid_response");
+        savedAppearance = clone(current.cartAppearance); workingAppearance = clone(savedAppearance.appearance); syncAppearanceInputs(); updateAppearance();
+        appearanceMessage.textContent = "Görünüm kaydedildi. Ziyaretçiler sonraki sayfa yüklemesinde görür. Eşlemeler yayınlanmadı.";
+      } catch (error) {
+        if (disposed) return;
+        appearanceBlocked = true;
+        appearanceMessage.textContent = error.code === "stale_appearance" ? "Görünüm başka bir oturumda değişti. Girdileriniz korundu. Yeniden kaydetmeden önce sunucu görünümünü açıkça yükleyin." : error.code === "publication_pending" ? "Kontrol panelinde yayın onayı bekleniyor. Girdileriniz korundu. Onay tamamlandıktan sonra sunucu görünümünü yükleyin." : "Kaydın sonucu doğrulanamadı. Girdileriniz korundu. Yeniden kaydetmeden önce kaydedilmiş görünümü yükleyin.";
+      } finally { appearanceSaving = false; renderState(); }
+    }
+    async function reloadAppearance() {
+      if (!authorized() || mutationBusy() || location.pathname !== editorPath) return;
+      if (!window.confirm("Kaydedilmiş sepet görünümü yüklensin mi? Yerel görünüm değişikliklerinden vazgeçilir; buton eşlemeleri değişmez.")) return;
+      reading = true; appearanceMessage.textContent = ""; renderState();
+      try {
+        const current = await readCurrent();
+        if (disposed) return;
+        savedAppearance = clone(current.cartAppearance); workingAppearance = clone(savedAppearance.appearance); appearanceBlocked = false; syncAppearanceInputs(); updateAppearance(); appearanceMessage.textContent = "Kaydedilmiş görünüm yüklendi.";
+      } catch { if (!disposed) appearanceMessage.textContent = "Görünüm alınamadı. Girdileriniz korundu; yeniden yüklemeyi deneyin."; }
+      finally { reading = false; renderState(); }
+    }
+    syncAppearanceInputs(); updateAppearance();
+    panel.hidden = true; appearancePanel.hidden = true;
+    mappingTool.setAttribute("aria-expanded", "false"); appearanceTool.setAttribute("aria-expanded", "false");
     renderLists();
     queueMicrotask(() => { if (!disposed) preview(); });
     renderState();
     return {
       pathChanged() { cancelPick?.(); message.textContent = location.pathname === editorPath ? "" : "Sayfa yolu değişti. Yerel eşlemeler korundu; kaydedin ve yeni sayfayı panelden açın."; renderState(); },
-      dispose() { disposed = true; cancelPick?.(); draftDispose?.(); host.remove(); }
+      dispose() { disposed = true; cancelPick?.(); compactViewport.removeEventListener("change", compactChanged); window.removeEventListener("beforeunload", beforeUnload); draftDispose?.(); draftCart = null; closePreviewCart = () => {}; host.remove(); }
     };
   }
   window.addEventListener("message", receive);

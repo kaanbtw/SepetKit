@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Unify site editing in a bottom floating dock on the actual merchant site. Launch directly from the dashboard navigation, preserve local mappings and appearance across tool switches, preview cart changes without losing items, and save appearance through session-bound editor grants with independent CAS. Remove the separate appearance page and keep explicit dashboard publication approval. Separate the cart and tool panels on compact screens.
 - Fix dashboard navigation crashes after leaving the cart appearance preview: retain the window used for cart listeners so cleanup still works after its iframe document loses `defaultView`. Add a detached-frame regression covering cleanup and inactive cart behavior.
 - Fix editor sessions being rejected by browser/server clock skew. Validate the fifteen-minute grant against server `issuedAt`, subtract request time, and normalize relay expiry timestamps to the browser clock without extending signed server authority.
 - Report embed script version 2 on installation heartbeats, preventing current integrations from being recorded as legacy version 1 and incorrectly flagged as outdated.

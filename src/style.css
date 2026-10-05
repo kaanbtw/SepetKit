@@ -404,14 +404,6 @@ code, kbd { border-radius: var(--radius-badge); }
 .catalog-table .catalog-actions-column { text-align: end; }
 .product-catalog { min-width: 0; }
 
-.cart-customization-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 1fr); gap: 32px; margin-top: 28px; }
-.cart-customization-controls { display: grid; gap: 24px; min-width: 0; }
-.cart-color-controls { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; }
-.cart-color-controls input[type="color"] { width: 64px; padding: 6px; cursor: pointer; }
-.cart-customization-controls input[type="range"] { padding: 0; min-height: 44px; accent-color: var(--merchant-accent); }
-.cart-preview { min-width: 0; }
-.cart-preview iframe { width: 100%; height: 520px; display: block; border: 0; border-radius: 20px; margin-top: 20px; }
-@media (max-width: 760px) { .cart-customization-layout { grid-template-columns: minmax(0, 1fr); gap: 28px; } }
 
 .ui-store-header { display:flex; align-items:end; flex-wrap:wrap; gap:16px; margin-bottom:24px; }
 .ui-store-header .ui-choice { flex:1 1 260px; max-width:480px; }

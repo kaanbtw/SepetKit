@@ -28,9 +28,14 @@ export async function handleEditorRequest(request:Request,env:MerchantEnv,mercha
  const claims:Claims={merchantId,ownerUserId:a.userId,sessionId:a.sessionId,siteOrigin:row.siteOrigin,siteRevision:row.siteRevision,channelId:body.channelId,issuedAt,expiresAt};let binary='';for(const byte of new TextEncoder().encode(JSON.stringify(claims)))binary+=String.fromCharCode(byte);const payload=btoa(binary).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');return json({token:`se1.${payload}.${await signToken(`sepet-editor-v1:${payload}`,env.BETTER_AUTH_SECRET)}`,merchantId,siteOrigin:row.siteOrigin,websiteUrl:row.websiteUrl,issuedAt,expiresAt} satisfies EditorSessionResponse);
  }
  const claims=await tokenClaims(body.token,env.BETTER_AUTH_SECRET);if(!claims||claims.merchantId!==merchantId||claims.ownerUserId!==a.userId||claims.sessionId!==a.sessionId)return json({error:'editor_forbidden'},403);if(claims.siteOrigin!==row.siteOrigin||claims.siteRevision!==row.siteRevision)return json({error:'stale_site'},409);
- const allowed=action==='save'?['token','pathname','expectedDraftRevision','bindings']:action==='publish'?['token','pathname','expectedDraftRevision']:['token','pathname'];
+ const allowed=action==='save'?['token','pathname','expectedDraftRevision','bindings']:action==='appearance-save'?['token','pathname','expectedRevision','appearance']:action==='publish'?['token','pathname','expectedDraftRevision']:['token','pathname'];
  if(Object.keys(body).some(key=>!allowed.includes(key)))throw new TypeError('invalid_input');
  const path=pathname(body.pathname??'/');if(action==='check')return json({expiresAt:claims.expiresAt});
+ if(action==='appearance-save'){
+ const expected=revision(body.expectedRevision),appearance=canonicalCartAppearance(parseCartAppearance(body.appearance));
+ const saved=await env.DB.prepare(`UPDATE merchant SET cart_appearance_revision=cart_appearance_revision+CASE WHEN cart_appearance=? THEN 0 ELSE 1 END,cart_appearance=? WHERE id=? AND ${ownerGuard} AND cart_appearance_revision=? AND site_origin=? AND site_revision=? AND ?>${sqlNow} RETURNING id`).bind(appearance,appearance,merchantId,a.userId,a.sessionId,expected,claims.siteOrigin,claims.siteRevision,claims.expiresAt).first<{id:string}>();
+ if(!saved)return json({error:'stale_appearance'},409);
+ }
  if(action==='save'||action==='publish'){
  const expected=revision(body.expectedDraftRevision);const extra=`AND site_origin=? AND site_revision=? AND ?>${sqlNow}`,values=[claims.siteOrigin,claims.siteRevision,claims.expiresAt];
  if(action==='publish'&&row.liveRevision===expected&&row.liveSiteRevision===claims.siteRevision&&row.status==='live'&&row.verifiedAt!==null){
@@ -41,7 +46,7 @@ export async function handleEditorRequest(request:Request,env:MerchantEnv,mercha
  const saved=action==='save'?await saveMapping(env.DB,a,expected,path,parseBindings(body.bindings,path),extra,values):await publishCatalog(env.DB,a,expected,claims.siteRevision,undefined,extra,values);
  if(!saved){const current=await state(env,a,path,claims.expiresAt);return json({error:row.draftRevision!==expected?'stale_draft':action==='publish'?'installation_not_verified':'stale_draft',...(current?{draft:current.draft}:{})},409);}
  }
- if(!['read','save','publish'].includes(action))return json({error:'not_found'},404);const result=await state(env,a,path,claims.expiresAt);return result?json({...result,...action==='publish'?{outcome:'published'}:{}}):json({error:'editor_forbidden'},403);
+ if(!['read','save','appearance-save','publish'].includes(action))return json({error:'not_found'},404);const result=await state(env,a,path,claims.expiresAt);return result?json({...result,...action==='publish'?{outcome:'published'}:{}}):json({error:'editor_forbidden'},403);
 }
 export async function handleCartAppearanceRequest(request:Request,env:MerchantEnv,merchantId:string):Promise<Response>{
  const session=await createAuth(env.DB,env.AUTH_ORIGIN,env.BETTER_AUTH_SECRET).api.getSession({headers:request.headers});if(!session)return json({error:'unauthenticated'},401);const a:Authority={merchantId,userId:session.user.id,sessionId:session.session.id};

@@ -10,6 +10,8 @@ import type { MerchantResponse, MerchantsResponse, OnboardingFinishResponse } fr
 import { Button } from "./components/ui/button";
 import { StatusBadge } from "./ui/StatusBadge";
 import { Choice, Confirmation, ErrorNotice, Loading, clearDirtyChanges, errorText, hasPendingChanges, storePath, usePendingChanges, useRemote } from "./ui/application";
+import { createEditorRelay, type RelayState } from "./editor-relay";
+import { EditorPage } from "./editor-page";
 import "./style.css";
 
 const AuthScreen = lazy(() => import('./auth-page').then(module => ({ default: module.AuthScreen })));
@@ -20,13 +22,11 @@ const PaymentPage = lazy(() => import('./payment-page').then(module => ({ defaul
 const AccountPage = lazy(() => import('./account-page').then(module => ({ default: module.AccountPage })));
 const MerchantSettings = lazy(() => import('./settings-page').then(module => ({ default: module.MerchantSettings })));
 const SiteSettings = lazy(() => import('./settings-page').then(module => ({ default: module.SiteSettings })));
-const EditorPage = lazy(() => import('./editor-page').then(module => ({ default: module.EditorPage })));
-const CartCustomization = lazy(() => import('./cart-customization').then(module => ({ default: module.CartCustomization })));
 const CheckoutPage = lazy(() => import('./checkout-page').then(module => ({ default: module.CheckoutPage })));
 
-type Panel = 'dashboard' | 'store' | 'editor' | 'appearance' | 'orders' | 'general' | 'site' | 'payments' | 'account' | 'create';
+type Panel = 'dashboard' | 'store' | 'editor' | 'orders' | 'general' | 'site' | 'payments' | 'account' | 'create';
 type WorkspaceIntent = { kind: 'navigate'; panel: Panel; merchantId: string; fromPanel: Panel; fromMerchantId: string } | { kind: 'logout' };
-const navigation: readonly { panel: Panel; label: string }[] = [{ panel: 'dashboard', label: 'Genel bakış' }, { panel: 'store', label: 'Ürünler' }, { panel: 'editor', label: 'Siteyi düzenle' }, { panel: 'appearance', label: 'Sepet görünümü' }, { panel: 'orders', label: 'Siparişler' }, { panel: 'general', label: 'Genel ayarlar' }, { panel: 'site', label: 'Site bağlantısı' }, { panel: 'payments', label: 'Ödeme ayarları' }, { panel: 'account', label: 'Hesabım' }];
+const navigation: readonly { panel: Panel; label: string }[] = [{ panel: 'dashboard', label: 'Genel bakış' }, { panel: 'store', label: 'Ürünler' }, { panel: 'editor', label: 'Siteyi düzenle' }, { panel: 'orders', label: 'Siparişler' }, { panel: 'general', label: 'Genel ayarlar' }, { panel: 'site', label: 'Site bağlantısı' }, { panel: 'payments', label: 'Ödeme ayarları' }, { panel: 'account', label: 'Hesabım' }];
 class ApplicationBoundary extends Component<PropsWithChildren, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
@@ -42,6 +42,11 @@ function Workspace({ username, refreshSession }: { username: string; refreshSess
   const [intent, setIntent] = useState<WorkspaceIntent | null>(null);
   const queuedIntent = useRef<WorkspaceIntent | null>(null);
   const busy = useRef(false);
+  const [editorState, setEditorState] = useState<RelayState>({ kind: 'idle' });
+  const [published, setPublished] = useState<number | null>(null);
+  const [relay] = useState(() => createEditorRelay({ onState: setEditorState, onDraft: () => setReload(value => value + 1), onPublished: revision => { setPublished(revision); setReload(value => value + 1); } }));
+  useEffect(() => () => relay.stop(), [relay]);
+  useEffect(() => { relay.stop(); setPublished(null); }, [relay, selected]);
   const hasPending = usePendingChanges();
   const [theme, setTheme] = useState<'light' | 'dark'>(() => document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
   useEffect(() => { document.documentElement.dataset.theme = theme; document.documentElement.classList.toggle('dark', theme === 'dark'); document.documentElement.style.colorScheme = theme; try { localStorage.setItem('sepet-theme', theme); } catch {} }, [theme]);
@@ -63,11 +68,13 @@ function Workspace({ username, refreshSession }: { username: string; refreshSess
   useEffect(() => { const params = new URLSearchParams(); if (selected) params.set('merchant', selected); params.set('panel', panel); history.replaceState(null, '', `/?${params}`); }, [selected, panel]);
   function navigate(next: string, id = selected) {
     const target = navigation.find(item => item.panel === next)?.panel ?? (next === 'create' ? 'create' : 'dashboard');
-    if (pending || busy.current || hasPendingChanges() || queuedIntent.current !== null || (target === panel && id === selected)) return;
+    if (pending || busy.current || hasPendingChanges() || queuedIntent.current !== null || (target === panel && id === selected && target !== 'editor')) return;
+    if (target === 'editor' && (editorState.kind === 'connecting' || editorState.kind === 'publishing' || editorState.kind === 'publication-requested')) return;
     if (document.documentElement.dataset.unsaved === 'true') {
       const nextIntent: WorkspaceIntent = { kind: 'navigate', panel: target, merchantId: id, fromPanel: panel, fromMerchantId: selected };
       queuedIntent.current = nextIntent; setIntent(nextIntent); return;
     }
+    if (target === 'editor' && activeMerchant?.id === id) { setPublished(null); relay.open({ merchant: activeMerchant }); }
     setSelected(id); setPanel(target); setDrawer(false); document.getElementById('merchant-workspace')?.focus();
   }
   function closeIntent() { if (busy.current || pending || hasPendingChanges()) return; queuedIntent.current = null; setIntent(null); }
@@ -78,6 +85,7 @@ function Workspace({ username, refreshSession }: { username: string; refreshSess
     if (current.fromPanel !== panel || current.fromMerchantId !== selected || (current.merchantId !== '' && (stores.kind !== 'ready' || !stores.data.merchants.some(store => store.id === current.merchantId)))) {
       setError('Mağaza bilgileri değişti. Girdileriniz korundu; gitmek istediğiniz ekranı yeniden seçin.'); closeIntent(); return;
     }
+    if (current.panel === 'editor' && activeMerchant?.id === current.merchantId) { setPublished(null); relay.open({ merchant: activeMerchant }); }
     queuedIntent.current = null; setIntent(null); setSelected(current.merchantId); setPanel(current.panel); setDrawer(false); document.getElementById('merchant-workspace')?.focus();
   }
   function saved(data: MerchantResponse) { if (!data.merchant) return; setSelected(data.merchant.id); setPanel('site'); setReload(value => value + 1); }
@@ -100,8 +108,9 @@ function Workspace({ username, refreshSession }: { username: string; refreshSess
   }
   const intentConfirmation = <Confirmation open={intent !== null} title={intent?.kind === 'logout' ? "Hesaptan çıkılsın mı?" : intent?.kind === 'navigate' && intent.merchantId !== selected ? "Mağaza değiştirilsin mi?" : "Kaydedilmemiş değişikliklerden vazgeçilsin mi?"} onClose={closeIntent} onConfirm={confirmIntent} busy={loggingOut || pending || hasPending} confirmLabel={intent?.kind === 'logout' ? "Çıkış yap" : "Vazgeç ve devam et"}><p>{intent?.kind === 'logout' && document.documentElement.dataset.unsaved !== 'true' ? 'Kaydedilmiş değişiklikleriniz korunur.' : 'Kaydedilmemiş değişiklikleriniz kaybolur. Kaydedilmiş bilgiler korunur.'}</p><ErrorNotice message={error} /></Confirmation>;
   const navigationDisabled = pending || loggingOut || hasPending;
+  const publicationConfirmation = <Confirmation open={editorState.kind === 'publication-requested'} title={editorState.kind === 'publication-requested' ? `Taslak sürüm ${editorState.revision} yayınlansın mı?` : 'Yayın onayı'} onClose={() => relay.cancelPublication()} onConfirm={() => relay.confirmPublication()} busy={intent !== null || navigationDisabled} confirmLabel="Bu sürümü yayınla">{editorState.kind === 'publication-requested' && <><p>{editorState.document.storeName} · {editorState.document.currency}. Bu onay yalnızca kaydedilmiş sürüm {editorState.revision} içindir. Ziyaretçiler yeni fiyatları, ürün durumlarını ve düğme eşlemelerini görür.</p><p>Bu sayfada eşlenmiş {editorState.document.bindings.length} düğme var. Tam katalog sunucuda atomik olarak yayınlanır.</p></>}</Confirmation>;
   if (stores.kind === 'loading' || stores.kind === 'error') {
-    return <main className="merchant-setup-shell">{stores.kind === 'loading' ? <Loading /> : <div className="merchant-setup"><ErrorNotice message={stores.message} /><Button onClick={() => setReload(value => value + 1)}>Tekrar dene</Button></div>}</main>;
+    return <main className="merchant-setup-shell">{stores.kind === 'loading' ? <Loading /> : <div className="merchant-setup"><ErrorNotice message={stores.message} /><Button onClick={() => setReload(value => value + 1)}>Tekrar dene</Button></div>}{publicationConfirmation}</main>;
   }
   if (stores.data.onboardingCompletedAt === null && completedAt === null) {
     const hasStore = stores.data.merchants.length > 0;
@@ -127,6 +136,7 @@ function Workspace({ username, refreshSession }: { username: string; refreshSess
         </fieldset></Suspense>
       </div>
       {intentConfirmation}
+      {publicationConfirmation}
     </main>;
   }
   const sidebar = <div className="merchant-sidebar-content"><a className="merchant-brand merchant-sidebar-brand" href="/" aria-label="SepetKit ana sayfa" onClick={event => { event.preventDefault(); navigate('dashboard'); }}><img src="/basket.png" alt="" width="32" height="32" /><span>SepetKit</span></a><nav className="merchant-sidebar-navigation" aria-label="Ana menü">{navigation.map(item => <Button key={item.panel} variant="ghost" className="merchant-sidebar-link" aria-current={panel === item.panel ? 'page' : undefined} disabled={navigationDisabled || (!merchant && item.panel !== 'account')} onClick={() => navigate(item.panel)}>{item.label}</Button>)}</nav><div className="ui-sidebar-footer"><p>{username}</p><div className="merchant-actions"><Button variant="ghost" aria-pressed={theme === 'light'} onClick={() => setTheme('light')}>Açık</Button><Button variant="ghost" aria-pressed={theme === 'dark'} onClick={() => setTheme('dark')}>Koyu</Button></div><Button variant="outline" disabled={navigationDisabled} onClick={requestLogout}>{loggingOut ? 'Çıkılıyor…' : 'Çıkış yap'}</Button></div></div>;
@@ -141,10 +151,8 @@ function Workspace({ username, refreshSession }: { username: string; refreshSess
       {panel === 'payments' && <PaymentPage merchantId={selected} />}
       {panel === 'general' && <MerchantSettings key={activeMerchant.siteRevision} merchant={activeMerchant} onSaved={saved} disabled={loggingOut || intent !== null} onPendingChange={setPending} />}
       {panel === 'site' && <SiteSettings data={detail.data} onRefresh={() => setReload(value => value + 1)} />}
-      {panel === 'editor' && <EditorPage merchant={activeMerchant} onSaved={() => setReload(value => value + 1)} />}
-      {panel === 'appearance' && <CartCustomization merchantId={selected} disabled={loggingOut || intent !== null} onPendingChange={setPending} />}
     </>)}
-  </fieldset></Suspense></div></main></div><Modal isOpen={drawer} onOpenChange={value => { if (intent === null && !loggingOut) setDrawer(value); }}><Modal.Backdrop isDismissable={intent === null && !loggingOut} isKeyboardDismissDisabled={intent !== null || loggingOut}><Modal.Container placement="center" className="ui-drawer-container"><Modal.Dialog className="merchant-sidebar merchant-sidebar--drawer"><Modal.Heading className="sr-only">Ana menü</Modal.Heading><Tooltip><Modal.CloseTrigger aria-label="Menüyü kapat" isDisabled={intent !== null || loggingOut}><HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" size={20} /></Modal.CloseTrigger><Tooltip.Content>Menüyü kapat</Tooltip.Content></Tooltip>{sidebar}</Modal.Dialog></Modal.Container></Modal.Backdrop></Modal>{intentConfirmation}</div>;
+  </fieldset></Suspense>{activeMerchant && <EditorPage merchant={activeMerchant} relay={relay} state={editorState} published={published} hidden={panel !== 'editor'} disabled={intent !== null || loggingOut || pending || hasPending} />}</div></main></div><Modal isOpen={drawer} onOpenChange={value => { if (intent === null && !loggingOut) setDrawer(value); }}><Modal.Backdrop isDismissable={intent === null && !loggingOut} isKeyboardDismissDisabled={intent !== null || loggingOut}><Modal.Container placement="center" className="ui-drawer-container"><Modal.Dialog className="merchant-sidebar merchant-sidebar--drawer"><Modal.Heading className="sr-only">Ana menü</Modal.Heading><Tooltip><Modal.CloseTrigger aria-label="Menüyü kapat" isDisabled={intent !== null || loggingOut}><HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" size={20} /></Modal.CloseTrigger><Tooltip.Content>Menüyü kapat</Tooltip.Content></Tooltip>{sidebar}</Modal.Dialog></Modal.Container></Modal.Backdrop></Modal>{intentConfirmation}{publicationConfirmation}</div>;
 }
 function EmailAttachmentGate({ refreshSession }: { refreshSession: () => unknown }) {
   const hasPending = usePendingChanges();
