@@ -117,10 +117,10 @@ export function AuthScreen({ page = "login", refreshSession }: { page?: "login" 
                 <FieldLabel htmlFor="email">E-posta</FieldLabel>
                 <Input className="min-h-11" id="email" name="email" type="email" autoComplete="email" required maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} />
               </Field>
-              <Field className="merchant-field gap-2" data-disabled={pending}>
-                <FieldLabel htmlFor="name">Ad soyad{!isRegister ? " (yeni hesap için)" : ""}</FieldLabel>
+              {isRegister && <Field className="merchant-field gap-2" data-disabled={pending}>
+                <FieldLabel htmlFor="name">Ad soyad</FieldLabel>
                 <Input className="min-h-11" id="name" name="name" autoComplete="name" required={isRegister} minLength={2} maxLength={80} value={name} onChange={(event) => setName(event.target.value)} />
-              </Field>
+              </Field>}
             </>}
             {challenge && <>
               <Field className="merchant-field gap-2" data-disabled={pending}>
@@ -128,7 +128,7 @@ export function AuthScreen({ page = "login", refreshSession }: { page?: "login" 
                 <Input className="min-h-11" id="otp" name="otp" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required autoFocus value={otp} onChange={(event) => setOtp(event.target.value.replace(/\D/g, "").slice(0, 6))} aria-describedby="otp-hint" />
                 <FieldDescription id="otp-hint">{expired ? "Kodun süresi doldu. Yeni bir kod isteyin." : "Kod 5 dakika geçerli. En fazla 3 kez deneyebilirsiniz."}</FieldDescription>
               </Field>
-              <Field className="merchant-field gap-2"><FieldLabel htmlFor="verified-name">Ad soyad (yeni hesap için)</FieldLabel><Input id="verified-name" className="min-h-11" autoComplete="name" minLength={2} maxLength={80} value={name} onChange={(event) => setName(event.target.value)} /></Field>
+              {isRegister && <Field className="merchant-field gap-2"><FieldLabel htmlFor="verified-name">Ad soyad</FieldLabel><Input id="verified-name" className="min-h-11" autoComplete="name" required minLength={2} maxLength={80} value={name} onChange={(event) => setName(event.target.value)} /></Field>}
             </>}
             {error && <p role="alert" className="merchant-error">{error}</p>}
             <Button type="submit" disabled={pending || expired} aria-busy={pending} variant="default" className="merchant-button w-full">
