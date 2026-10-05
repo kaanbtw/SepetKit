@@ -48,6 +48,7 @@ export function MerchantSettings({ merchant, onSaved, disabled = false, onPendin
 }
 export function SiteSettings({ data, onRefresh, onComplete }: { data: MerchantResponse; onRefresh: () => void; onComplete?: (data: OnboardingFinishResponse) => void }) {
   const [pending, setPending] = useState(false); const [error, setError] = useState(''); const [notice, setNotice] = useState(''); const [preview, setPreview] = useState<PreviewResponse | null>(null); const [confirm, setConfirm] = useState<{ merchant: MerchantView; summary: NonNullable<MerchantResponse["draftSummary"]> } | null>(null);
+  useDirty(false, pending);
   const busy = useRef(false);
   const [verificationFailed, setVerificationFailed] = useState(false);
   const merchant = data.merchant;

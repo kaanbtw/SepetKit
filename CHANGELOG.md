@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fix editor sessions being rejected by browser/server clock skew. Validate the fifteen-minute grant against server `issuedAt`, subtract request time, and normalize relay expiry timestamps to the browser clock without extending signed server authority.
+- Report embed script version 2 on installation heartbeats, preventing current integrations from being recorded as legacy version 1 and incorrectly flagged as outdated.
+- Allow first-signup onboarding to return from integration to prefilled store details and update the same store, preserving origin-change confirmation and verification reset. Add logout to both setup steps with shared dirty-change confirmation and pending-action guards.
 - Add centered two-step first-signup onboarding with store details and verified site integration before revealing the dashboard. Persist explicit completion per user, resume saved setup after refresh, and grandfather existing owners without changing installation verification or publication requirements.
 - Enforce server-side development-only PayTR payments with production plus exact explicit opt-in; block restricted live settings, old-live admission/replay/retry and released tokens without rewriting immutable orders or merchant-scoped credentials. Keep pending status polling for historical callback reconciliation.
 - Expose truthful test-only dashboard controls and policy-scoped public readiness/ETags; verify two-merchant test signatures and local/staging/default opt-in restrictions in the native Worker. Default local configuration and infrastructure scripts away from production; retain secret-file exclusion and documented Resend trial-sender limits.

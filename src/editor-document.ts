@@ -43,6 +43,7 @@ export type EditorSessionResponse = Readonly<{
   merchantId: string;
   siteOrigin: string;
   websiteUrl: string;
+  issuedAt: number;
   expiresAt: number;
 }>;
 export type EditorPublishResponse = EditorReadResponse & Readonly<{ outcome: "published" | "already-published" }>;

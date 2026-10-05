@@ -35,6 +35,7 @@ class ApplicationBoundary extends Component<PropsWithChildren, { failed: boolean
 function Workspace({ username, refreshSession }: { username: string; refreshSession: () => unknown }) {
   const [reload, setReload] = useState(0); const stores = useRemote<MerchantsResponse>('/api/merchants', reload);
   const [completedAt, setCompletedAt] = useState<number | null>(null);
+  const [editingSetupStore, setEditingSetupStore] = useState(false);
   const [selected, setSelected] = useState(() => new URLSearchParams(location.search).get('merchant') ?? '');
   const [panel, setPanel] = useState<Panel>(() => navigation.find(item => item.panel === new URLSearchParams(location.search).get('panel'))?.panel ?? 'dashboard');
   const [drawer, setDrawer] = useState(false); const [pending, setPending] = useState(false); const [loggingOut, setLoggingOut] = useState(false); const [error, setError] = useState('');
@@ -82,7 +83,7 @@ function Workspace({ username, refreshSession }: { username: string; refreshSess
   function saved(data: MerchantResponse) { if (!data.merchant) return; setSelected(data.merchant.id); setPanel('site'); setReload(value => value + 1); }
   function onboardingSaved(data: MerchantResponse) {
     if (!data.merchant) return;
-    setSelected(data.merchant.id); setPanel('dashboard'); setReload(value => value + 1);
+    setEditingSetupStore(false); setSelected(data.merchant.id); setPanel('dashboard'); setReload(value => value + 1);
   }
   function onboardingCompleted(data: OnboardingFinishResponse) {
     setCompletedAt(data.onboardingCompletedAt); setPanel('dashboard'); setDrawer(false); setReload(value => value + 1);
@@ -92,30 +93,43 @@ function Workspace({ username, refreshSession }: { username: string; refreshSess
     try { const result = await authClient.signOut(); if (result.error) throw new Error('Çıkış yapılamadı. Tekrar deneyin.'); clearDirtyChanges(); location.assign('/login'); }
     catch (error) { setError(errorText(error)); } finally { busy.current = false; setLoggingOut(false); }
   }
+  function requestLogout() {
+    if (busy.current || pending || hasPendingChanges() || queuedIntent.current !== null) return;
+    const nextIntent: WorkspaceIntent = { kind: 'logout' };
+    queuedIntent.current = nextIntent; setIntent(nextIntent);
+  }
+  const intentConfirmation = <Confirmation open={intent !== null} title={intent?.kind === 'logout' ? "Hesaptan çıkılsın mı?" : intent?.kind === 'navigate' && intent.merchantId !== selected ? "Mağaza değiştirilsin mi?" : "Kaydedilmemiş değişikliklerden vazgeçilsin mi?"} onClose={closeIntent} onConfirm={confirmIntent} busy={loggingOut || pending || hasPending} confirmLabel={intent?.kind === 'logout' ? "Çıkış yap" : "Vazgeç ve devam et"}><p>{intent?.kind === 'logout' && document.documentElement.dataset.unsaved !== 'true' ? 'Kaydedilmiş değişiklikleriniz korunur.' : 'Kaydedilmemiş değişiklikleriniz kaybolur. Kaydedilmiş bilgiler korunur.'}</p><ErrorNotice message={error} /></Confirmation>;
   const navigationDisabled = pending || loggingOut || hasPending;
   if (stores.kind === 'loading' || stores.kind === 'error') {
     return <main className="merchant-setup-shell">{stores.kind === 'loading' ? <Loading /> : <div className="merchant-setup"><ErrorNotice message={stores.message} /><Button onClick={() => setReload(value => value + 1)}>Tekrar dene</Button></div>}</main>;
   }
   if (stores.data.onboardingCompletedAt === null && completedAt === null) {
-    const step = stores.data.merchants.length === 0 ? 'store' : 'integration';
+    const hasStore = stores.data.merchants.length > 0;
+    const step = !hasStore || editingSetupStore ? 'store' : 'integration';
     const current = stores.requestRevision === reload;
-    const integration = detail.kind === 'ready' && detail.data.merchant?.id === selected && selected === stores.data.merchants[0]?.id ? detail.data : null;
+    const integration = current && detail.kind === 'ready' && detail.requestRevision === reload && detail.data.merchant?.id === selected && selected === stores.data.merchants[0]?.id ? detail.data : null;
     return <main id="merchant-workspace" tabIndex={-1} className="merchant-setup-shell">
       <div className="merchant-setup">
         <header className="merchant-setup-heading"><span className="merchant-brand">SepetKit<span>.</span></span><h1>Mağazanızı hazırlayalım.</h1><p>İki adımı tamamlayın, satış panelinize geçin.</p></header>
+        <div className="merchant-setup-actions">
+          {step === 'integration' && <Button variant="outline" disabled={navigationDisabled || intent !== null} onClick={() => { if (busy.current || pending || hasPendingChanges() || queuedIntent.current !== null) return; setEditingSetupStore(true); }}>Mağaza bilgilerine dön</Button>}
+          <Button variant="outline" disabled={navigationDisabled || intent !== null} onClick={requestLogout}>{loggingOut ? 'Çıkılıyor…' : 'Çıkış yap'}</Button>
+        </div>
+        <ErrorNotice message={error} />
         <ol className="merchant-setup-steps" aria-label="Kurulum adımları">
           <li aria-current={step === 'store' ? 'step' : undefined} data-complete={step === 'integration'}><span aria-hidden="true">1</span>Mağaza bilgileri</li>
           <li aria-current={step === 'integration' ? 'step' : undefined}><span aria-hidden="true">2</span>Site entegrasyonu</li>
         </ol>
-        <Suspense fallback={<Loading />}>
-          {step === 'store' ? current ? <MerchantSettings merchant={null} onboarding onSaved={onboardingSaved} onPendingChange={setPending} /> : <Loading /> :
-            detail.kind === 'error' ? <><ErrorNotice message={detail.message} /><Button onClick={() => setReload(value => value + 1)}>Bağlantıyı yeniden yükle</Button></> :
-            integration ? <SiteSettings key={selected} data={integration} onRefresh={() => setReload(value => value + 1)} onComplete={onboardingCompleted} /> : <Loading />}
-        </Suspense>
+        <Suspense fallback={<Loading />}><fieldset className="contents" disabled={loggingOut || intent !== null}>
+          {hasStore && detail.kind === 'error' ? <><ErrorNotice message={detail.message} /><Button onClick={() => setReload(value => value + 1)}>Bağlantıyı yeniden yükle</Button></> :
+            step === 'store' ? current && (!hasStore || integration) ? <MerchantSettings key={integration?.merchant?.id ?? 'new'} merchant={integration?.merchant ?? null} onboarding onSaved={onboardingSaved} onPendingChange={setPending} disabled={loggingOut || intent !== null} /> : <Loading /> :
+            integration ? <SiteSettings key={`${selected}:${integration.merchant?.siteRevision}`} data={integration} onRefresh={() => setReload(value => value + 1)} onComplete={onboardingCompleted} /> : <Loading />}
+        </fieldset></Suspense>
       </div>
+      {intentConfirmation}
     </main>;
   }
-  const sidebar = <div className="merchant-sidebar-content"><a className="merchant-brand merchant-sidebar-brand" href="/" aria-label="SepetKit ana sayfa" onClick={event => { event.preventDefault(); navigate('dashboard'); }}><img src="/basket.png" alt="" width="32" height="32" /><span>SepetKit</span></a><nav className="merchant-sidebar-navigation" aria-label="Ana menü">{navigation.map(item => <Button key={item.panel} variant="ghost" className="merchant-sidebar-link" aria-current={panel === item.panel ? 'page' : undefined} disabled={navigationDisabled || (!merchant && item.panel !== 'account')} onClick={() => navigate(item.panel)}>{item.label}</Button>)}</nav><div className="ui-sidebar-footer"><p>{username}</p><div className="merchant-actions"><Button variant="ghost" aria-pressed={theme === 'light'} onClick={() => setTheme('light')}>Açık</Button><Button variant="ghost" aria-pressed={theme === 'dark'} onClick={() => setTheme('dark')}>Koyu</Button></div><Button variant="outline" disabled={navigationDisabled} onClick={() => { if (busy.current || pending || hasPendingChanges() || queuedIntent.current !== null) return; const nextIntent: WorkspaceIntent = { kind: 'logout' }; queuedIntent.current = nextIntent; setIntent(nextIntent); }}>{loggingOut ? 'Çıkılıyor…' : 'Çıkış yap'}</Button></div></div>;
+  const sidebar = <div className="merchant-sidebar-content"><a className="merchant-brand merchant-sidebar-brand" href="/" aria-label="SepetKit ana sayfa" onClick={event => { event.preventDefault(); navigate('dashboard'); }}><img src="/basket.png" alt="" width="32" height="32" /><span>SepetKit</span></a><nav className="merchant-sidebar-navigation" aria-label="Ana menü">{navigation.map(item => <Button key={item.panel} variant="ghost" className="merchant-sidebar-link" aria-current={panel === item.panel ? 'page' : undefined} disabled={navigationDisabled || (!merchant && item.panel !== 'account')} onClick={() => navigate(item.panel)}>{item.label}</Button>)}</nav><div className="ui-sidebar-footer"><p>{username}</p><div className="merchant-actions"><Button variant="ghost" aria-pressed={theme === 'light'} onClick={() => setTheme('light')}>Açık</Button><Button variant="ghost" aria-pressed={theme === 'dark'} onClick={() => setTheme('dark')}>Koyu</Button></div><Button variant="outline" disabled={navigationDisabled} onClick={requestLogout}>{loggingOut ? 'Çıkılıyor…' : 'Çıkış yap'}</Button></div></div>;
   return <div className="merchant-shell"><a className="ui-skip-link" href="#merchant-workspace">İçeriğe geç</a><div className="merchant-layout"><aside className="merchant-sidebar merchant-sidebar--desktop">{sidebar}</aside><main id="merchant-workspace" tabIndex={-1} className="merchant-content merchant-content--management"><Button className="merchant-sidebar-launcher" variant="outline" disabled={intent !== null || loggingOut} onClick={() => setDrawer(true)} aria-label="Ana menüyü aç">Menü</Button><div className="merchant-workspace"><ErrorNotice message={error} /><header className="ui-store-header"><Choice label="Mağaza" value={selected} disabled={navigationDisabled} options={stores.data.merchants.map(store => ({ id: store.id, label: store.name }))} onChange={id => navigate('dashboard', id)} /><Button variant="outline" disabled={navigationDisabled} onClick={() => navigate('create')}>Yeni mağaza</Button>{activeMerchant && <StatusBadge verified={activeMerchant.status === 'live'} label={activeMerchant.status === 'live' ? 'Yayında' : 'Taslak'} />}</header><Suspense fallback={<Loading />}><fieldset key={`${selected}:${panel}`} className="contents" disabled={intent !== null || loggingOut}>
     {panel === 'create' && <MerchantSettings merchant={null} onSaved={saved} disabled={loggingOut || intent !== null} onPendingChange={setPending} />}
     {panel === 'account' && <AccountPage refreshSession={refreshSession} />}
@@ -130,7 +144,7 @@ function Workspace({ username, refreshSession }: { username: string; refreshSess
       {panel === 'editor' && <EditorPage merchant={activeMerchant} onSaved={() => setReload(value => value + 1)} />}
       {panel === 'appearance' && <CartCustomization merchantId={selected} disabled={loggingOut || intent !== null} onPendingChange={setPending} />}
     </>)}
-  </fieldset></Suspense></div></main></div><Modal isOpen={drawer} onOpenChange={value => { if (intent === null && !loggingOut) setDrawer(value); }}><Modal.Backdrop isDismissable={intent === null && !loggingOut} isKeyboardDismissDisabled={intent !== null || loggingOut}><Modal.Container placement="center" className="ui-drawer-container"><Modal.Dialog className="merchant-sidebar merchant-sidebar--drawer"><Modal.Heading className="sr-only">Ana menü</Modal.Heading><Tooltip><Modal.CloseTrigger aria-label="Menüyü kapat" isDisabled={intent !== null || loggingOut}><HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" size={20} /></Modal.CloseTrigger><Tooltip.Content>Menüyü kapat</Tooltip.Content></Tooltip>{sidebar}</Modal.Dialog></Modal.Container></Modal.Backdrop></Modal><Confirmation open={intent !== null} title={intent?.kind === 'logout' ? "Hesaptan çıkılsın mı?" : intent?.kind === 'navigate' && intent.merchantId !== selected ? "Mağaza değiştirilsin mi?" : "Kaydedilmemiş değişikliklerden vazgeçilsin mi?"} onClose={closeIntent} onConfirm={confirmIntent} busy={loggingOut || pending || hasPending} confirmLabel={intent?.kind === 'logout' ? "Çıkış yap" : "Vazgeç ve devam et"}><p>{intent?.kind === 'logout' && document.documentElement.dataset.unsaved !== 'true' ? 'Kaydedilmiş değişiklikleriniz korunur.' : 'Kaydedilmemiş değişiklikleriniz kaybolur. Kaydedilmiş bilgiler korunur.'}</p><ErrorNotice message={error} /></Confirmation></div>;
+  </fieldset></Suspense></div></main></div><Modal isOpen={drawer} onOpenChange={value => { if (intent === null && !loggingOut) setDrawer(value); }}><Modal.Backdrop isDismissable={intent === null && !loggingOut} isKeyboardDismissDisabled={intent !== null || loggingOut}><Modal.Container placement="center" className="ui-drawer-container"><Modal.Dialog className="merchant-sidebar merchant-sidebar--drawer"><Modal.Heading className="sr-only">Ana menü</Modal.Heading><Tooltip><Modal.CloseTrigger aria-label="Menüyü kapat" isDisabled={intent !== null || loggingOut}><HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" size={20} /></Modal.CloseTrigger><Tooltip.Content>Menüyü kapat</Tooltip.Content></Tooltip>{sidebar}</Modal.Dialog></Modal.Container></Modal.Backdrop></Modal>{intentConfirmation}</div>;
 }
 function EmailAttachmentGate({ refreshSession }: { refreshSession: () => unknown }) {
   const hasPending = usePendingChanges();

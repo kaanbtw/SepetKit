@@ -297,7 +297,7 @@
     const liveRead = previewToken === null;
     if (!installationSeen) {
       installationSeen = true;
-      void fetch(new URL("/api/embed/seen", script.src), { method: "POST", mode: "cors", credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer", headers: { "Content-Type": "text/plain" }, body: publicBody, keepalive: true }).catch(() => {});
+      void fetch(new URL("/api/embed/seen?scriptVersion=2", script.src), { method: "POST", mode: "cors", credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer", headers: { "Content-Type": "text/plain" }, body: publicBody, keepalive: true }).catch(() => {});
     }
     const url = new URL("/api/embed/read", script.src);
     url.searchParams.set("pathname", pathname);

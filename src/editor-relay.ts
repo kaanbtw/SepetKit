@@ -53,6 +53,7 @@ type Connection = {
   pageController: AbortController;
   token: string | null;
   expiresAt: number;
+  clockOffsetMs: number;
   deadline: number;
   leaseUntil: number;
   connectUntil: number;
@@ -174,7 +175,7 @@ function parseRead(input: unknown, connection: Connection): EditorReadResponse {
   if (live.revision > draft.revision) throw new Error("invalid_response");
   const cartAppearance = parseAppearanceSnapshot(value.cartAppearance);
   if (cartAppearance.merchantId !== connection.merchant.id) throw new Error("invalid_response");
-  return { draft, live, cartAppearance, expiresAt: parseExpiry(value.expiresAt, connection.expiresAt) };
+  return { draft, live, cartAppearance, expiresAt: parseLocalExpiry(value.expiresAt, connection) };
 }
 
 function parsePublish(input: unknown, connection: Connection): EditorPublishResponse {
@@ -185,27 +186,33 @@ function parsePublish(input: unknown, connection: Connection): EditorPublishResp
   return { ...data, outcome: value.outcome };
 }
 
-function parseExpiry(input: unknown, maximum: number): number {
+function parseExpiry(input: unknown, maximum: number, now = Date.now()): number {
   const expiresAt = integer(input);
-  if (expiresAt <= Date.now()) throw new Error("expired");
+  if (expiresAt <= now) throw new Error("expired");
   if (expiresAt > maximum) throw new Error("invalid_response");
   return expiresAt;
 }
 
+function parseLocalExpiry(input: unknown, connection: Connection): number {
+  return parseExpiry(integer(input) - connection.clockOffsetMs, connection.expiresAt);
+}
+
 function parseSession(input: unknown, connection: Connection): EditorSessionResponse {
   const value = object(input);
-  keys(value, ["token", "merchantId", "siteOrigin", "websiteUrl", "expiresAt"]);
+  keys(value, ["token", "merchantId", "siteOrigin", "websiteUrl", "issuedAt", "expiresAt"]);
   if (typeof value.token !== "string" || !value.token.startsWith("se1.") || value.token.length > 4096 ||
     typeof value.websiteUrl !== "string" || value.merchantId !== connection.merchant.id ||
     value.siteOrigin !== connection.siteOrigin || new URL(value.websiteUrl).href !== new URL(connection.merchant.websiteUrl).href) {
     throw new Error("invalid_response");
   }
+  const issuedAt = integer(value.issuedAt);
   return {
     token: value.token,
     merchantId: connection.merchant.id,
     siteOrigin: connection.siteOrigin,
     websiteUrl: value.websiteUrl,
-    expiresAt: parseExpiry(value.expiresAt, Date.now() + 15 * 60_000),
+    issuedAt,
+    expiresAt: parseExpiry(value.expiresAt, issuedAt + 15 * 60_000, issuedAt),
   };
 }
 
@@ -337,7 +344,7 @@ export function createEditorRelay({ onState, onPublished, onDraft }: {
       const value = object(await request(`/api/merchants/${connection.merchant.id}/editor/check`, { token: connection.token, pathname: connection.pathname }, connection.pageController.signal));
       if (!alive(connection, generation)) return;
       keys(value, ["expiresAt"]);
-      authorize(connection, parseExpiry(value.expiresAt, connection.expiresAt));
+      authorize(connection, parseLocalExpiry(value.expiresAt, connection));
     } catch (error) {
       if (!alive(connection, generation)) return;
       if (error instanceof RequestFailure && (error.status === 401 || error.status === 403) ||
@@ -470,7 +477,7 @@ export function createEditorRelay({ onState, onPublished, onDraft }: {
       if (command.action === "check") {
         const value = object(raw);
         keys(value, ["expiresAt"]);
-        data = { expiresAt: parseExpiry(value.expiresAt, connection.expiresAt) };
+        data = { expiresAt: parseLocalExpiry(value.expiresAt, connection) };
       } else {
         data = parseRead(raw, connection);
       }
@@ -516,14 +523,17 @@ export function createEditorRelay({ onState, onPublished, onDraft }: {
 
   async function launch(connection: Connection) {
     try {
+      const started = performance.now();
       const raw = await request(`/api/merchants/${connection.merchant.id}/editor-session`, {
         siteRevision: connection.merchant.siteRevision, channelId: connection.channelId,
       }, connection.controller.signal);
       if (!alive(connection)) return;
       const session = parseSession(raw, connection);
       connection.token = session.token;
-      connection.expiresAt = session.expiresAt;
-      connection.deadline = performance.now() + session.expiresAt - Date.now();
+      // Use the server grant duration, subtracting request time, in the browser's clock.
+      connection.clockOffsetMs = session.issuedAt - (Date.now() - Math.ceil(performance.now() - started));
+      connection.expiresAt = session.expiresAt - connection.clockOffsetMs;
+      connection.deadline = performance.now() + Math.max(0, connection.expiresAt - Date.now());
       connection.leaseUntil = performance.now() + LEASE_MS;
       const url = new URL(session.websiteUrl);
       const fragment = new URLSearchParams({ commerce_editor: connection.channelId });
@@ -565,7 +575,7 @@ export function createEditorRelay({ onState, onPublished, onDraft }: {
       const connection: Connection = {
         child, merchant, siteOrigin: website.origin, pathname: website.pathname, channelId: crypto.randomUUID(),
         controller: new AbortController(), pageController: new AbortController(),
-        token: null, expiresAt: 0, deadline: Infinity, leaseUntil: Infinity,
+        token: null, expiresAt: 0, clockOffsetMs: 0, deadline: Infinity, leaseUntil: Infinity,
         connectUntil: performance.now() + LEASE_MS, nextCheck: performance.now() + CHECK_MS,
         checking: false, registered: false, handshaking: false, nonce: null, generation: 0,
         seenNonces: new Set(), requestIds: new Set(), pendingIds: new Set(),

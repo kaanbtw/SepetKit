@@ -1,7 +1,7 @@
 import type { Authority, MerchantEnv } from "./contracts";
 import { inputJson,json,ownerGuard,record,revision,sqlNow } from "./contracts";
 import { createAuth } from "./auth";
-import { isUuid,type EditorReadResponse,type StoreDocument,type LivePublication } from "./editor-document";
+import { isUuid,type EditorReadResponse,type EditorSessionResponse,type StoreDocument,type LivePublication } from "./editor-document";
 import { catalogDocument,pathname,parseBindings,publishCatalog,saveMapping } from "./catalog";
 import { signToken,verifyToken } from "./token";
 import { canonicalCartAppearance,parseAppearanceSnapshot,parseCartAppearance,type AppearanceSnapshot } from "./cart-appearance.js";
@@ -25,7 +25,7 @@ export async function handleEditorRequest(request:Request,env:MerchantEnv,mercha
  if(action==='session'){
  if(Object.keys(body).some(key=>!['siteRevision','channelId'].includes(key)))throw new TypeError('invalid_input');
  if(!isUuid(body.channelId)||revision(body.siteRevision)!==row.siteRevision)return json({error:'stale_site'},409);const issuedAt=Date.now(),expiresAt=Math.min(issuedAt+900000,new Date(session.session.expiresAt).getTime());
- const claims:Claims={merchantId,ownerUserId:a.userId,sessionId:a.sessionId,siteOrigin:row.siteOrigin,siteRevision:row.siteRevision,channelId:body.channelId,issuedAt,expiresAt};let binary='';for(const byte of new TextEncoder().encode(JSON.stringify(claims)))binary+=String.fromCharCode(byte);const payload=btoa(binary).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');return json({token:`se1.${payload}.${await signToken(`sepet-editor-v1:${payload}`,env.BETTER_AUTH_SECRET)}`,merchantId,siteOrigin:row.siteOrigin,websiteUrl:row.websiteUrl,expiresAt});
+ const claims:Claims={merchantId,ownerUserId:a.userId,sessionId:a.sessionId,siteOrigin:row.siteOrigin,siteRevision:row.siteRevision,channelId:body.channelId,issuedAt,expiresAt};let binary='';for(const byte of new TextEncoder().encode(JSON.stringify(claims)))binary+=String.fromCharCode(byte);const payload=btoa(binary).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');return json({token:`se1.${payload}.${await signToken(`sepet-editor-v1:${payload}`,env.BETTER_AUTH_SECRET)}`,merchantId,siteOrigin:row.siteOrigin,websiteUrl:row.websiteUrl,issuedAt,expiresAt} satisfies EditorSessionResponse);
  }
  const claims=await tokenClaims(body.token,env.BETTER_AUTH_SECRET);if(!claims||claims.merchantId!==merchantId||claims.ownerUserId!==a.userId||claims.sessionId!==a.sessionId)return json({error:'editor_forbidden'},403);if(claims.siteOrigin!==row.siteOrigin||claims.siteRevision!==row.siteRevision)return json({error:'stale_site'},409);
  const allowed=action==='save'?['token','pathname','expectedDraftRevision','bindings']:action==='publish'?['token','pathname','expectedDraftRevision']:['token','pathname'];
