@@ -6,6 +6,10 @@ React 19, Tailwind CSS 4, HeroUI 3, Cloudflare Workers/D1, Drizzle, Better Auth 
 
 Dashboard ayarlarının açılır alt menüsü [Rare UI HookSidebar](https://rareui.com/components/hooksidebar) bileşeninden uyarlanmıştır. Copyright © 2026 Swami Malode. MIT + Commons Clause + Attribution koşulları kaynak bileşende korunur.
 
+Dashboard'ın görsel sistemi [Arc Button](https://uiarc.dev/components/button), [tema](https://uiarc.dev/docs/theming) ve [hareket](https://uiarc.dev/docs/motion) referansları ölçülerek uyarlanmıştır. Başlıklarda yerel Geist Variable, gövdede mevcut Inter kullanılır: sayfa başlığı masaüstünde 40/44 px, mobilde 30/33 px; düğmeler 14 px yazı, en az 44 px yükseklik ve 18 px köşe yarıçapına sahiptir. Geist'in Latin ve Latin-ext dosyaları build'e dahil edilir; lisansı `public/fonts/GEIST-OFL.txt` içindedir.
+
+`src/dashboard.css`, yalnızca `.merchant-shell > .merchant-layout` bulunan yönetim ekranlarının stil sahibidir. Nötr açık/koyu renkler, ölçüler ve HeroUI portal eşlemeleri burada tutulur; auth, ilk kurulum ve bağımsız checkout temel stilleri `src/style.css` içinde kalır. Ödeme ayarlarındaki gömülü checkout dashboard renklerini ve kontrollerini kullanır; kendi başlık, iç boşluk ve ödeme iframe ölçülerini korur. Mağaza seçimi üst bardadır; tek sayfa başlığı ve genel bakışın metrik/kurulum/sipariş bölümleri mevcut işlemleri değiştirmeden içerik hiyerarşisini ayırır. Mobil üst bar sabitlenmez; odak ve azaltılmış hareket desteği portal menülerinde de korunur.
+
 Current implementation status, verified evidence, and the remaining staging/provider acceptance steps are recorded in the English [AI handoff report](docs/ai-handoff.md).
 
 ## Ajan hafızası
@@ -38,6 +42,8 @@ bun run dev
 ```
 
 `http://127.0.0.1:8787` üzerinde hazır yerel demo açılır: gerçek Better Auth oturumuyla otomatik giriş, iki ürün, mevcut düğme eşlemeleri, doğrulanmış site ve test ödeme ayarları. `/dev/store` gerçek embed betiğini, `/dev/inbox` simüle edilmiş e-postaları gösterir. Geliştirme onayları otomatik geçilir; sahiplik, veri doğrulama, revizyon çakışmaları ve imzalı ödeme bildirimi kontrolleri çalışmaya devam eder.
+
+Dashboard UI, aynı portta Vite geliştirme middleware'i üzerinden kaynak dosyalardan sunulur. CSS değişiklikleri HMR ile, TS/TSX değişiklikleri uygun component sınırlarında React Fast Refresh ile uygulanır; giriş modülü gibi sınırların dışında tarayıcı otomatik yenilenir. UI düzenlerken yeniden build veya sunucu restart gerekmez. Demo API, oturum ve veritabanı aynı çalışan Worker üzerinde korunur. Worker/backend kodu veya demo host betikleri değiştiğinde `bun run dev` sürecini yeniden başlatın; `dev:strict` derlenmiş frontend kullanmaya devam eder.
 
 Demo `.dev.vars` okumaz; gerçek PayTR veya Resend çağrısı yapmaz. Node/tsx host'u yalnızca loopback üzerinde çalışır ve normal Worker paketinin dışındadır. Yerel yetki bellekte tutulur; hosted Worker üzerinde `APP_ENV=local` bile demo uçlarını açmaz. Checkout kurgusal alıcı bilgileriyle doldurulur; yerel çerçeveden başarılı/reddedilmiş ödeme seçilir. Başarısız ödeme sepeti korur; doğrulanmış ödeme yalnızca ödenen adetleri düşürür.
 

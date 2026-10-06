@@ -10,8 +10,10 @@ import { applyDevelopmentMigrations, bootstrapDevelopment, DEMO_USER_ID, issueDe
 import { DevelopmentProviders } from "./development-providers.ts";
 import { signToken } from "../src/token.ts";
 import { escapeHtml } from "../src/mailer.ts";
+import { createServer as createViteServer } from "vite";
+import type { ViteDevServer } from "vite";
 
-export interface DevelopmentHostOptions { port?: number; stateDirectory?: string; workerPath?: string }
+export interface DevelopmentHostOptions { port?: number; stateDirectory?: string; workerPath?: string; frontend?: boolean }
 export interface DevelopmentHost { origin: string; storeUrl: string; inboxUrl: string; dispose(): Promise<void> }
 interface LocalKeys { appOrigin: string; authSecret: string; encryptionKey: string; resendKey: string; merchantId: string; merchantKey: string; merchantSalt: string }
 interface PaymentFrame { providerToken: string; nonce: string; expiresAt: number }
@@ -88,7 +90,13 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
   const port = options.port ?? Number(process.env.LOCAL_DEMO_PORT ?? "8787");
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("LOCAL_DEMO_PORT must be a valid local TCP port");
   let serveRequest: (request: NativeRequest) => Promise<Response> = async () => safeResponse(new Response("Local demo is starting", { status: 503 }));
+  let frontend: ViteDevServer | undefined;
   const server = createServer(async (incoming, outgoing) => {
+    const pathname = new URL(incoming.url ?? "/", "http://127.0.0.1").pathname;
+    if (frontend && pathname !== "/api" && !pathname.startsWith("/api/") && pathname !== "/dev" && !pathname.startsWith("/dev/") && !["/embed.js", "/cart-appearance.js", "/cart-view.js"].includes(pathname)) {
+      frontend.middlewares(incoming, outgoing, () => outgoing.writeHead(404).end("Not found"));
+      return;
+    }
     const controller = new AbortController();
     incoming.on("aborted", () => controller.abort());
     outgoing.on("close", () => { if (!outgoing.writableEnded) controller.abort(); });
@@ -131,6 +139,7 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
       serveRequest = async () => safeResponse(new Response("Local demo has stopped", { status: 503 }));
       clearInterval(timer);
       try {
+        await frontend?.close();
         const closing = Promise.withResolvers<void>();
         server.close(error => error ? closing.reject(error) : closing.resolve());
         server.closeAllConnections();
@@ -145,6 +154,12 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
     return disposal;
   };
   try {
+    if (options.frontend) {
+      frontend = await createViteServer({
+        root,
+        server: { middlewareMode: true, hmr: { server }, allowedHosts: ["127.0.0.1"] },
+      });
+    }
     await mkdir(stateDirectory, { recursive: true, mode: 0o700 });
     try {
       const existing = Number((await readFile(lockPath, "utf8")).trim());
@@ -286,7 +301,7 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const host = await startDevelopmentHost();
+  const host = await startDevelopmentHost({ frontend: true });
   console.log(`Local demo ready at ${host.origin}; store ${host.storeUrl}; simulated inbox ${host.inboxUrl}. No real providers are contacted.`);
   const shutdown = Promise.withResolvers<void>();
   process.once("SIGINT", shutdown.resolve);

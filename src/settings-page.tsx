@@ -29,7 +29,7 @@ export function MerchantSettings({ merchant, onSaved, disabled = false, onPendin
     if (originChanged) { setConfirmOrigin(true); return; }
     void save();
   }
-  return <section className="merchant-panel">
+  return <section className="merchant-panel dashboard-page">
     <div className="merchant-section-heading"><h2>{onboarding ? 'Mağaza bilgileri' : merchant ? 'Genel mağaza ayarları' : 'Yeni mağaza oluştur'}</h2><p>{onboarding ? 'Mağazanızı tanımlayın. Diğer ayarları kurulumdan sonra düzenleyebilirsiniz.' : 'Mağaza, saat dilimi ve müşterilere gösterilecek hukuki bağlantılar. Katalog taslağı ile yayın sürümü birbirinden bağımsızdır.'}</p></div>
     <form className="merchant-form" onSubmit={submit}>
       <Field><FieldLabel htmlFor="merchant-name">Mağaza adı</FieldLabel><Input id="merchant-name" required maxLength={100} autoComplete="organization" value={name} disabled={controlsDisabled} onChange={event => setName(event.target.value)} /></Field>
@@ -37,7 +37,7 @@ export function MerchantSettings({ merchant, onSaved, disabled = false, onPendin
       <Choice label="Para birimi" value={currency} disabled={controlsDisabled} onChange={value => setCurrency(value === 'USD' ? 'USD' : value === 'EUR' ? 'EUR' : 'TRY')} options={[{ id: 'TRY', label: 'Türk lirası · TRY' }, { id: 'USD', label: 'ABD doları · USD' }, { id: 'EUR', label: 'Euro · EUR' }]} />
       {!onboarding && <>
       <Field><FieldLabel htmlFor="merchant-time-zone">Saat dilimi (IANA)</FieldLabel><Input id="merchant-time-zone" required maxLength={80} placeholder={DEFAULT_TIME_ZONE} value={timeZone} disabled={controlsDisabled} onChange={event => setTimeZone(event.target.value)} /><p>Sipariş tarihleri ve gün filtreleri bu saat dilimini kullanır; kayıtlar UTC olarak saklanır.</p></Field>
-      <fieldset><legend>Müşterilere açık hukuki bağlantılar</legend><p>Kendi metinlerinizi HTTPS adresleriyle bağlayın. SepetKit hukuki metin üretmez; gizli veya kişisel içerik bağlantısı kullanmayın. Boş alanlar checkoutta gösterilmez.</p>
+      <fieldset className="dashboard-section"><legend>Müşterilere açık hukuki bağlantılar</legend><p>Kendi metinlerinizi HTTPS adresleriyle bağlayın. SepetKit hukuki metin üretmez; gizli veya kişisel içerik bağlantısı kullanmayın. Boş alanlar checkoutta gösterilmez.</p>
         {policyFields.map(({ key, label }) => <Field key={key}><FieldLabel htmlFor={`merchant-${key}`}>{label}</FieldLabel><Input id={`merchant-${key}`} type="url" maxLength={2048} value={policies[key]} disabled={controlsDisabled} onChange={event => { const value = event.target.value; setPolicies(previous => ({ ...previous, [key]: value })); }} /></Field>)}
       </fieldset>
       </>}
@@ -64,7 +64,7 @@ export function SiteSettings({ data, onRefresh, onComplete }: { data: MerchantRe
   }
   if (!merchant) return null;
   const outdated = merchant.lastSeenScriptVersion !== null && merchant.lastSeenScriptVersion < EMBED_SCRIPT_VERSION;
-  return <section className="merchant-panel">
+  return <section className="merchant-panel dashboard-page">
     <div className="merchant-section-heading"><h2>{onComplete ? 'Siteye kurulum' : 'Site bağlantısı ve yayın'}</h2><p>Kodu sitenizin kapanış &lt;/body&gt; etiketinden önce ekleyin. Mevcut ürün düğmeleri korunur.{onComplete && ' Kodu ekledikten sonra sitenizi açın, bağlantıyı test edin ve kurulumu tamamlayın.'}</p></div>
     <Field><FieldLabel htmlFor="embed-code">Yerleştirme kodu</FieldLabel><Input id="embed-code" readOnly value={data.embedCode ?? ''} /><Button variant="outline" onClick={() => { void navigator.clipboard.writeText(data.embedCode ?? '').then(() => { setError(''); setNotice('Kod aynen kopyalandı.'); }).catch(() => { setNotice(''); setError('Kod kopyalanamadı; alanı seçip elle kopyalayın.'); }); }}>Kodu kopyala</Button></Field>
     {outdated && <p role="alert" className="merchant-error">SepetKit script’iniz güncel değil. Son görülen sürüm {merchant.lastSeenScriptVersion}; gerekli sürüm {EMBED_SCRIPT_VERSION}. Yerleştirme kodunu güncelleyip sitenizi yeniden açın.</p>}

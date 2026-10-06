@@ -49,17 +49,18 @@ export function AccountPage({ refreshSession }: { refreshSession: () => unknown 
     catch (error) { setError(errorText(error)); } finally { setPending(false); }
   }
   return (
-    <section className="merchant-panel">
+    <section className="merchant-panel dashboard-page">
       <div className="merchant-section-heading"><h2>Hesap ayarları</h2><p>Hesabınız tüm sahip olduğunuz mağazalarda geçerlidir. E-posta değişikliğinde eski oturumlar iptal edilir.</p></div>
       <ErrorNotice message={error} /><p role="status">{notice}</p>
       {account.kind === 'loading' ? <Loading /> : account.kind === 'error' ? <>
         <ErrorNotice message={account.message} /><Button onClick={() => setReload(value => value + 1)}>Tekrar dene</Button>
       </> : <>
-        <form className="merchant-form" onSubmit={saveName}>
+        <form className="merchant-form dashboard-section" onSubmit={saveName}>
           <Field><FieldLabel htmlFor="profile-name">Adınız</FieldLabel><Input id="profile-name" minLength={2} maxLength={80} required autoComplete="name" value={name} disabled={pending} onChange={event => setName(event.target.value)} /></Field>
           <Button type="submit" disabled={pending || name.trim() === account.data.user.name}>Profili kaydet</Button>
         </form>
-        <h3>{account.data.user.requiresEmailAttachment ? 'Mevcut hesabınıza e-posta bağlayın' : 'E-posta adresini değiştir'}</h3>
+        <section className="dashboard-section" aria-labelledby="account-email-title">
+        <h3 id="account-email-title">{account.data.user.requiresEmailAttachment ? 'Mevcut hesabınıza e-posta bağlayın' : 'E-posta adresini değiştir'}</h3>
         <p>{account.data.user.requiresEmailAttachment ? 'Eski kullanıcı adı ve parolanızla hesap sahipliğini doğrulayın. Mağazalarınız korunur.' : `Mevcut e-posta: ${account.data.user.email}`}</p>
         {step === 'current' && <Button disabled={pending || currentRetryAt > now} onClick={() => void currentCode()}>{currentRetryAt > now ? `${Math.ceil((currentRetryAt - now) / 1000)} saniye bekleyin` : 'Mevcut e-postaya kod gönder'}</Button>}
         {step === 'request' && <form className="merchant-form" onSubmit={request}>
@@ -80,6 +81,7 @@ export function AccountPage({ refreshSession }: { refreshSession: () => unknown 
             <Button variant="outline" disabled={pending || retryAt > now} onClick={() => { setOtp(''); setCurrentOtp(''); setProof(''); setStep(account.data.user.requiresEmailAttachment ? 'request' : 'current'); }}>Kodu yeniden gönder / adresi değiştir</Button>
           </div>
         </form>}
+        </section>
       </>}
     </section>
   );

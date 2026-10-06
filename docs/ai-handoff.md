@@ -1,12 +1,16 @@
 # SepetKit status and AI handoff
 
-Updated: 2026-10-05. This is a verification snapshot, not a production-readiness certificate.
+Updated: 2026-10-06. This is a verification snapshot, not a production-readiness certificate.
 
 ## Current status
 
-The current application is deployed at https://sepet-website-prod-mvzt4zuqqi26s3kg.alsokaan.workers.dev, version `85fc6770-b40c-43b7-a0e6-115f8a795a2e` (2026-10-05), with live payments disabled. The local-demo host is not part of the hosted Worker; hosted authentication and approval controls remain normal. Real-provider production acceptance remains open.
+The current application is deployed at https://sepet-website-prod-mvzt4zuqqi26s3kg.alsokaan.workers.dev, version `6ae94f51-2ede-47eb-abfa-9fcb602748b3` (2026-10-06), with live payments disabled. The local-demo host is not part of the hosted Worker; hosted authentication and approval controls remain normal. Real-provider production acceptance remains open.
 
 The user grants standing approval to deploy verified application changes to the existing production Worker after each change. Build and exercise the changed behavior, deploy, and verify the live page. Preserve Worker/D1 identities and secrets. This approval does not cover destructive database changes, new infrastructure, DNS changes, enabling live payments, real-money tests, or customer messages.
+
+The Arc-inspired dashboard uses one management-scoped stylesheet, self-hosted Geist display headings and existing Inter body fonts. Acceptance passed typecheck, production build and release dry run. Real browser checks covered seven management pages in both themes at 1440×1000 and 390×844 (28 cases), plus long persisted Turkish store names at 320/390/768/1440px, collapsed/expanded navigation, reduced motion, mobile drawer focus return, select portals, manual dirty-change cancel/discard, invalid checkout fields and nested checkout geometry. Manual confirmations were exercised with only the local runtime metadata probe blocked; the genuine D1-backed session and merchant APIs remained active. The mobile overlay check caught an absent native `--z-index-overlay` token, fixed in the scoped bridge and verified after rebuilding.
+
+Deployment used the existing Worker/D1 and `--keep-vars`, without migrations or secret uploads. The deployed login rendered without browser exceptions; its Inter/20px heading/16px button/12px radius baseline remained unchanged. Unauthenticated session and merchant requests returned 200 and 401 respectively; eight entry/font/license assets matched the local build by SHA-256. Authenticated production dashboard operations were not exercised. The isolated normal-client test checkout reached PayTR's maintenance response using dummy provider data; no card was entered, no real-money transaction occurred, and this is not real-provider acceptance. The Vite build retains a non-blocking main-chunk size warning.
 
 Live initiation requires both `APP_ENV=production` and exactly `ALLOW_LIVE_PAYMENTS=1`; local/staging cannot enable live even with that flag. The deployed Worker uses production/0 and local files use local/0. Preserve this policy. Existing Worker/D1 identities and the remote auth secret were retained; the existing user/account survived all 15 migrations. Backup restore and the 13 pending migrations were validated locally before applying them with Alchemy's existing migration core. Wrangler was used for code/assets while retaining Alchemy tags; the Alchemy state store was not updated. Private release config/secrets and the pre-release SQL backup are recorded in the README.
 

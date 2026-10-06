@@ -37,11 +37,12 @@ import { motion, useReducedMotion } from 'motion/react';
 
 const CORNER = 6;
 const DASH = 'repeating-linear-gradient(to top, transparent 0 2px, currentColor 2px 4px)';
+type HookState = 'active' | 'hovered' | 'passive';
 
-function Rail({ from = 0, y, visible, muted = false }: { from?: number; y: number | null; visible: boolean; muted?: boolean }) {
+function Rail({ from, y, state, stemState }: { from: number; y: number | null; state: HookState; stemState: HookState }) {
   const reduced = useReducedMotion();
   const travel = reduced ? { duration: 0 } : { type: 'spring', stiffness: 420, damping: 34, mass: 0.7 } satisfies Parameters<typeof motion.span>[0]['transition'];
-  return <motion.span aria-hidden="true" initial={false} animate={{ opacity: visible && y !== null ? 1 : 0 }} transition={{ duration: reduced ? 0 : 0.2 }} className={`hook-sidebar-rail${muted ? ' hook-sidebar-rail--muted' : ''}`}>
+  return <motion.span aria-hidden="true" initial={false} animate={{ opacity: y !== null ? 1 : 0 }} transition={{ duration: reduced ? 0 : 0.2 }} className="hook-sidebar-rail" data-state={state} data-stem-state={stemState}>
     <motion.span initial={false} animate={{ top: from, height: Math.max(0, (y ?? 0) - CORNER - from) }} transition={travel} style={{ backgroundImage: DASH }} className="hook-sidebar-stem" />
     <motion.span initial={false} animate={{ top: (y ?? 0) - CORNER }} transition={travel} className="hook-sidebar-corner" />
   </motion.span>;
@@ -63,13 +64,10 @@ export function HookSidebar({ items, value, onChange, label }: { items: readonly
     observer.observe(list);
     return () => observer.disconnect();
   }, [items.length]);
-  const activeY = value < 0 ? null : centers[value] ?? null;
-  const hoverY = hoverIndex === null ? null : centers[hoverIndex] ?? null;
-  const hoverFrom = activeY !== null && hoverY !== null && hoverY <= activeY ? Math.max(0, hoverY - CORNER) : activeY ?? 0;
+  const highlightedIndex = (pointerInside || focusInside) ? hoverIndex : null;
   return <nav aria-label={label} className="hook-sidebar">
     <div ref={listRef} className="hook-sidebar-list" onMouseLeave={() => setPointerInside(false)}>
-      <Rail from={hoverFrom} y={hoverY} visible={(pointerInside || focusInside) && hoverIndex !== value} muted />
-      <Rail y={activeY} visible={activeY !== null} />
+      {items.map((item, index) => <Rail key={item.label} from={index === 0 ? 0 : centers[index - 1] ?? 0} y={centers[index] ?? null} state={index === value ? 'active' : highlightedIndex === index ? 'hovered' : 'passive'} stemState={index === value ? 'active' : highlightedIndex !== null && index <= highlightedIndex ? 'hovered' : 'passive'} />)}
       {items.map((item, index) => <button key={item.label} ref={el => { itemRefs.current[index] = el; }} type="button" disabled={item.disabled} className="hook-sidebar-item" aria-current={index === value ? 'page' : undefined} onMouseEnter={() => { setHoverIndex(index); setPointerInside(true); }} onFocus={() => { setHoverIndex(index); setFocusInside(true); }} onBlur={() => setFocusInside(false)} onClick={() => onChange(index)}>{item.label}</button>)}
     </div>
   </nav>;

@@ -138,6 +138,24 @@ try {
       assert.equal(response.headers.get("Set-Cookie"), null);
     }
   } finally { await production.dispose(); }
+  await host.dispose();
+  host = await startDevelopmentHost({ port: Number(new URL(host.origin).port), stateDirectory, workerPath, frontend: true });
+  assert((await (await request("/")).text()).includes("/@vite/client"), "Interactive demo serves the Vite client");
+  const socket = new WebSocket(host.origin.replace("http:", "ws:"), "vite-hmr");
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("HMR connection timed out")), 5_000);
+      socket.addEventListener("open", () => { clearTimeout(timer); resolve(); }, { once: true });
+      socket.addEventListener("error", () => { clearTimeout(timer); reject(new Error("HMR connection failed")); }, { once: true });
+    });
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        host.dispose(),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("Demo shutdown hung with an open HMR connection")), 5_000); }),
+      ]);
+    } finally { clearTimeout(timer); }
+  } finally { socket.close(); }
   console.log("Local development acceptance passed: genuine demo session, strict host/origin/capability guards, real verified publication, test-only checkout, nonce-protected signed settlement, retained pending token/profile/store on restart, simulated paid receipts, and disabled demo endpoints in the normal Worker.");
 } finally {
   await host.dispose();

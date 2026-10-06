@@ -15,6 +15,7 @@ import { createEditorRelay, type RelayState } from "./editor-relay";
 import { EditorPage } from "./editor-page";
 import { initializeDevelopment, localDevelopment, rememberDevelopmentLogout, shouldStartDevelopmentSession, startDevelopmentSession } from "./development";
 import "./style.css";
+import "./dashboard.css";
 
 const AuthScreen = lazy(() => import('./auth-page').then(module => ({ default: module.AuthScreen })));
 const ProductCatalog = lazy(() => import('./product-catalog').then(module => ({ default: module.ProductCatalog })));
@@ -195,13 +196,12 @@ function Workspace({ username, refreshSession }: { username: string; refreshSess
     <header className="merchant-workspace-bar">
       <Tooltip><Button className="merchant-sidebar-toggle" variant="ghost" aria-label={collapsed ? 'Menüyü genişlet' : 'Menüyü daralt'} aria-expanded={!collapsed} aria-controls="merchant-desktop-navigation" onClick={() => setCollapsed(value => !value)}><HugeiconsIcon icon={SidebarLeftIcon} size={20} aria-hidden="true" /></Button><Tooltip.Content>{collapsed ? 'Menüyü genişlet' : 'Menüyü daralt'} [</Tooltip.Content></Tooltip>
       <Button className="merchant-sidebar-launcher" variant="ghost" disabled={intent !== null || loggingOut} onClick={() => setDrawer(true)} aria-label="Ana menüyü aç"><HugeiconsIcon icon={Menu01Icon} size={20} aria-hidden="true" /></Button>
-      <span className="merchant-workspace-breadcrumb"><span>{activeMerchant?.name ?? 'SepetKit'}</span><span aria-hidden="true">/</span><strong>{navigation.find(item => item.panel === panel)?.label ?? 'Yeni mağaza'}</strong></span>
+      <div className="dashboard-store-context"><Choice label="Mağaza" value={selected} disabled={navigationDisabled} options={stores.data.merchants.map(store => ({ id: store.id, label: store.name }))} onChange={id => navigate('dashboard', id)} />{activeMerchant && <StatusBadge verified={activeMerchant.status === 'live'} label={activeMerchant.status === 'live' ? 'Yayında' : 'Taslak'} />}<Button variant="ghost" disabled={navigationDisabled} onClick={() => navigate('create')}>Yeni mağaza</Button></div>
     </header>
-    <div className="merchant-workspace"><ErrorNotice message={error} /><header className="ui-store-header"><Choice label="Mağaza" value={selected} disabled={navigationDisabled} options={stores.data.merchants.map(store => ({ id: store.id, label: store.name }))} onChange={id => navigate('dashboard', id)} /><Button variant="outline" disabled={navigationDisabled} onClick={() => navigate('create')}>Yeni mağaza</Button>{activeMerchant && <StatusBadge verified={activeMerchant.status === 'live'} label={activeMerchant.status === 'live' ? 'Yayında' : 'Taslak'} />}</header><Suspense fallback={<Loading />}><fieldset key={`${selected}:${panel}`} className="contents" disabled={intent !== null || loggingOut}>
+    <div className="merchant-workspace"><header className="dashboard-page-header"><h1>{navigation.find(item => item.panel === panel)?.label ?? 'Yeni mağaza'}</h1></header><ErrorNotice message={error} /><Suspense fallback={<Loading />}><fieldset key={`${selected}:${panel}`} className="contents" disabled={intent !== null || loggingOut}>
     {panel === 'create' && <MerchantSettings merchant={null} onSaved={saved} disabled={loggingOut || intent !== null} onPendingChange={setPending} />}
     {panel === 'account' && <AccountPage refreshSession={refreshSession} />}
     {panel !== 'create' && panel !== 'account' && (detail.kind === 'loading' ? <Loading /> : detail.kind === 'error' ? <><ErrorNotice message={detail.message} /><Button onClick={() => setReload(value => value + 1)}>Mağazayı yeniden yükle</Button></> : activeMerchant && <>
-      <header className="merchant-onboarding-heading"><h1>{activeMerchant.name}</h1></header>
       {panel === 'dashboard' && <Overview merchantId={selected} onNavigate={navigate} />}
       {panel === 'store' && <ProductCatalog merchant={activeMerchant} disabled={loggingOut || intent !== null} onPendingChange={setPending} onSaved={() => setReload(value => value + 1)} />}
       {panel === 'orders' && <OrdersPage merchantId={selected} timeZone={activeMerchant.timeZone} />}
