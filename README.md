@@ -8,6 +8,25 @@ Dashboard ayarlarının açılır alt menüsü [Rare UI HookSidebar](https://rar
 
 Current implementation status, verified evidence, and the remaining staging/provider acceptance steps are recorded in the English [AI handoff report](docs/ai-handoff.md).
 
+## Ajan hafızası
+
+[OptMem](https://github.com/VictorTaelin/OptMem), kodlama ajanının proje kararlarını ve doğrulanmış sonuçları oturumlar arasında saklar. Uygulama, Worker ve müşteri veritabanıyla bağlantısı yoktur.
+
+Ön koşullar Bun ve [uv](https://docs.astral.sh/uv/getting-started/installation/). `uv`, ilk çalıştırmada Python 3.12 bulunmuyorsa indirir; ek Python paketi gerekmez. Windows üzerinde WSL gerekmeden çalışır.
+
+```sh
+bun run memo init
+bun run memo wake
+bun run memo note "Kalıcı proje kararı veya doğrulanmış sonuç"
+bun run memo recall "karar|sonuç"
+```
+
+`init` yeni clone için bir kez çalıştırılır; yeniden çalıştırmak mevcut kayıtları silmez. Ajan kullanım kuralları `AGENTS.md` içindedir. `note` sıkıştırma isterse yazdırdığı `bun run memo nap <lo>-<hi> "<özet>"` komutunu uygulayın. `zoom <lo>-<hi>` özetin alt kayıtlarını açar; `config` okuma bütçesini gösterir.
+
+Araç `.optmem/memo` içinde upstream `1fb164cf39028047781f72ac3bb1e5a691c1dcb0` sürümüne sabitlenmiştir. `.optmem/run.py`, hafızayı her zaman bu checkout'un `.optmem/memory/` dizinine yönlendirir; dışarıdaki `MEMORY_DIR` değerini kullanmaz. Güncelleme için yeni upstream sürümünü inceleyip yalnızca araç dosyasını değiştirin; hafıza dizinini değiştirmeyin.
+
+Hafıza Git dışında kalır, clone ile taşınmaz ve şifrelenmez. API anahtarı, parola, token veya müşteri bilgisi kaydetmeyin. Yedek alırken tüm ajan yazımlarını durdurup `.optmem/memory/` dizininin tamamını kopyalayın.
+
 ## Yerel geliştirme
 
 ```sh

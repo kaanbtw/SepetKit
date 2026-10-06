@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "memo": "uv run --no-project --python 3.12 .optmem/run.py",
     "dev": "bun run dev:bundle && node --import tsx scripts/dev.ts",
     "dev:bundle": "bun run build && wrangler deploy --config wrangler.dev.jsonc --dry-run --outdir .wrangler/local-demo-bundle",
     "dev:check": "bun run dev:bundle && node --import tsx scripts/check-development.ts",

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add project-scoped OptMem agent memory pinned to upstream `1fb164cf39028047781f72ac3bb1e5a691c1dcb0`, with a native Windows-compatible Bun/uv launcher, Git-excluded local storage, agent usage rules, and setup documentation. Verify initialization, persistent notes, compression, recall, zoom, wake, and configuration without changing the application or Worker.
 - Add an isolated loopback-only development host with genuine automatic demo sessions, a persistent ready store, runtime-scoped automatic approvals, simulated signed PayTR settlement and Resend inbox. Keep hosted Worker routes and authorization unchanged; retain manual development under `dev:strict`. Verify native restart persistence and actual browser success, decline/retry, and paid-cart reconciliation.
 - Adapt Arc Floating Button Group to the merchant editor's native Shadow DOM dock: a compact raised tray, shared moving hover/focus highlight, in-place press feedback, action separator, roving keyboard focus, and reduced-motion support. Preserve mapping/appearance panel toggles and editor exit; disconnect dock listeners and resize observation on teardown.
 - Replace the static settings heading with a disclosure item containing general settings, site editing, site connection, and payment settings. Adapt Rare UI HookSidebar with animated active/hover rails, keyboard focus feedback, reduced-motion support, and the existing guarded navigation. Opening settings from the collapsed rail expands it; mobile keeps its own accessible submenu.
