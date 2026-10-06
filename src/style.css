@@ -196,8 +196,10 @@ code, kbd { border-radius: var(--radius-badge); }
 
 
 .merchant-shell, .auth-shell { min-height: 100dvh; background: var(--merchant-bg); color: var(--merchant-text); line-height: 1.6; }
-.merchant-brand { flex-shrink: 0; color: var(--merchant-ink); font-size: 28px; letter-spacing: -.04em; font-weight: 500; text-decoration: none; line-height: 1; }
-.merchant-brand span { color: var(--merchant-accent); }
+.merchant-brand { display: inline-flex; align-items: center; flex-shrink: 0; min-height: 44px; max-width: 100%; color: var(--merchant-ink); text-decoration: none; line-height: 1; }
+.merchant-logo { display: block; flex-shrink: 0; width: 180px; max-width: 100%; height: 60px; object-fit: contain; }
+.merchant-logo-mark { display: none; flex-shrink: 0; width: 40px; height: 40px; object-fit: contain; }
+:root[data-theme="light"] :is(.merchant-logo, .merchant-logo-mark) { filter: invert(1); }
 .merchant-account { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 14px; min-width: 0; color: var(--merchant-muted); font-size: 15px; }
 .merchant-account > span { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .merchant-logout { min-height: 44px; padding: 8px 12px; font-size: 16px; }

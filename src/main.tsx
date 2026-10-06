@@ -142,7 +142,7 @@ function Workspace({ username, refreshSession }: { username: string; refreshSess
     const integration = current && detail.kind === 'ready' && detail.requestRevision === reload && detail.data.merchant?.id === selected && selected === stores.data.merchants[0]?.id ? detail.data : null;
     return <main id="merchant-workspace" tabIndex={-1} className="merchant-setup-shell">
       <div className="merchant-setup">
-        <header className="merchant-setup-heading"><span className="merchant-brand">SepetKit<span>.</span></span><h1>Mağazanızı hazırlayalım.</h1><p>İki adımı tamamlayın, satış panelinize geçin.</p></header>
+        <header className="merchant-setup-heading"><span className="merchant-brand" role="img" aria-label="SepetKit"><img className="merchant-logo" src="/logo.png" alt="" width={2172} height={724} /></span><h1>Mağazanızı hazırlayalım.</h1><p>İki adımı tamamlayın, satış panelinize geçin.</p></header>
         <div className="merchant-setup-actions">
           {step === 'integration' && <Button variant="outline" disabled={navigationDisabled || intent !== null} onClick={() => { if (busy.current || pending || hasPendingChanges() || queuedIntent.current !== null) return; setEditingSetupStore(true); }}>Mağaza bilgilerine dön</Button>}
           <Button variant="outline" disabled={navigationDisabled || intent !== null} onClick={requestLogout}>{loggingOut ? 'Çıkılıyor…' : 'Çıkış yap'}</Button>
@@ -164,7 +164,7 @@ function Workspace({ username, refreshSession }: { username: string; refreshSess
   }
   const sidebar = (mobile = false) => <div className="merchant-sidebar-content">
     <a className="merchant-brand merchant-sidebar-brand" href="/" aria-label="SepetKit ana sayfa" onClick={event => { event.preventDefault(); navigate('dashboard'); }}>
-      <img src="/basket.png" alt="" width="32" height="32" /><span className="merchant-sidebar-label">SepetKit<small>Satış paneli</small></span>
+      <img className="merchant-logo" src="/logo.png" alt="" width={2172} height={724} /><img className="merchant-logo-mark" src="/logo_sm.png" alt="" width={1280} height={1280} />
     </a>
     <nav className="merchant-sidebar-navigation" aria-label="Ana menü">
       <div className="merchant-sidebar-group">

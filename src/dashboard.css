@@ -281,9 +281,8 @@
   & .merchant-sidebar { min-width: 0; background: var(--dashboard-surface); color: var(--dashboard-fg); border-right: 1px solid var(--dashboard-border); }
   & .merchant-sidebar--desktop { position: sticky; top: 0; height: 100dvh; overflow-y: auto; }
   & .merchant-sidebar-content { display: flex; flex-direction: column; gap: 28px; min-height: 100%; padding: 20px 12px 16px; }
-  & .merchant-sidebar-brand { display: inline-flex; align-items: center; flex-shrink: 0; gap: 10px; max-width: 100%; min-height: 44px; padding: 0 6px; color: var(--dashboard-fg); font: 500 16px/1.2 var(--dashboard-display); letter-spacing: -.025em; }
-  & .merchant-sidebar-brand img { width: 32px; height: 32px; object-fit: contain; }
-  & .merchant-sidebar-brand span { color: var(--dashboard-fg); }
+  & .merchant-sidebar-brand { display: inline-flex; align-items: center; flex-shrink: 0; max-width: 100%; min-height: 48px; padding: 0 6px; color: var(--dashboard-fg); }
+  & .merchant-sidebar-brand .merchant-logo { width: 172px; height: auto; aspect-ratio: 3 / 1; }
   & .merchant-sidebar-navigation, & .merchant-sidebar-group { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex-shrink: 0; }
   & .merchant-sidebar-link[data-slot="button"] { justify-content: flex-start; width: 100%; min-width: 0; min-height: 44px; padding: 11px 12px; gap: 10px; border-color: transparent; background: transparent; color: var(--dashboard-secondary); text-align: left; }
   & .merchant-sidebar-link svg { flex-shrink: 0; }
@@ -306,7 +305,7 @@
   & .hook-sidebar-stem { position: absolute; left: 2px; width: 1px; color: var(--hook-stem-color); transition: color 160ms var(--dashboard-ease); }
   & .hook-sidebar-corner { position: absolute; left: 2px; width: 12px; height: 7px; border-bottom: 1px dashed currentColor; border-left: 1px dashed var(--hook-stem-color); border-bottom-left-radius: 6px; transition: border-left-color 160ms var(--dashboard-ease); }
   & .merchant-sidebar-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  & :is(.merchant-sidebar-brand, .merchant-sidebar-profile) small { display: block; margin-top: 4px; color: var(--dashboard-secondary); font: 400 12px/16.8px var(--dashboard-body); letter-spacing: 0; }
+  & .merchant-sidebar-profile small { display: block; margin-top: 4px; color: var(--dashboard-secondary); font: 400 12px/16.8px var(--dashboard-body); letter-spacing: 0; }
   & .merchant-sidebar-profile { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0 6px; }
   & .merchant-sidebar-profile strong { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 14px; font-weight: 500; }
   & .merchant-sidebar-avatar { display: grid; place-items: center; flex-shrink: 0; width: 32px; height: 32px; border-radius: 50%; background: var(--dashboard-muted-surface); color: var(--dashboard-fg); font-size: 14px; }
@@ -316,6 +315,8 @@
   & .merchant-sidebar-launcher[data-slot="button"] { display: none; }
   & .merchant-layout[data-collapsed="true"] .merchant-sidebar--desktop :is(.merchant-sidebar-label, .merchant-sidebar-settings-chevron) { display: none; }
   & .merchant-layout[data-collapsed="true"] .merchant-sidebar--desktop :is(.merchant-sidebar-brand, .merchant-sidebar-link) { justify-content: center; padding-inline: 0; }
+  & .merchant-layout[data-collapsed="true"] .merchant-sidebar--desktop .merchant-logo { display: none; }
+  & .merchant-layout[data-collapsed="true"] .merchant-sidebar--desktop .merchant-logo-mark { display: block; }
   & .merchant-layout[data-collapsed="true"] .merchant-sidebar--desktop .merchant-sidebar-profile { justify-content: center; padding: 0; }
   & .merchant-layout[data-collapsed="true"] .merchant-sidebar--desktop .merchant-sidebar-footer-actions { flex-direction: column; align-items: center; }
 }

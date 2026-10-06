@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Use the merchant-provided `/logo.png` directly for full branding and `/logo_sm.png` for the compact sidebar. Preserve the original files without masks or generated substitutes, invert the display in light theme for contrast, and remove duplicate brand text across dashboard, authentication, onboarding and checkout.
 - Serve the local demo dashboard through Vite middleware with same-port HMR and React Fast Refresh instead of a startup-only asset manifest. Preserve the native Worker API, persistent demo data, standalone embed assets, and built-asset acceptance mode; close Vite with the development host.
 - Close Vite's HMR sockets before awaiting the local HTTP server shutdown. Verify disposal with an open HMR connection so leaving the dashboard open does not block restart or retain the demo lock.
 - Extend settings submenu hover/focus coloring along the vertical stem to the parent. Keep intermediate horizontal branches muted and preserve the active item's foreground color.

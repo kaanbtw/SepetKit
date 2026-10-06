@@ -15,7 +15,7 @@ export function AuthLayout({ children, labelledBy }: PropsWithChildren<{ labelle
           <div className="auth-pattern" aria-hidden="true">
             <PatternWaves preset="silk" color={getComputedStyle(document.documentElement).getPropertyValue("--merchant-accent").trim()} backgroundColor="transparent" fade="edges" interactive={false} opacity={0.35} />
           </div>
-          <a href="/login" className="merchant-brand" aria-label="SepetKit ana sayfa">SepetKit<span>.</span></a>
+          <a href="/login" className="merchant-brand" aria-label="SepetKit ana sayfa"><img className="merchant-logo" src="/logo.png" alt="" width={2172} height={724} /></a>
         </aside>
         <section className="auth-card" aria-labelledby={labelledBy}>{children}</section>
       </div>
