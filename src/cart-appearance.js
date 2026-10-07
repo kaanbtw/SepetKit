@@ -38,7 +38,7 @@ export function cartLauncherText(appearance, quantity) {
 
 export const CART_STYLE = `
 :host{all:initial;font-family:Inter,"Inter Fallback",ui-sans-serif,system-ui,sans-serif;color:var(--sepet-foreground);font-size:16px;line-height:20px;font-weight:400;letter-spacing:normal}
-*,*::before,*::after{box-sizing:border-box}[hidden]{display:none!important}
+*,*::before,*::after{box-sizing:border-box;corner-shape:squircle squircle squircle squircle}[hidden]{display:none!important}
 .dock{position:fixed;bottom:max(16px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px;max-width:calc(100vw - 32px);max-height:calc(100dvh - max(16px,env(safe-area-inset-bottom)) - max(16px,env(safe-area-inset-top)));z-index:var(--sepet-cart-layer,2147483645);align-items:flex-end}
 .dock[data-side="left"]{left:max(16px,env(safe-area-inset-left));align-items:flex-start}.dock[data-side="right"]{right:max(16px,env(safe-area-inset-right))}
 .cart{width:360px;max-width:calc(100vw - 32px);min-height:0;flex:0 1 auto;overflow:auto;background:var(--sepet-surface);color:var(--sepet-foreground);border:1px solid var(--sepet-border);border-radius:var(--sepet-surface-radius);padding:20px;box-shadow:0 12px 40px #0005}

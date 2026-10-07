@@ -4,12 +4,13 @@ import type { Account } from "./account-page";
 import { createRoot } from "react-dom/client";
 import { Modal, Tooltip } from "@heroui/react";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { ArrowDown01Icon, Cancel01Icon, CreditCardIcon, Globe02Icon, Home01Icon, Logout01Icon, Menu01Icon, Moon02Icon, PackageIcon, Settings01Icon, ShoppingBag01Icon, SidebarLeftIcon, Sun03Icon, UserCircleIcon } from "@hugeicons/core-free-icons";
+import { ArrowDown01Icon, Cancel01Icon, CreditCardIcon, Globe02Icon, Home01Icon, Menu01Icon, PackageIcon, Settings01Icon, ShoppingBag01Icon, SidebarLeftIcon, UserCircleIcon } from "@hugeicons/core-free-icons";
 import { authClient } from "./auth-client";
 import type { MerchantResponse, MerchantsResponse, OnboardingFinishResponse } from "./merchant";
 import { Button } from "./components/ui/button";
 import { StatusBadge } from "./ui/StatusBadge";
 import { HookSidebar } from "./ui/HookSidebar";
+import { UserMenu } from "./ui/UserMenu";
 import { Choice, Confirmation, ErrorNotice, Loading, clearDirtyChanges, errorText, hasPendingChanges, storePath, usePendingChanges, useRemote } from "./ui/application";
 import { createEditorRelay, type RelayState } from "./editor-relay";
 import { EditorPage } from "./editor-page";
@@ -38,7 +39,7 @@ class ApplicationBoundary extends Component<PropsWithChildren, { failed: boolean
   static getDerivedStateFromError() { return { failed: true }; }
   render() { return this.state.failed ? <main className="session-state"><ErrorNotice message="Ekran yüklenemedi. Kaydedilmiş bilgileriniz korunur. Sayfayı yeniden açın." /><Button onClick={() => location.reload()}>Yeniden yükle</Button></main> : this.props.children; }
 }
-function Workspace({ username, refreshSession }: { username: string; refreshSession: () => unknown }) {
+function Workspace({ username, email, avatarSrc, refreshSession }: { username: string; email: string; avatarSrc: string | null; refreshSession: () => unknown }) {
   const [reload, setReload] = useState(0); const stores = useRemote<MerchantsResponse>('/api/merchants', reload);
   const [completedAt, setCompletedAt] = useState<number | null>(null);
   const [editingSetupStore, setEditingSetupStore] = useState(false);
@@ -181,22 +182,15 @@ function Workspace({ username, refreshSession }: { username: string; refreshSess
         <div id={mobile ? 'merchant-mobile-settings' : 'merchant-settings'} className="merchant-sidebar-submenu" hidden={!settingsOpen || (!mobile && collapsed)}>
           {settingsOpen && (mobile || !collapsed) && <HookSidebar label="Ayarlar alt menüsü" items={settingsNavigation.map(item => ({ label: item.label, disabled: navigationDisabled || !merchant }))} value={settingsNavigation.findIndex(item => item.panel === panel)} onChange={index => { const item = settingsNavigation[index]; if (!item) return; if (item.panel === panel && item.panel !== 'editor') setDrawer(false); else navigate(item.panel); }} />}
         </div>
-        <Tooltip><Button variant="ghost" className="merchant-sidebar-link" aria-label="Hesabım" aria-current={panel === 'account' ? 'page' : undefined} disabled={navigationDisabled} onClick={() => { if (panel === 'account') setDrawer(false); else navigate('account'); }}><HugeiconsIcon icon={UserCircleIcon} size={18} strokeWidth={1.5} aria-hidden="true" /><span className="merchant-sidebar-label">Hesabım</span></Button><Tooltip.Content placement="right">Hesabım</Tooltip.Content></Tooltip>
       </div>
     </nav>
-    <div className="ui-sidebar-footer">
-      <div className="merchant-sidebar-profile"><span className="merchant-sidebar-avatar" aria-hidden="true">{username.slice(0, 1).toLocaleUpperCase('tr')}</span><div className="merchant-sidebar-label"><strong>{username}</strong><small>Mağaza sahibi</small></div></div>
-      <div className="merchant-sidebar-footer-actions">
-        <Tooltip><Button variant="ghost" className="merchant-sidebar-icon" aria-label={theme === 'dark' ? 'Açık temaya geç' : 'Koyu temaya geç'} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}><HugeiconsIcon icon={theme === 'dark' ? Sun03Icon : Moon02Icon} size={18} aria-hidden="true" /></Button><Tooltip.Content>{theme === 'dark' ? 'Açık temaya geç' : 'Koyu temaya geç'}</Tooltip.Content></Tooltip>
-        <Tooltip><Button variant="ghost" className="merchant-sidebar-icon" aria-label={loggingOut ? 'Çıkılıyor…' : 'Çıkış yap'} disabled={navigationDisabled} onClick={requestLogout}><HugeiconsIcon icon={Logout01Icon} size={18} aria-hidden="true" /></Button><Tooltip.Content>Çıkış yap</Tooltip.Content></Tooltip>
-      </div>
-    </div>
   </div>;
   return <div className="merchant-shell"><a className="ui-skip-link" href="#merchant-workspace">İçeriğe geç</a><div className="merchant-layout" data-collapsed={collapsed}><aside className="merchant-sidebar merchant-sidebar--desktop" id="merchant-desktop-navigation">{sidebar()}</aside><main id="merchant-workspace" tabIndex={-1} className="merchant-content merchant-content--management">
     <header className="merchant-workspace-bar">
       <Tooltip><Button className="merchant-sidebar-toggle" variant="ghost" aria-label={collapsed ? 'Menüyü genişlet' : 'Menüyü daralt'} aria-expanded={!collapsed} aria-controls="merchant-desktop-navigation" onClick={() => setCollapsed(value => !value)}><HugeiconsIcon icon={SidebarLeftIcon} size={20} aria-hidden="true" /></Button><Tooltip.Content>{collapsed ? 'Menüyü genişlet' : 'Menüyü daralt'} [</Tooltip.Content></Tooltip>
       <Button className="merchant-sidebar-launcher" variant="ghost" disabled={intent !== null || loggingOut} onClick={() => setDrawer(true)} aria-label="Ana menüyü aç"><HugeiconsIcon icon={Menu01Icon} size={20} aria-hidden="true" /></Button>
       <div className="dashboard-store-context"><Choice label="Mağaza" value={selected} disabled={navigationDisabled} options={stores.data.merchants.map(store => ({ id: store.id, label: store.name }))} onChange={id => navigate('dashboard', id)} />{activeMerchant && <StatusBadge verified={activeMerchant.status === 'live'} label={activeMerchant.status === 'live' ? 'Yayında' : 'Taslak'} />}<Button variant="ghost" disabled={navigationDisabled} onClick={() => navigate('create')}>Yeni mağaza</Button></div>
+      <div className="merchant-workspace-user"><UserMenu name={username} email={email} avatarSrc={avatarSrc} disabled={navigationDisabled} theme={theme} onThemeChange={setTheme} onSettings={() => navigate('account')} onSignOut={requestLogout} /></div>
     </header>
     <div className="merchant-workspace"><header className="dashboard-page-header"><h1>{navigation.find(item => item.panel === panel)?.label ?? 'Yeni mağaza'}</h1></header><ErrorNotice message={error} /><Suspense fallback={<Loading />}><fieldset key={`${selected}:${panel}`} className="contents" disabled={intent !== null || loggingOut}>
     {panel === 'create' && <MerchantSettings merchant={null} onSaved={saved} disabled={loggingOut || intent !== null} onPendingChange={setPending} />}
@@ -235,7 +229,7 @@ function SessionApp() {
   if (session && account.kind === 'loading') return <main className="session-state"><Loading /></main>;
   if (session && account.kind === 'error') return <main className="session-state"><ErrorNotice message={account.message} /><Button onClick={() => setAccountReload(value => value + 1)}>Hesabı yeniden yükle</Button></main>;
   if (session && account.kind === 'ready' && account.data.user.requiresEmailAttachment) return <EmailAttachmentGate refreshSession={() => { setAccountReload(value => value + 1); return refetch(); }} />;
-  return session ? <Workspace key={session.session.id} username={session.user.name} refreshSession={refetch} /> : <Suspense fallback={<main className="session-state"><Loading /></main>}><AuthScreen page={location.pathname === '/register' ? 'register' : 'login'} refreshSession={refetch} /></Suspense>;
+  return session ? <Workspace key={session.session.id} username={session.user.name} email={session.user.email} avatarSrc={session.user.image ?? null} refreshSession={refetch} /> : <Suspense fallback={<main className="session-state"><Loading /></main>}><AuthScreen page={location.pathname === '/register' ? 'register' : 'login'} refreshSession={refetch} /></Suspense>;
 }
 function DevelopmentNotice({ initialError }: { initialError: string }) {
   const development = localDevelopment();

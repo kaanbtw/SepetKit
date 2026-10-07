@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Replace the sidebar profile and separate theme/logout buttons with an adapted Arc User Menu at the top-right of the workspace bar. Show only the session avatar in the trigger, falling back to initials when unavailable; keep name and email in the menu header. Preserve account settings, persisted light/dark theme selection, the protected sign-out flow, keyboard navigation, reduced motion, and the mobile bottom sheet. Remount the positioned surface across desktop/mobile transitions to discard stale placement styles.
+- Apply four-corner squircle styling across app surfaces through a shared Tailwind arbitrary-property rule, including tables, cards, portals, and pseudo-elements. Extend it to the isolated editor and cart Shadow DOM without restyling merchant buttons or changing configured radii; keep the decorative settings hook bend round.
+- Set app button and form-field radii to 20px and apply native squircle corners, including dashboard navigation, selects, and modal close controls. Retain rounded 20px corners in browsers without `corner-shape` support; preserve focus outlines and 32px navigation rows.
+- Set sidebar navigation and settings submenu rows to 32px. Center icons and labels vertically with explicit flex alignment and a shared 20px text line height on desktop and mobile.
 - Use the merchant-provided `/logo.png` directly for full branding and `/logo_sm.png` for the compact sidebar. Preserve the original files without masks or generated substitutes, invert the display in light theme for contrast, and remove duplicate brand text across dashboard, authentication, onboarding and checkout.
 - Serve the local demo dashboard through Vite middleware with same-port HMR and React Fast Refresh instead of a startup-only asset manifest. Preserve the native Worker API, persistent demo data, standalone embed assets, and built-asset acceptance mode; close Vite with the development host.
 - Close Vite's HMR sockets before awaiting the local HTTP server shutdown. Verify disposal with an open HMR connection so leaving the dashboard open does not block restart or retain the demo lock.
