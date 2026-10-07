@@ -107,7 +107,9 @@
   --merchant-primary-hover: color-mix(in oklab, var(--merchant-accent) 90%, var(--merchant-accent-ink) 10%);
   --merchant-danger-hover: color-mix(in oklab, var(--merchant-destructive) 90%, #fcfcfc 10%);
   --radius: 12px;
-  --radius-control: 12px;
+  --radius-control: 20px;
+  --radius-field: var(--radius-control);
+  --field-radius: var(--radius-control);
   --radius-surface: 20px;
   --radius-badge: 6px;
   --radius-navigation: 16px;
@@ -182,11 +184,13 @@
 }
 
 * { box-sizing: border-box; }
+:where(*, *::before, *::after) { @apply [corner-shape:squircle_squircle_squircle_squircle]; }
 body { margin: 0; min-width: 320px; min-height: 100dvh; font-size: 15px; }
 button { cursor: pointer; }
 [data-slot="button"] { min-height: 44px; border: 0; border-radius: var(--radius-control); box-shadow: none; font-weight: 500; font-size: 16px; line-height: 20px; letter-spacing: normal; }
 [data-slot="input"], [data-slot="native-select"] { min-height: 44px; }
 [data-slot="input"] { border: 0; border-radius: var(--radius-control); box-shadow: none; outline: 2px solid transparent; outline-offset: 0; transition: color 220ms ease-out, background-color 220ms ease-out, box-shadow 220ms ease-out, outline-color 220ms ease-out; }
+:is([data-slot="button"], [data-slot="input"], [data-slot="native-select"], .select__trigger, .textarea, .modal__close-trigger) { border-radius: var(--radius-control); corner-shape: squircle; }
 [data-slot="button"]:focus-visible, [data-slot="input"]:focus-visible { outline: 2px solid var(--merchant-accent); }
 [data-slot="button"]:focus-visible { outline-offset: 3px; }
 button:disabled { cursor: not-allowed; }
@@ -204,7 +208,7 @@ code, kbd { border-radius: var(--radius-badge); }
 .merchant-account > span { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .merchant-logout { min-height: 44px; padding: 8px 12px; font-size: 16px; }
 .merchant-theme-switch { display: inline-flex; padding: 2px; border-radius: 999px; background: var(--merchant-default); }
-.merchant-theme-option[data-slot="button"] { min-height: 30px; width: 30px; height: 30px; padding: 0; border-radius: 999px; background: transparent; color: var(--merchant-muted); transition: color 160ms ease-out, background-color 160ms ease-out; }
+.merchant-theme-option[data-slot="button"] { min-height: 30px; width: 30px; height: 30px; padding: 0; border-radius: var(--radius-control); background: transparent; color: var(--merchant-muted); transition: color 160ms ease-out, background-color 160ms ease-out; }
 .merchant-theme-option[data-slot="button"] svg { width: 16px; height: 16px; }
 .merchant-theme-option[data-slot="button"]:hover { color: var(--merchant-ink); }
 .merchant-theme-option[data-slot="button"][aria-pressed="true"] { background: var(--merchant-bg); color: var(--merchant-ink); }

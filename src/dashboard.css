@@ -46,9 +46,9 @@
   --merchant-primary-hover: color-mix(in oklab, var(--dashboard-fg) 90%, var(--dashboard-bg));
   --merchant-danger-hover: var(--dashboard-raised);
   --merchant-skeleton: var(--dashboard-muted-surface);
-  --radius-control: 18px;
+  --radius-control: 20px;
   --radius-surface: 26px;
-  --radius-navigation: 18px;
+  --radius-navigation: var(--radius-control);
   --background: var(--dashboard-bg);
   --foreground: var(--dashboard-fg);
   --surface: var(--dashboard-surface);
@@ -77,8 +77,8 @@
   --field-hover: var(--dashboard-raised);
   --field-focus: var(--dashboard-surface);
   --focus: var(--dashboard-fg);
-  --radius-field: 18px;
-  --field-radius: 18px;
+  --radius-field: var(--radius-control);
+  --field-radius: var(--radius-control);
   --field-border-width: 1px;
   --field-shadow: none;
   --overlay-shadow: 0 12px 36px rgb(0 0 0 / 16%);
@@ -100,7 +100,8 @@
     padding: 11px 16px;
     gap: 8px;
     border: 1px solid var(--dashboard-border-subtle);
-    border-radius: 18px;
+    border-radius: var(--radius-control);
+    corner-shape: squircle;
     background: var(--dashboard-muted-surface);
     color: var(--dashboard-fg);
     box-shadow: none;
@@ -140,7 +141,8 @@
     min-width: 0;
     padding: 11px 16px;
     border: 1px solid var(--dashboard-border-strong);
-    border-radius: 18px;
+    border-radius: var(--radius-control);
+    corner-shape: squircle;
     background: var(--dashboard-surface);
     color: var(--dashboard-fg);
     box-shadow: none;
@@ -198,6 +200,7 @@
   & .dashboard-store-context { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; }
   & .dashboard-store-context > .ui-choice { flex: 0 1 280px; }
   & .dashboard-store-context > [data-slot="button"] { margin-left: auto; flex-shrink: 0; }
+  & .merchant-workspace-user { margin-left: auto; flex-shrink: 0; }
   & .merchant-workspace [id] { scroll-margin-top: 96px; }
   & .dashboard-store-context .ui-choice > .label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
   & .dashboard-store-context .ui-choice { gap: 0; }
@@ -284,8 +287,9 @@
   & .merchant-sidebar-brand { display: inline-flex; align-items: center; flex-shrink: 0; max-width: 100%; min-height: 48px; padding: 0 6px; color: var(--dashboard-fg); }
   & .merchant-sidebar-brand .merchant-logo { width: 172px; height: auto; aspect-ratio: 3 / 1; }
   & .merchant-sidebar-navigation, & .merchant-sidebar-group { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex-shrink: 0; }
-  & .merchant-sidebar-link[data-slot="button"] { justify-content: flex-start; width: 100%; min-width: 0; min-height: 44px; padding: 11px 12px; gap: 10px; border-color: transparent; background: transparent; color: var(--dashboard-secondary); text-align: left; }
-  & .merchant-sidebar-link svg { flex-shrink: 0; }
+  & .merchant-sidebar-link[data-slot="button"] { display: flex; align-items: center; justify-content: flex-start; width: 100%; min-width: 0; min-height: 32px; height: 32px; padding: 0 12px; gap: 10px; border-color: transparent; background: transparent; color: var(--dashboard-secondary); text-align: left; line-height: 20px; }
+  & .merchant-sidebar-link svg { display: block; flex-shrink: 0; }
+  & .merchant-sidebar-link > .merchant-sidebar-label { display: block; line-height: 20px; }
   & .merchant-sidebar-link[aria-current="page"] { background: var(--dashboard-muted-surface); color: var(--dashboard-fg); }
   & .merchant-sidebar-settings[data-active="true"] { color: var(--dashboard-fg); }
   & .merchant-sidebar-settings-chevron { margin-left: auto; transition: transform 160ms var(--dashboard-ease); }
@@ -293,7 +297,7 @@
   & .merchant-sidebar-submenu { margin: 4px 0 8px 18px; }
   & .merchant-sidebar-submenu[hidden] { display: none; }
   & .hook-sidebar-list { position: relative; display: flex; flex-direction: column; gap: 4px; }
-  & .hook-sidebar-item { position: relative; width: 100%; min-height: 44px; padding: 12px 8px 12px 22px; border: 0; border-radius: 12px; background: transparent; color: var(--dashboard-secondary); text-align: left; font: 400 14px/19.6px var(--dashboard-body); transition: background-color 160ms var(--dashboard-ease), color 160ms var(--dashboard-ease); }
+  & .hook-sidebar-item { position: relative; display: flex; align-items: center; width: 100%; min-height: 32px; height: 32px; padding: 0 8px 0 22px; border: 0; border-radius: var(--radius-control); corner-shape: squircle; background: transparent; color: var(--dashboard-secondary); text-align: left; font: 400 14px/20px var(--dashboard-body); transition: background-color 160ms var(--dashboard-ease), color 160ms var(--dashboard-ease); }
   & .hook-sidebar-item:hover { background: var(--dashboard-muted-surface); color: var(--dashboard-fg); }
   & .hook-sidebar-item[aria-current="page"] { color: var(--dashboard-fg); }
   & .hook-sidebar-item:disabled { opacity: .5; }
@@ -303,34 +307,26 @@
   & .hook-sidebar-rail[data-stem-state="hovered"] { --hook-stem-color: color-mix(in oklab, var(--dashboard-muted), var(--dashboard-fg)); }
   & .hook-sidebar-rail[data-stem-state="active"] { --hook-stem-color: var(--dashboard-fg); }
   & .hook-sidebar-stem { position: absolute; left: 2px; width: 1px; color: var(--hook-stem-color); transition: color 160ms var(--dashboard-ease); }
-  & .hook-sidebar-corner { position: absolute; left: 2px; width: 12px; height: 7px; border-bottom: 1px dashed currentColor; border-left: 1px dashed var(--hook-stem-color); border-bottom-left-radius: 6px; transition: border-left-color 160ms var(--dashboard-ease); }
+  & .hook-sidebar-corner { position: absolute; left: 2px; width: 12px; height: 7px; border-bottom: 1px dashed currentColor; border-left: 1px dashed var(--hook-stem-color); border-bottom-left-radius: 6px; corner-shape: round; transition: border-left-color 160ms var(--dashboard-ease); }
   & .merchant-sidebar-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  & .merchant-sidebar-profile small { display: block; margin-top: 4px; color: var(--dashboard-secondary); font: 400 12px/16.8px var(--dashboard-body); letter-spacing: 0; }
-  & .merchant-sidebar-profile { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0 6px; }
-  & .merchant-sidebar-profile strong { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 14px; font-weight: 500; }
-  & .merchant-sidebar-avatar { display: grid; place-items: center; flex-shrink: 0; width: 32px; height: 32px; border-radius: 50%; background: var(--dashboard-muted-surface); color: var(--dashboard-fg); font-size: 14px; }
-  & .ui-sidebar-footer { margin-top: auto; padding-top: 20px; border-top: 1px solid var(--dashboard-border); }
-  & .merchant-sidebar-footer-actions { display: flex; justify-content: space-between; gap: 8px; margin-top: 16px; }
-  & :is(.merchant-sidebar-icon, .merchant-sidebar-toggle, .merchant-sidebar-launcher)[data-slot="button"] { flex-shrink: 0; width: 44px; min-width: 44px; height: 44px; padding: 0; border-color: transparent; background: transparent; color: var(--dashboard-secondary); }
+  & :is(.merchant-sidebar-toggle, .merchant-sidebar-launcher)[data-slot="button"] { flex-shrink: 0; width: 44px; min-width: 44px; height: 44px; padding: 0; border-color: transparent; background: transparent; color: var(--dashboard-secondary); }
   & .merchant-sidebar-launcher[data-slot="button"] { display: none; }
   & .merchant-layout[data-collapsed="true"] .merchant-sidebar--desktop :is(.merchant-sidebar-label, .merchant-sidebar-settings-chevron) { display: none; }
   & .merchant-layout[data-collapsed="true"] .merchant-sidebar--desktop :is(.merchant-sidebar-brand, .merchant-sidebar-link) { justify-content: center; padding-inline: 0; }
   & .merchant-layout[data-collapsed="true"] .merchant-sidebar--desktop .merchant-logo { display: none; }
   & .merchant-layout[data-collapsed="true"] .merchant-sidebar--desktop .merchant-logo-mark { display: block; }
-  & .merchant-layout[data-collapsed="true"] .merchant-sidebar--desktop .merchant-sidebar-profile { justify-content: center; padding: 0; }
-  & .merchant-layout[data-collapsed="true"] .merchant-sidebar--desktop .merchant-sidebar-footer-actions { flex-direction: column; align-items: center; }
 }
 
 :root:has(.merchant-shell > .merchant-layout) {
   & .select__popover { max-width: calc(100vw - 32px); padding: 8px; border: 1px solid var(--dashboard-border); border-radius: 26px; background: var(--dashboard-raised); color: var(--dashboard-fg); font-size: 14px; line-height: 19.6px; }
-  & .select__popover .list-box-item { min-height: 44px; padding: 12px 16px; border-radius: 18px; font-size: 14px; line-height: 19.6px; transform: none; }
+  & .select__popover .list-box-item { min-height: 44px; padding: 12px 16px; border-radius: var(--radius-control); corner-shape: squircle; font-size: 14px; line-height: 19.6px; transform: none; }
   & .select__popover .list-box-item:is([aria-selected="true"], [data-selected="true"]) { background: var(--dashboard-muted-surface); color: var(--dashboard-fg); }
   & .select__popover .list-box-item:is(:focus-visible, [data-focus-visible="true"]) { outline: 2px solid var(--dashboard-fg); outline-offset: -2px; box-shadow: none; }
   & .modal__dialog { padding: 28px; border: 1px solid var(--dashboard-border); border-radius: 26px; background: var(--dashboard-raised); color: var(--dashboard-fg); }
   & .modal__heading { color: var(--dashboard-fg); font: 500 22px/24.2px var(--dashboard-display); letter-spacing: -.02em; overflow-wrap: anywhere; }
   & .modal__body { font-size: 15px; line-height: 23.25px; overflow-wrap: anywhere; }
   & .modal__footer { gap: 12px; }
-  & .modal__close-trigger { min-width: 44px; min-height: 44px; color: var(--dashboard-secondary); border-radius: 18px; transform: none; }
+  & .modal__close-trigger { min-width: 44px; min-height: 44px; color: var(--dashboard-secondary); border-radius: var(--radius-control); corner-shape: squircle; transform: none; }
   & .tooltip { max-width: min(288px, calc(100vw - 32px)); padding: 10px 12px; border: 1px solid var(--dashboard-border); border-radius: 18px; background: var(--dashboard-raised); color: var(--dashboard-fg); font-size: 14px; line-height: 19.6px; overflow-wrap: anywhere; word-break: normal; }
   & .ui-drawer-container { justify-content: start; align-items: stretch; width: 100%; padding: 0; }
   & .ui-drawer-container .merchant-sidebar--drawer { position: relative; inset: auto; width: min(288px, calc(100vw - 40px)); max-width: none; height: 100dvh; max-height: 100dvh; min-height: 0; margin: 0; overflow-y: auto; padding: 0; border: 0; border-right: 1px solid var(--dashboard-border); border-radius: 0; background: var(--dashboard-surface); }
@@ -348,8 +344,9 @@
     & > .merchant-layout, & > .merchant-layout[data-collapsed="true"] { grid-template-columns: minmax(0, 1fr); }
     & .merchant-sidebar--desktop, & .merchant-sidebar-toggle[data-slot="button"] { display: none; }
     & .merchant-sidebar-launcher[data-slot="button"] { display: inline-flex; }
-    & .merchant-workspace-bar { position: static; flex-wrap: wrap; padding: 10px 18px; gap: 8px; }
-    & .dashboard-store-context { flex-wrap: wrap; gap: 8px; }
+    & .merchant-workspace-bar { position: static; display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; padding: 10px 18px; gap: 8px; }
+    & .merchant-workspace-user { grid-column: 3; grid-row: 1; }
+    & .dashboard-store-context { grid-column: 1 / -1; grid-row: 2; flex-wrap: wrap; gap: 8px; }
     & .dashboard-store-context > .ui-choice { flex: 1 1 160px; }
     & .dashboard-store-context > [data-slot="button"] { margin-left: 0; }
     & .merchant-workspace { padding: 28px 18px 48px; }
