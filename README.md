@@ -6,11 +6,11 @@ React 19, Tailwind CSS 4, HeroUI 3, Cloudflare Workers/D1, Drizzle, Better Auth 
 
 Dashboard ayarlarının açılır alt menüsü [Rare UI HookSidebar](https://rareui.com/components/hooksidebar) bileşeninden uyarlanmıştır. Copyright © 2026 Swami Malode. MIT + Commons Clause + Attribution koşulları kaynak bileşende korunur.
 
-Üst barın sağındaki kullanıcı menüsü [Arc User Menu](https://uiarc.dev/components/user-menu) kaynak bileşeninden uyarlanmıştır. Copyright © 2026 Elia Kuratli. MIT lisansı `src/ui/UserMenu.tsx` içinde korunur. Tetikleyicide yalnızca oturumun profil görseli gösterilir; görsel yoksa veya yüklenemezse baş harf avatarı kullanılır. İsim ve e-posta açılan menünün en üstündedir. Ayarlar mevcut hesap sayfasını açar; açık/koyu tema tercihi `sepet-theme` ile saklanır, Çıkış Yap mevcut onay akışını kullanır. Mobilde aynı menü alt panel olarak açılır.
+Üst barın sağındaki kullanıcı menüsü [Arc User Menu](https://uiarc.dev/components/user-menu) kaynak bileşeninden uyarlanmıştır. Copyright © 2026 Elia Kuratli. MIT lisansı `apps/web/src/ui/UserMenu.tsx` içinde korunur. Tetikleyicide yalnızca oturumun profil görseli gösterilir; görsel yoksa veya yüklenemezse baş harf avatarı kullanılır. İsim ve e-posta açılan menünün en üstündedir. Ayarlar mevcut hesap sayfasını açar; açık/koyu tema tercihi `sepet-theme` ile saklanır, Çıkış Yap mevcut onay akışını kullanır. Mobilde aynı menü alt panel olarak açılır.
 
-Dashboard'ın görsel sistemi [Arc Button](https://uiarc.dev/components/button), [tema](https://uiarc.dev/docs/theming) ve [hareket](https://uiarc.dev/docs/motion) referansları ölçülerek uyarlanmıştır. Başlıklarda yerel Geist Variable, gövdede mevcut Inter kullanılır: sayfa başlığı masaüstünde 40/44 px, mobilde 30/33 px; düğmeler 14 px yazı, en az 44 px yükseklik ve 20 px squircle köşelere sahiptir. Sidebar gezinme satırları 32 px yüksekliğindedir. Geist'in Latin ve Latin-ext dosyaları build'e dahil edilir; lisansı `public/fonts/GEIST-OFL.txt` içindedir.
+Dashboard'ın görsel sistemi [Arc Button](https://uiarc.dev/components/button), [tema](https://uiarc.dev/docs/theming) ve [hareket](https://uiarc.dev/docs/motion) referansları ölçülerek uyarlanmıştır. Başlıklarda yerel Geist Variable, gövdede mevcut Inter kullanılır: sayfa başlığı masaüstünde 40/44 px, mobilde 30/33 px; düğmeler 14 px yazı, en az 44 px yükseklik ve 20 px squircle köşelere sahiptir. Sidebar gezinme satırları 32 px yüksekliğindedir. Geist'in Latin ve Latin-ext dosyaları build'e dahil edilir; lisansı `apps/web/public/fonts/GEIST-OFL.txt` içindedir.
 
-`src/dashboard.css`, yalnızca `.merchant-shell > .merchant-layout` bulunan yönetim ekranlarının stil sahibidir. Nötr açık/koyu renkler, ölçüler ve HeroUI portal eşlemeleri burada tutulur; auth, ilk kurulum ve bağımsız checkout temel stilleri `src/style.css` içinde kalır. Ödeme ayarlarındaki gömülü checkout dashboard renklerini ve kontrollerini kullanır; kendi başlık, iç boşluk ve ödeme iframe ölçülerini korur. Mağaza seçimi üst bardadır; tek sayfa başlığı ve genel bakışın metrik/kurulum/sipariş bölümleri mevcut işlemleri değiştirmeden içerik hiyerarşisini ayırır. Mobil üst bar sabitlenmez; odak ve azaltılmış hareket desteği portal menülerinde de korunur.
+`apps/web/src/dashboard.css`, yalnızca `.merchant-shell > .merchant-layout` bulunan yönetim ekranlarının stil sahibidir. Nötr açık/koyu renkler, ölçüler ve HeroUI portal eşlemeleri burada tutulur; auth, ilk kurulum ve bağımsız checkout temel stilleri `apps/web/src/style.css` içinde kalır. Ödeme ayarlarındaki gömülü checkout dashboard renklerini ve kontrollerini kullanır; kendi başlık, iç boşluk ve ödeme iframe ölçülerini korur. Mağaza seçimi üst bardadır; tek sayfa başlığı ve genel bakışın metrik/kurulum/sipariş bölümleri mevcut işlemleri değiştirmeden içerik hiyerarşisini ayırır. Mobil üst bar sabitlenmez; odak ve azaltılmış hareket desteği portal menülerinde de korunur.
 
 Current implementation status, verified evidence, and the remaining staging/provider acceptance steps are recorded in the English [AI handoff report](docs/ai-handoff.md).
 
@@ -32,6 +32,26 @@ bun run memo recall "karar|sonuç"
 Araç `.optmem/memo` içinde upstream `1fb164cf39028047781f72ac3bb1e5a691c1dcb0` sürümüne sabitlenmiştir. `.optmem/run.py`, hafızayı her zaman bu checkout'un `.optmem/memory/` dizinine yönlendirir; dışarıdaki `MEMORY_DIR` değerini kullanmaz. Güncelleme için yeni upstream sürümünü inceleyip yalnızca araç dosyasını değiştirin; hafıza dizinini değiştirmeyin.
 
 Hafıza Git dışında kalır, clone ile taşınmaz ve şifrelenmez. API anahtarı, parola, token veya müşteri bilgisi kaydetmeyin. Yedek alırken tüm ajan yazımlarını durdurup `.optmem/memory/` dizininin tamamını kopyalayın.
+
+## Workspace sahipliği ve komutlar
+
+Beş workspace vardır:
+
+| Sahip | Sorumluluk |
+| --- | --- |
+| `apps/web` / `@sepetkit/web` | Dashboard, auth ve checkout tarayıcı arayüzü; `apps/web/vite.config.ts` ve `apps/web/public/` |
+| `apps/api` / `@sepetkit/api` | Worker HTTP sınırı, auth, katalog, ödeme, e-posta ve D1 schema |
+| `packages/contracts` / `@sepetkit/contracts` | Sunucu ve tarayıcı arasında nötr DTO, protokol, tarih ve sepet görünümü kaynakları |
+| `packages/embed` / `@sepetkit/embed` | Merchant embed betiği ve sepet renderer |
+| `packages/integration` / `@sepetkit/integration` | Yerel demo host'u, native kabul araçları, workspace kontrolü ve asset birleştirme |
+
+Root aynı-origin tek Worker deployment'ını, D1 kimliklerini, `drizzle/` migration geçmişini ve altyapı yapılandırmasını korur. Ayrı API ve web deployment'ları yoktur. Paketler yalnızca manifest'te tek tek belirtilen kaynak export'larını paylaşır; wildcard, barrel veya library `dist` export'u yoktur. API'nin dört `tooling/*` export'u tarayıcıda kapalı, Node için açıktır; web ve integration kaynak export etmez.
+
+`bun install --frozen-lockfile`, Bun 1.4.2 ve `bunfig.toml` içindeki isolated linker ile mevcut lockfile'ı kullanır. Isolated kurulum bir güvenlik sınırı değildir. `bun run workspace:check`, workspace manifest'lerini, sonlu export'ları, doğrudan bağımlılık sahipliğini ve runtime/type-only import yönlerini denetler. `bun run typecheck` önce bu kontrolü çalıştırır; tüm workspace testleri için `bun run test` kullanın.
+
+`bun run build`, web çıktısını `apps/web/dist/`, embed çıktısını `packages/embed/dist/` içinde üretir ve yalnızca root assembler ile `dist/` altında birleştirir. `/embed.js?v=2`, `/cart-appearance.js?v=2`, `/cart-view.js?v=2` ve `/fonts/*` adresleri değişmez. Source-only bağımlılıklar `topo` görevleriyle transitif olarak cache anahtarlarına dahil edilir.
+
+Turbo strict environment kullanır; yerel cache `.turbo/cache` içindedir ve remote cache kapalıdır. Build görevleri yalnızca `NODE_ENV`, testler yalnızca `TZ` environment girdisini bildirir; framework inference kapalıdır. Secret'lar, D1, anahtarlar ve receipt state'i cache girdisi veya çıktısı değildir. Native Worker dry run/kabul ve demo bundle/kabul görevleri cache kullanmaz. Gerçek dev host'u Turbo dışında başlar ve `LOCAL_DEMO_PORT` değerini korur; manuel state, migration ve altyapı komutları da cache dışındadır.
 
 ## Yerel geliştirme
 
@@ -121,7 +141,7 @@ Ziyaretçi sepeti merchant/origin kapsamlı yerel kayıtta yalnızca ürün kiml
 
 Sepet görünümü typed theme/accent/radius/position/launcher-label ayarlarıdır; HTML/CSS/JS enjeksiyonu kabul edilmez. **Sepeti düzenle** aracı, gerçek mağaza sayfasındaki özel taslak sepetini anında günceller. Bu önizleme ödeme almaz. Görünüm ürün taslağından ayrı CAS sınırı kullanır. **Görünümü kaydet**, ürünleri veya eşlemeleri yayınlamadan görünümü kaydeder; ziyaretçiler sonraki sayfa yüklemesinde görür. Çakışma veya belirsiz kayıt sonucu yerel girdileri korur; yeniden kaydetmeden önce görünümü açıkça yükleyin. Dar ekranlarda sepet açıldığında araç paneli daralır; araç açıldığında sepet kapanır. Sepetteki ürünler korunur.
 
-Manuel moda ait ayrı website örneği: `http://127.0.0.1:8790/`, ardından `bun run scripts/demo-merchant.ts <merchant-id> <installation-token>`. Ürünler kataloğa otomatik aktarılmaz. Varsayılan `bun run dev` demosu bu ek komutu gerektirmez.
+Manuel moda ait ayrı website örneği: `http://127.0.0.1:8790/`, ardından `bun run packages/integration/src/demo-merchant.ts <merchant-id> <installation-token>`. Ürünler kataloğa otomatik aktarılmaz. Varsayılan `bun run dev` demosu bu ek komutu gerektirmez.
 
 ## Checkout ve ödemeler
 
@@ -159,12 +179,12 @@ Worker safe error code ve request correlation ID verir; loglara raw body, e-post
 
 ## Migration ve deployment
 
-Schema `src/db/schema.ts`, migration SQL ve bağlı snapshot'lar `drizzle/` altındadır. `0007` normalized katalog/membership, `0008` commerce immutable trigger/outbox, `0009` unique verification issuance, `0010` privacy-minimized delivery metadata, `0011` merchant-time retry index, `0012` süreli OTP/rate-limit temizlik index'lerini ekler. `0013`, mevcut mağazaları koruyarak saat dilimi, hukuki bağlantı ve son script sürümü alanlarını ekler. Cron business identity/store/order verilerine dokunmadan batch başına en fazla 500 expired verification ve 500 eski temporary rate-limit kaydını temizler. `0009` yalnızca duplicate temporary verification namespace'lerini temizler.
+Schema `apps/api/src/db/schema.ts`, migration SQL ve bağlı snapshot'lar `drizzle/` altındadır. `0007` normalized katalog/membership, `0008` commerce immutable trigger/outbox, `0009` unique verification issuance, `0010` privacy-minimized delivery metadata, `0011` merchant-time retry index, `0012` süreli OTP/rate-limit temizlik index'lerini ekler. `0013`, mevcut mağazaları koruyarak saat dilimi, hukuki bağlantı ve son script sürümü alanlarını ekler. Cron business identity/store/order verilerine dokunmadan batch başına en fazla 500 expired verification ve 500 eski temporary rate-limit kaydını temizler. `0009` yalnızca duplicate temporary verification namespace'lerini temizler.
 
 ```sh
 bun run db:generate
 bun run typecheck
-bun test
+bun run test
 bun run build
 ```
 
@@ -193,8 +213,8 @@ Birleşik site editörü kullanıcı onayıyla mevcut Worker'a yayınlandı; gü
 Yerel Worker çalışırken:
 
 ```sh
-bun run scripts/check-editor.ts
-bun run scripts/check-cart-appearance.ts
+bun run check:editor
+bun run check:cart-appearance
 ```
 
 Bunlar gerçek Wrangler/D1 signed oturumlarla tenant/session/CAS/draft-live/origin/logout/config cache davranışını çalıştırır. Rastgele test kullanıcıları oluşturur; secret veya parola yazdırmaz.
@@ -202,8 +222,9 @@ Bunlar gerçek Wrangler/D1 signed oturumlarla tenant/session/CAS/draft-live/orig
 Node 24 ve derlenmiş native Worker kabulü:
 
 ```sh
-bunx wrangler deploy --dry-run --config wrangler.dev.jsonc --outdir .wrangler/smoke
-node scripts/check-worker.ts .wrangler/smoke/worker.js
+bun run check:worker
+# Tarayıcı fixture'ı için, aynı dry-run bundle ile:
+node --import tsx packages/integration/src/check-worker.ts .wrangler/smoke/worker.js --serve
 ```
 
 `--dry-run` deployment değildir. Kabul script'i canlı muhasebe/callback/fulfillment davranışını yalnızca izole HTTPS, `production` + açık opt-in ve sahte credential fixture'larıyla çalıştırır; ardından local/staging ve eksik/geçersiz opt-in matrisinde canlı engelini, eski token/replay/retry yollarını ve iki mağazanın ayrı test imzalarını doğrular. Yalnızca resmi Resend ve PayTR get-token ağ sınırları simüle edilir; beklenmeyen dış trafik reddedilir. Gerçek Worker/D1/WebCrypto/callback/cron/outbox state'leri, bağımsız Node HMAC üretimi, races, rollback ve immutable-data sınırları çalışır. Yerel secret dosyaları bu fixture'a aktarılmaz.
@@ -213,7 +234,7 @@ node scripts/check-worker.ts .wrangler/smoke/worker.js
 Tarayıcıda gerçek mapping-only entegrasyon için dashboard'dan mağaza ID'sini ve public `data-sepet-token` değerini alın:
 
 ```sh
-bun run scripts/demo-merchant.ts <merchant-id> <data-sepet-token> http://127.0.0.1:8788
+bun run packages/integration/src/demo-merchant.ts <merchant-id> <data-sepet-token> http://127.0.0.1:8788
 ```
 
 Demo `8790` üzerinde mevcut iki merchant düğmesi sunar; son argüman yalnızca loopback HTTP platform origin'idir, varsayılan `8787`dir. `--serve` fixture loopback merchant kurulumunu açar; normal native kabul bunu açmaz. Embed, WebCrypto ve `Promise.withResolvers` destekleyen güncel tarayıcı gerektirir; merchant düğmelerine stil veya yeni ürün düğmesi eklemez.

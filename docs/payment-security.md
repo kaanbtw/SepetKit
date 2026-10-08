@@ -2,13 +2,13 @@
 
 ## Authoritative admission
 
-`src/commerce.ts` validates merchant installation, live site/publication revision, checkout readiness and guest fields before admitting an order. Product IDs/quantities are inputs; names, prices and currency come from the live D1 catalog. Orders and items are immutable snapshots. Client totals, browser return URLs and postMessage payloads never settle payments.
+`apps/api/src/commerce.ts` validates merchant installation, live site/publication revision, checkout readiness and guest fields before admitting an order. Product IDs/quantities are inputs; names, prices and currency come from the live D1 catalog. Orders and items are immutable snapshots. Client totals, browser return URLs and postMessage payloads never settle payments.
 
 PayTR initiation limits apply before insertion: name60, address400, phone20, ASCII email100. Definitive admission validation rejection permits correction; ambiguous network failure reuses the frozen body/idempotency key instead of creating another order.
 
 ## Development-only payment policy
 
-`src/payment-policy.ts` permits live initiation only when `APP_ENV` is exactly `production` and `ALLOW_LIVE_PAYMENTS` is exactly `1`. Local/staging, missing or malformed opt-in fail closed. The current authorized configuration is local with opt-in disabled.
+`apps/api/src/payment-policy.ts` permits live initiation only when `APP_ENV` is exactly `production` and `ALLOW_LIVE_PAYMENTS` is exactly `1`. Local/staging, missing or malformed opt-in fail closed. The current authorized configuration is local with opt-in disabled.
 
 Restricted live-settings writes fail before encryption, credentials, settings or audit mutations. Public readiness disables checkout for saved-live merchants without changing the saved preference or the credential-configured `providerReady` fact. Owners must explicitly save test mode; authenticated owner tests always create test orders.
 
@@ -18,7 +18,7 @@ PayTR credentials remain separate encrypted records for each merchant. No platfo
 
 ## Credential encryption and rotation
 
-`src/paytr.ts` uses native Worker WebCrypto AES-GCM with random12-byte IVs. AAD binds store ID and master-key version; moved/tampered envelopes fail decryption. `PAYMENT_CREDENTIALS_ENCRYPTION_KEY` is base64-encoded32 random bytes, stored as a Worker secret, not in D1 or the dashboard.
+`apps/api/src/paytr.ts` uses native Worker WebCrypto AES-GCM with random12-byte IVs. AAD binds store ID and master-key version; moved/tampered envelopes fail decryption. `PAYMENT_CREDENTIALS_ENCRYPTION_KEY` is base64-encoded32 random bytes, stored as a Worker secret, not in D1 or the dashboard.
 
 Each attempt pins its encrypted merchant credential version. Replacing current credentials leaves existing attempts bound to the original version. Buyer capabilities also pin an access-key version.
 
@@ -58,7 +58,7 @@ Worker logs contain safe event/request IDs, not credentials, cookies, customer d
 
 ## Verification and deployment limits
 
-`bun test` covers crypto tampering, Unicode basket encoding, field/amount/mode boundaries, immutable data and concurrency. `node scripts/check-worker.ts .wrangler/smoke/worker.js` executes the compiled Worker/D1 and native scheduled outbox with only official provider network boundaries simulated. Node independently generates callback/webhook HMACs; fixtures enforce official form limits and provider idempotency bodies.
+`bun run test` covers crypto tampering, Unicode basket encoding, field/amount/mode boundaries, immutable data and concurrency. `bun run check:worker` builds and executes the compiled Worker/D1 and native scheduled outbox with only official provider network boundaries simulated. Node independently generates callback/webhook HMACs; fixtures enforce official form limits and provider idempotency bodies.
 
 Neither these tests nor a dry-run proves genuine PayTR merchant activation, live iframe/3DS, internet callback delivery or Resend DNS/inbox acceptance. Run credentialed staging acceptance and backup/restore validation before an explicitly approved deploy. The current work performs no deployment.
 

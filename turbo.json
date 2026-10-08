@@ -1,0 +1,30 @@
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "cacheDir": ".turbo/cache",
+  "envMode": "strict",
+  "agentGuidance": false,
+  "remoteCache": { "enabled": false },
+  "globalDependencies": ["tsconfig.base.json", "bunfig.toml"],
+  "tasks": {
+    "topo": { "dependsOn": ["^topo"], "inputs": ["$TURBO_DEFAULT$"], "outputs": [] },
+    "typecheck": { "dependsOn": ["topo"], "inputs": ["$TURBO_DEFAULT$"], "outputs": [] },
+    "test": { "dependsOn": ["topo"], "inputs": ["$TURBO_DEFAULT$"], "outputs": [], "env": ["TZ"] },
+    "@sepetkit/api#test": {
+      "dependsOn": ["topo"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/drizzle/*.sql"],
+      "outputs": [],
+      "env": ["TZ"]
+    },
+    "build": { "dependsOn": ["topo"], "inputs": ["$TURBO_DEFAULT$"], "outputs": ["dist/**"], "env": ["NODE_ENV"] },
+    "//#typecheck:root": { "inputs": ["tsconfig.json", "alchemy.run.ts", "drizzle.config.ts"], "outputs": [] },
+    "//#build:assets": {
+      "dependsOn": ["@sepetkit/web#build", "@sepetkit/embed#build"],
+      "inputs": ["packages/integration/src/assemble-assets.ts", "packages/integration/src/repository-paths.ts"],
+      "outputs": ["dist/**"]
+    },
+    "//#bundle:local": { "dependsOn": ["//#build:assets"], "cache": false, "outputs": [] },
+    "//#bundle:native": { "dependsOn": ["//#build:assets"], "cache": false, "outputs": [] },
+    "//#acceptance:development": { "dependsOn": ["//#bundle:local"], "cache": false, "outputs": [] },
+    "//#acceptance:native": { "dependsOn": ["//#bundle:native"], "cache": false, "outputs": [] }
+  }
+}

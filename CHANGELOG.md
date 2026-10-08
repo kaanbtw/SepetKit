@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Move source into five Bun workspaces: web UI, Worker API, neutral contracts, merchant embed, and integration tooling. Keep one same-origin Worker, existing D1/resource identities, root migrations, stable asset URLs, and product behavior. Use finite source-only exports and `workspace:check` for runtime and type-only dependency boundaries.
+- Add Turborepo with separate web/embed outputs and root-only asset assembly, transitive source hashing, strict environment inputs, local cache, and disabled remote cache. Use isolated frozen Bun installs; leave native/demo acceptance, dev hosts, migrations, and infrastructure uncached. Real PayTR/Resend acceptance remains separate; this migration performs no deployment.
+
 - Replace the sidebar profile and separate theme/logout buttons with an adapted Arc User Menu at the top-right of the workspace bar. Show only the session avatar in the trigger, falling back to initials when unavailable; keep name and email in the menu header. Preserve account settings, persisted light/dark theme selection, the protected sign-out flow, keyboard navigation, reduced motion, and the mobile bottom sheet. Remount the positioned surface across desktop/mobile transitions to discard stale placement styles.
 - Apply four-corner squircle styling across app surfaces through a shared Tailwind arbitrary-property rule, including tables, cards, portals, and pseudo-elements. Extend it to the isolated editor and cart Shadow DOM without restyling merchant buttons or changing configured radii; keep the decorative settings hook bend round.
 - Set app button and form-field radii to 20px and apply native squircle corners, including dashboard navigation, selects, and modal close controls. Retain rounded 20px corners in browsers without `corner-shape` support; preserve focus outlines and 32px navigation rows.

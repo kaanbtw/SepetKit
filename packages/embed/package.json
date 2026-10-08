@@ -1,0 +1,19 @@
+{
+  "name": "@sepetkit/embed",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./cart-view": { "types": "./src/cart-view.d.ts", "default": "./src/cart-view.js" }
+  },
+  "scripts": {
+    "build": "bun --no-env-file build.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.tools.json",
+    "test": "bun --no-env-file test"
+  },
+  "dependencies": { "@sepetkit/contracts": "workspace:*" },
+  "devDependencies": {
+    "@types/bun": "^1.4.2",
+    "typescript": "^7.0.2"
+  }
+}

@@ -1,6 +1,6 @@
 # SepetKit status and AI handoff
 
-Updated: 2026-10-06. This is a verification snapshot, not a production-readiness certificate.
+Updated: 2026-10-08. This is a verification snapshot, not a production-readiness certificate.
 
 ## Current status
 
@@ -30,13 +30,37 @@ Deployment acceptance passed typecheck, 99 tests, build, and Wrangler dry run be
 
 Local development now defaults to an isolated Node/tsx loopback host, outside the production Worker import graph. `bun run dev` provides a genuine automatic demo session, persistent ready store, current embed, local automatic approvals, simulated signed payment settlement and simulated inbox. It does not read `.dev.vars` or call real payment/email providers. `.wrangler/local-demo/` is separate from manual Wrangler state; `bun run dev:strict` retains normal OTP and manual approvals.
 
-Local-demo acceptance passed typecheck, 101 tests (533 assertions), and `scripts/check-development.ts`: exact host/origin/capability denial, normal owner authorization, verified publication, test-only checkout, nonce denial, signed settlement, simulated receipts, and profile/store/pending-token persistence across host restart. The same compiled normal Worker rejected demo routes even with local flags.
+Local-demo acceptance passed typecheck, 101 tests (533 assertions), and `packages/integration/src/check-development.ts`: exact host/origin/capability denial, normal owner authorization, verified publication, test-only checkout, nonce denial, signed settlement, simulated receipts, and profile/store/pending-token persistence across host restart. The same compiled normal Worker rejected demo routes even with local flags.
 
 Actual Chromium acceptance exercised automatic login, archive approval, dirty-discard popup launch with a retained opener, automatic publication (live revision 4 → 5), logout persistence after reload, explicit demo login, paid checkout/cart clearing, declined checkout/cart retention, and successful retry. Browser proof caught two issues corrected before release: `no-referrer` made native form POST use `Origin: null`, and automatic top navigation lost the original cart handshake. Local HTML now uses same-origin referrers, while exact origin/nonce checks remain; simulator completion stays inside the iframe so ordinary checkout polling verifies payment and reconciles the cart.
 
 Latest deployment acceptance: frontend build, release dry run, normal compiled Worker OTP/payment/commerce/mail-delivery acceptance, and the local-demo checks passed before deploying with `--keep-vars`. Existing Worker/D1 identities, Alchemy tags and production/0 payment policy were retained; no migration or secret upload was performed. The live login page rendered without browser errors or a demo notice; session was null, unauthenticated merchant access returned 401, and runtime/session/payment-frame/legacy-seed demo API routes returned 404. Entry HTML, actual app module, CSS, theme, checkout module, embed and cart renderer matched the verified build by SHA-256. No live OTP, authenticated merchant mutation, real payment or customer email was exercised.
 
 Read [README](../README.md), [payment security](payment-security.md), [changelog](../CHANGELOG.md), and [decision/evidence log](../decisions.tsv) before making changes. Follow the repository's supplied agent instructions as well.
+
+## Monorepo ownership and verification scope
+
+The migration keeps one same-origin Worker deployment and existing Worker/D1 identities. Root retains `drizzle/`, infrastructure configuration, ignored local state, and deployment authority. This migration performs no deployment and makes no real PayTR or Resend calls.
+
+The five owners are `apps/web` for browser UI, Vite configuration and public fonts; `apps/api` for the Worker and D1-backed server; `packages/contracts` for neutral DTO/protocol sources; `packages/embed` for the merchant script and cart renderer; and `packages/integration` for Node tools, local development, acceptance, workspace checking, and asset assembly.
+
+Shared packages expose only finite manifest-listed source entry points, with no wildcard or barrel exports and no library build artifacts. API exposes only four Node-only `tooling/*` entries with `browser: null`; web and integration have no source exports. `bun run workspace:check` checks manifests, exports, declared direct dependencies, runtime and type-only import edges, package direction, and cycles. Root `typecheck` runs this gate before compiler checks.
+
+Use Bun 1.4.2 and `bun install --frozen-lockfile`; `bunfig.toml` selects isolated linking. This layout does not itself enforce a security boundary. Root commands are `bun run typecheck`, `bun run test`, `bun run build`, `bun run check:worker`, and `bun run dev:check`.
+
+Web builds to `apps/web/dist/`, embed builds to `packages/embed/dist/`, and the root assembler alone owns `dist/`. Stable embed/cart/font HTTP paths remain unchanged. Turbo `topo` tasks hash transitive source-only dependencies, including declaration changes. Typechecks and tests declare no artifact outputs. Turbo uses strict environment mode, `.turbo/cache`, and disabled remote cache. Build inputs declare only `NODE_ENV`, tests declare only `TZ`, and root wrappers disable framework inference. No secret environment inputs or global passthrough are configured.
+
+Worker dry runs and native/demo acceptance are uncached. The actual local dev host starts outside Turbo so `LOCAL_DEMO_PORT` is retained. Manual state, migrations, and infrastructure commands also remain outside cached tasks; D1, keys and simulated receipts are not cache outputs.
+
+Final migration acceptance passed a fresh frozen isolated install, the workspace gate, all compiler checks, all 101 tests with 533 assertions, asset build, and compiled native Worker acceptance. The final Vite filesystem policy also passed native demo acceptance with existing-file checks for direct API source, its real workspace symlink, integration source, and the example Worker variables file.
+
+Warm cache hits and byte-identical restoration passed for web, embed, and root outputs. Web CSS and embed source invalidated only their own producer plus assembly. Neutral JavaScript and declarations invalidated both consumers and assembly. API-only source preserved asset cache hits. Synthetic environment changes did not enter public-prefix inputs or change task hashes. Duplicate assets, escaping symlinks, and missing required assets failed before changing existing root output.
+
+Ten negative boundary scenarios rejected type-only relative escapes, private reexports, dynamic and computed imports, host imports, neutral external dependencies, paired JavaScript and declaration violations, dependency cycles, and unconditional API exports. Scoped independent security and comment audits found no actionable findings. The separate import-gate reviewer did not produce a verdict; parent source inspection and executable negative cases provide that evidence instead.
+
+Actual Chromium checks passed dashboard rendering, account navigation, theme switching, fonts and stable SDK asset responses, persisted cart quantity, declined payment with cart retention, successful retry, signed payment confirmation, and paid-cart clearing. A separate browser process verified UI logout and reload without shared-profile cookie interference. Private source, its existing alias, encoded traversal, and the owned ignored fixture returned 403; neutral source returned JavaScript with 200. A temporary stylesheet edit reached the browser through same-port HMR without replacing the document and was then removed.
+
+Earlier product and release evidence below remains historical. This migration performs no deployment, real payment, customer email, or manual-state mutation. Real PayTR iframe/3DS and Resend DNS/inbox/webhook acceptance remains separate.
 
 ## Product boundaries to preserve
 
@@ -61,26 +85,26 @@ Read [README](../README.md), [payment security](payment-security.md), [changelog
 
 | Area | Entry points |
 | --- | --- |
-| HTTP and security boundary | `src/worker.ts` |
-| Authentication/account | `src/auth.ts`, `src/account.ts`, `src/account-page.tsx`, `src/auth-page.tsx` |
-| Tenant/catalog/publication | `src/merchants.ts`, `src/catalog.ts`, `src/contracts.ts` |
-| Checkout/orders/payments | `src/commerce.ts`, `src/commerce-contracts.ts`, `src/payment-provider.ts`, `src/payment-policy.ts` |
-| Credentials/callback trust | `src/payment-provider.ts`, `docs/payment-security.md` |
-| Email/outbox/delivery | `src/mailer.ts`, `src/outbox.ts`, `src/email-delivery.ts` |
-| Merchant integration/cart | `public/embed.js`, `src/cart-view.js`, `src/cart-appearance.js` |
-| Browser checkout protocol | `src/ui/checkout-handoff.ts`, `src/checkout-page.tsx` |
-| Dashboard | `src/main.tsx`, `src/product-catalog.tsx`, `src/settings-page.tsx`, `src/payment-page.tsx`, `src/orders-page.tsx` |
-| Timezone boundaries | `src/date-time.ts` |
-| Database/infrastructure | `src/db/schema.ts`, `drizzle/`, `alchemy.run.ts`, `wrangler.dev.jsonc` |
-| Local-only demo host/bootstrap/providers | `scripts/dev.ts`, `scripts/development-bootstrap.ts`, `scripts/development-providers.ts` |
-| Local browser capability/acceptance | `src/development.ts`, `src/development.test.ts`, `scripts/check-development.ts` |
+| HTTP and security boundary | `apps/api/src/worker.ts` |
+| Authentication/account | `apps/api/src/auth.ts`, `apps/api/src/account.ts`, `apps/web/src/account-page.tsx`, `apps/web/src/auth-page.tsx` |
+| Tenant/catalog/publication | `apps/api/src/merchants.ts`, `apps/api/src/catalog.ts`, `apps/api/src/contracts.ts`, `packages/contracts/src/catalog.ts` |
+| Checkout/orders/payments | `apps/api/src/commerce.ts`, `packages/contracts/src/commerce-contracts.ts`, `apps/api/src/payment-provider.ts`, `apps/api/src/payment-policy.ts` |
+| Credentials/callback trust | `apps/api/src/payment-provider.ts`, `docs/payment-security.md` |
+| Email/outbox/delivery | `apps/api/src/mailer.ts`, `apps/api/src/outbox.ts`, `apps/api/src/email-delivery.ts` |
+| Merchant integration/cart | `packages/embed/src/embed.js`, `packages/embed/src/cart-view.js`, `packages/contracts/src/cart-appearance.js` |
+| Browser checkout protocol | `apps/web/src/ui/checkout-handoff.ts`, `apps/web/src/checkout-page.tsx` |
+| Dashboard | `apps/web/src/main.tsx`, `apps/web/src/product-catalog.tsx`, `apps/web/src/settings-page.tsx`, `apps/web/src/payment-page.tsx`, `apps/web/src/orders-page.tsx` |
+| Timezone boundaries | `packages/contracts/src/date-time.ts` |
+| Database/infrastructure | `apps/api/src/db/schema.ts`, `drizzle/`, `alchemy.run.ts`, `wrangler.dev.jsonc` |
+| Local-only demo host/bootstrap/providers | `packages/integration/src/dev.ts`, `packages/integration/src/development-bootstrap.ts`, `packages/integration/src/development-providers.ts` |
+| Local browser capability/acceptance | `apps/web/src/development.ts`, `apps/web/src/development.test.ts`, `packages/integration/src/check-development.ts` |
 
 ## Verified evidence and limits
 
-Current development-policy verification, with earlier product acceptance distinguished below:
+Historical development-policy verification, with earlier product acceptance distinguished below:
 
 - `bun run typecheck`: passed.
-- `bun test`: 98 tests, 502 assertions, zero failures across 11 files.
+- Historical pre-migration `bun test`: 98 tests, 502 assertions, zero failures across 11 files.
 - `bun run build`: passed.
 - Wrangler dry-run and native compiled Worker/D1 acceptance: passed with 20 intercepted PayTR calls, 7 receipt calls and 11 intercepted Resend calls for 9 distinct messages. Coverage includes OTP admission/rotation, tenant/buyer isolation, exact CORS, immutable snapshots, credential/master-key rotation, callback races/mode/amount guards, retry bounds, scheduled outbox and authenticated email events. The additional local/staging/missing/malformed-opt-in matrix rejects live writes without row mutations and blocks old-live replay/retry/token release. Two merchants retain distinct encrypted pinned credentials and emit independently verified test-mode signatures.
 - Configured `bun run dev` started at `127.0.0.1:8787`; home and unauthenticated session GET both returned 200. No real OTP, email or payment request was sent.
@@ -130,17 +154,16 @@ The authorized sending-only Resend key is configured in ignored `.dev.vars`; exi
 ```sh
 bun install --frozen-lockfile
 bun run typecheck
-bun test
+bun run test
 bun run build
-bunx wrangler deploy --dry-run --config wrangler.dev.jsonc --outdir .wrangler/smoke
-node scripts/check-worker.ts .wrangler/smoke/worker.js
+bun run check:worker
 ```
 
 The native harness requires Node 24. The dry-run does not deploy. `bun run dev:check` builds and exercises the isolated local demo, including restart persistence, without real provider calls or modifying user data. For the older editor/appearance fixtures, start `bun run dev:strict` with private local configuration, then run:
 
 ```sh
-bun run scripts/check-editor.ts
-bun run scripts/check-cart-appearance.ts
+bun run check:editor
+bun run check:cart-appearance
 ```
 
-For default browser acceptance, run `bun run dev`; use `/dev/store` and `/dev/inbox`. Its generated keys and D1 persist under `.wrangler/local-demo/`; restart after rebuilding assets. The README's `--serve` fixture and separate demo-merchant command remain available for manual acceptance; that fixture's D1 is ephemeral. Wait for SDK readiness and completed modal animations rather than assuming navigation/click completion means the surface is settled. Browser automation's controlled-input/date `fill` helper produced incorrect values during prior acceptance; native keyboard/input events were used instead, and actual saved/rendered state was checked.
+For default browser acceptance, run `bun run dev`; use `/dev/store` and `/dev/inbox`. Its generated keys and D1 persist under `.wrangler/local-demo/`. Vite middleware provides UI HMR and React Fast Refresh on the same port; restart the host after Worker or host-tool changes. The README's `--serve` fixture and separate demo-merchant command remain available for manual acceptance; that fixture's D1 is ephemeral. Wait for SDK readiness and completed modal animations rather than assuming navigation/click completion means the surface is settled. Browser automation's controlled-input/date `fill` helper produced incorrect values during prior acceptance; native keyboard/input events were used instead, and actual saved/rendered state was checked.

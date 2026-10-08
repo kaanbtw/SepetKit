@@ -1,0 +1,28 @@
+{
+  "name": "@sepetkit/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./tooling/auth": { "browser": null, "node": "./src/auth.ts" },
+    "./tooling/token": { "browser": null, "node": "./src/token.ts" },
+    "./tooling/mailer": { "browser": null, "node": "./src/mailer.ts" },
+    "./tooling/paytr": { "browser": null, "node": "./src/paytr.ts" }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
+    "test": "bun --no-env-file test"
+  },
+  "dependencies": {
+    "@sepetkit/contracts": "workspace:*",
+    "@better-auth/drizzle-adapter": "1.7.6",
+    "better-auth": "1.7.6",
+    "drizzle-orm": "0.45.3",
+    "zod": "4.6.5"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20260929.1",
+    "@types/bun": "^1.4.2",
+    "typescript": "^7.0.2"
+  }
+}

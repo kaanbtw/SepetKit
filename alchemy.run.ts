@@ -19,7 +19,7 @@ export default Alchemy.Stack(
     const site = yield* Cloudflare.Website.StaticSite("Website", {
       command: "bun run build",
       outdir: "dist",
-      main: "./src/worker.ts",
+      main: "./apps/api/src/worker.ts",
       compatibility: { date: "2026-09-29", flags: ["nodejs_compat"] },
       crons: ["*/5 * * * *"],
       assets: {

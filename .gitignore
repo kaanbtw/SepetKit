@@ -10,3 +10,4 @@ dist/
 !.env.example
 .optmem/memory/
 __pycache__/
+.turbo/
