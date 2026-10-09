@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { Readable } from "node:stream";
-import { applyDevelopmentMigrations, bootstrapDevelopment, DEMO_USER_ID, issueDevelopmentSession, object, text } from "./development-bootstrap.ts";
+import { applyDevelopmentMigrations, bootstrapDevelopment, DEMO_EMAIL, DEMO_USER_ID, issueDevelopmentSession, object, text } from "./development-bootstrap.ts";
 import { DevelopmentProviders } from "./development-providers.ts";
 import { signToken } from "@sepetkit/api/tooling/token";
 import { escapeHtml } from "@sepetkit/api/tooling/mailer";
@@ -246,7 +246,7 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
     await maintenance();
     timer = setInterval(() => { void maintenance().catch(() => console.error("Local demo scheduled maintenance failed")); }, 5_000);
     const frames = new Map<string, PaymentFrame>();
-    const runtimeContract = Object.freeze({ kind: "local-demo", version: 1, appOrigin: origin, capability, storeUrl: "/dev/store", inboxUrl: "/dev/inbox", autoConfirm: true });
+    const runtimeContract = Object.freeze({ kind: "local-demo", version: 1, appOrigin: origin, capability, demoEmail: DEMO_EMAIL, storeUrl: "/dev/store", inboxUrl: "/dev/inbox", autoConfirm: true });
     serveRequest = async request => {
       try {
         const url = new URL(request.url);
@@ -263,6 +263,11 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
             const content = await request.text();
             if (content.length > 4096) return safeResponse(new Response("Development input too large", { status: 413 }));
             const body = object(JSON.parse(content));
+            if (url.pathname === "/api/dev/demo-code") {
+              if (Object.keys(body).length) return safeResponse(new Response("Demo code does not accept identity input", { status: 400 }));
+              const otp = await localProviders.activeDemoOtp();
+              return safeResponse(otp === null ? new Response("No active demo code", { status: 404 }) : Response.json({ otp }));
+            }
             if (url.pathname === "/api/dev/session") {
               if (Object.keys(body).length) return safeResponse(new Response("Session does not accept identity input", { status: 400 }));
               const response = await issueDevelopmentSession(db, origin, keys.authSecret, new Headers(Object.fromEntries(request.headers)));

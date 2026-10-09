@@ -44,9 +44,11 @@
       .then(async response => {
         if (!response.ok || response.headers.get("content-type")?.split(";", 1)[0]?.trim() !== "application/json") return;
         const value = await response.json();
-        if (keys(value, ["kind", "version", "appOrigin", "capability", "storeUrl", "inboxUrl", "autoConfirm"]) &&
+        if (keys(value, ["kind", "version", "appOrigin", "capability", "demoEmail", "storeUrl", "inboxUrl", "autoConfirm"]) &&
           value.kind === "local-demo" && value.version === 1 && value.appOrigin === location.origin &&
           typeof value.capability === "string" && value.capability.length >= 32 && value.capability.length <= 128 && !/[^A-Za-z0-9_-]/.test(value.capability) &&
+          typeof value.demoEmail === "string" && value.demoEmail.length <= 254 && value.demoEmail === value.demoEmail.trim() && value.demoEmail === value.demoEmail.toLowerCase() &&
+          /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(value.demoEmail) &&
           value.storeUrl === "/dev/store" && value.inboxUrl === "/dev/inbox" && value.autoConfirm === true) localDevelopment = Object.freeze(value);
       })
       .catch(() => {})

@@ -3,13 +3,13 @@ export type LocalDevelopment = Readonly<{
   version: 1;
   appOrigin: string;
   capability: string;
+  demoEmail: string;
   storeUrl: "/dev/store";
   inboxUrl: "/dev/inbox";
   autoConfirm: true;
 }>;
 
 let runtime: LocalDevelopment | null = null;
-const logoutKey = "sepet-local-demo-signed-out";
 
 function loopbackOrigin(origin: string): boolean {
   try {
@@ -21,14 +21,17 @@ function loopbackOrigin(origin: string): boolean {
 
 export function parseLocalDevelopment(input: unknown, appOrigin: string): LocalDevelopment | null {
   if (!loopbackOrigin(appOrigin) || !input || typeof input !== "object" || Array.isArray(input)) return null;
-  const required = ["kind", "version", "appOrigin", "capability", "storeUrl", "inboxUrl", "autoConfirm"];
+  const required = ["kind", "version", "appOrigin", "capability", "demoEmail", "storeUrl", "inboxUrl", "autoConfirm"];
   if (Object.keys(input).length !== required.length || required.some(key => !Object.hasOwn(input, key))) return null;
   if (!("kind" in input) || input.kind !== "local-demo" || !("version" in input) || input.version !== 1 ||
     !("appOrigin" in input) || input.appOrigin !== appOrigin || !("capability" in input) ||
     typeof input.capability !== "string" || input.capability.length < 32 || input.capability.length > 128 || /[^A-Za-z0-9_-]/.test(input.capability) ||
+    !("demoEmail" in input) || typeof input.demoEmail !== "string" || input.demoEmail.length > 254 ||
+    input.demoEmail !== input.demoEmail.trim() || input.demoEmail !== input.demoEmail.toLowerCase() ||
+    !/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(input.demoEmail) ||
     !("storeUrl" in input) || input.storeUrl !== "/dev/store" || !("inboxUrl" in input) || input.inboxUrl !== "/dev/inbox" ||
     !("autoConfirm" in input) || input.autoConfirm !== true) return null;
-  return Object.freeze({ kind: "local-demo", version: 1, appOrigin, capability: input.capability, storeUrl: "/dev/store", inboxUrl: "/dev/inbox", autoConfirm: true });
+  return Object.freeze({ kind: "local-demo", version: 1, appOrigin, capability: input.capability, demoEmail: input.demoEmail, storeUrl: "/dev/store", inboxUrl: "/dev/inbox", autoConfirm: true });
 }
 
 export function localDevelopment(): LocalDevelopment | null { return runtime; }
@@ -45,26 +48,6 @@ export async function initializeDevelopment(): Promise<void> {
     }
   } catch { runtime = null; }
   finally { window.clearTimeout(timeout); }
-}
-
-export function rememberDevelopmentLogout(): void {
-  if (!runtime) return;
-  try { sessionStorage.setItem(logoutKey, "true"); } catch {}
-}
-
-export function shouldStartDevelopmentSession(): boolean {
-  if (!runtime || !["/", "/login", "/register"].includes(location.pathname)) return false;
-  try { return sessionStorage.getItem(logoutKey) !== "true"; } catch { return location.pathname === "/"; }
-}
-
-export async function startDevelopmentSession(): Promise<void> {
-  if (!runtime || !["/", "/login", "/register"].includes(location.pathname)) throw new Error("Demo oturumu yalnızca yerel satış panelinde açılabilir.");
-  const response = await fetch("/api/dev/session", {
-    method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error",
-    headers: { "Content-Type": "application/json", "X-Development-Capability": runtime.capability }, body: "{}",
-  });
-  if (!response.ok) throw new Error("Yerel demo oturumu açılamadı. Yerel sunucuyu kontrol edin ve tekrar deneyin.");
-  try { sessionStorage.removeItem(logoutKey); } catch {}
 }
 
 export async function developmentPaymentFrame(paymentUrl: string, signal: AbortSignal): Promise<string> {

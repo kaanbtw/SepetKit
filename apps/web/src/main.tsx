@@ -14,7 +14,7 @@ import { UserMenu } from "./ui/UserMenu";
 import { Choice, Confirmation, ErrorNotice, Loading, clearDirtyChanges, errorText, hasPendingChanges, storePath, usePendingChanges, useRemote } from "./ui/application";
 import { createEditorRelay, type RelayState } from "./editor-relay";
 import { EditorPage } from "./editor-page";
-import { initializeDevelopment, localDevelopment, rememberDevelopmentLogout, shouldStartDevelopmentSession, startDevelopmentSession } from "./development";
+import { initializeDevelopment, localDevelopment } from "./development";
 import "./style.css";
 import "./dashboard.css";
 
@@ -122,7 +122,7 @@ function Workspace({ username, email, avatarSrc, refreshSession }: { username: s
   }
   async function logout() {
     if (busy.current || pending || hasPendingChanges() || queuedIntent.current?.kind !== 'logout') return; busy.current = true; setLoggingOut(true); setError('');
-    try { const result = await authClient.signOut(); if (result.error) throw new Error('Çıkış yapılamadı. Tekrar deneyin.'); rememberDevelopmentLogout(); clearDirtyChanges(); location.assign('/login'); }
+    try { const result = await authClient.signOut(); if (result.error) throw new Error('Çıkış yapılamadı. Tekrar deneyin.'); clearDirtyChanges(); location.assign('/login'); }
     catch (error) { setError(errorText(error)); } finally { busy.current = false; setLoggingOut(false); }
   }
   function requestLogout() {
@@ -214,7 +214,7 @@ function EmailAttachmentGate({ refreshSession }: { refreshSession: () => unknown
   async function logout() {
     if (busy.current || hasPendingChanges()) return;
     busy.current = true; setLoggingOut(true); setError('');
-    try { const result = await authClient.signOut(); if (result.error) throw new Error('Çıkış yapılamadı. Tekrar deneyin.'); rememberDevelopmentLogout(); clearDirtyChanges(); location.assign('/login'); }
+    try { const result = await authClient.signOut(); if (result.error) throw new Error('Çıkış yapılamadı. Tekrar deneyin.'); clearDirtyChanges(); location.assign('/login'); }
     catch (error) { setError(errorText(error)); } finally { busy.current = false; setLoggingOut(false); }
   }
   return <main className="session-state"><p>Mağazalarınıza devam etmek için mevcut hesabınıza doğrulanmış e-posta bağlayın. Eski hesabınız ve mağazalarınız korunur.</p><fieldset className="contents" disabled={confirmLogout || loggingOut}><Suspense fallback={<Loading />}><AccountPage refreshSession={refreshSession} /></Suspense></fieldset><ErrorNotice message={error} /><Button variant="outline" disabled={loggingOut || hasPending} onClick={() => { if (busy.current || confirmLogout || hasPendingChanges()) return; if (document.documentElement.dataset.unsaved === 'true') { setConfirmLogout(true); return; } void logout(); }}>{loggingOut ? 'Çıkılıyor…' : 'Çıkış yap'}</Button><Confirmation open={confirmLogout} title="Kaydedilmemiş değişikliklerden vazgeçip çıkılsın mı?" onClose={() => { if (!busy.current && !hasPendingChanges()) setConfirmLogout(false); }} onConfirm={() => void logout()} busy={loggingOut || hasPending} confirmLabel="Çıkış yap"><p>Kaydedilmemiş hesap değişiklikleriniz kaybolur. Eski hesabınız ve mağazalarınız korunur.</p><ErrorNotice message={error} /></Confirmation></main>;
@@ -232,31 +232,11 @@ function SessionApp() {
   if (session && account.kind === 'ready' && account.data.user.requiresEmailAttachment) return <EmailAttachmentGate refreshSession={() => { setAccountReload(value => value + 1); return refetch(); }} />;
   return session ? <Workspace key={session.session.id} username={session.user.name} email={session.user.email} avatarSrc={session.user.image ?? null} refreshSession={refetch} /> : <Suspense fallback={<main className="session-state"><Loading /></main>}><AuthScreen page={location.pathname === '/register' ? 'register' : 'login'} refreshSession={refetch} /></Suspense>;
 }
-function DevelopmentNotice({ initialError }: { initialError: string }) {
-  const development = localDevelopment();
-  const [error, setError] = useState(initialError);
-  const [pending, setPending] = useState(false);
-  const busy = useRef(false);
-  if (!development) return null;
-  async function signIn() {
-    if (busy.current) return;
-    busy.current = true; setPending(true); setError('');
-    try { await startDevelopmentSession(); location.assign('/'); }
-    catch (cause) { setError(errorText(cause)); }
-    finally { busy.current = false; setPending(false); }
-  }
-  return <aside className="merchant-panel" aria-label="Yerel geliştirme ortamı"><strong className="ui-test-badge">YEREL DEMO · Gerçek ödeme veya e-posta gönderilmez.</strong><p>Onaylar otomatik geçilir; oturum, kayıt ve ödeme sonucu sunucuda doğrulanır.</p><nav className="merchant-actions" aria-label="Demo bağlantıları"><a href={development.storeUrl} target="_blank" rel="noopener noreferrer">Demo mağaza</a><a href={development.inboxUrl} target="_blank" rel="noopener noreferrer">Demo gelen kutusu</a>{['/', '/login', '/register'].includes(location.pathname) && <Button variant="outline" disabled={pending} onClick={() => void signIn()}>{pending ? 'Demo oturumu açılıyor…' : 'Demo hesaba gir'}</Button>}</nav><ErrorNotice message={error} /></aside>;
-}
-function App({ developmentError }: { developmentError: string }) { return <ApplicationBoundary><DevelopmentNotice initialError={developmentError} /><Suspense fallback={<main className="session-state"><Loading /></main>}>{location.pathname === '/checkout' || location.pathname === '/checkout/result' ? <CheckoutPage /> : developmentError ? null : <SessionApp />}</Suspense></ApplicationBoundary>; }
+function App() { return <ApplicationBoundary><Suspense fallback={<main className="session-state"><Loading /></main>}>{location.pathname === '/checkout' || location.pathname === '/checkout/result' ? <CheckoutPage /> : <SessionApp />}</Suspense></ApplicationBoundary>; }
 const root = document.getElementById('root');
 if (!root) throw new Error('Root element not found');
 async function initializeApplication(root: HTMLElement) {
   await initializeDevelopment();
-  let developmentError = '';
-  if (shouldStartDevelopmentSession()) {
-    try { await startDevelopmentSession(); }
-    catch (cause) { developmentError = errorText(cause); }
-  }
-  createRoot(root).render(<App developmentError={developmentError} />);
+  createRoot(root).render(<App />);
 }
 void initializeApplication(root);

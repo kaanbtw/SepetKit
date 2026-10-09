@@ -3,16 +3,20 @@ import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { request as rawHttpRequest } from "node:http";
+import { createHash } from "node:crypto";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { z } from "zod";
 import { startDevelopmentHost } from "./dev.ts";
 import { repositoryPaths } from "./repository-paths";
+import { applyDevelopmentMigrations, DEMO_EMAIL, DEMO_USER_ID, type DevelopmentDatabase } from "./development-bootstrap.ts";
+import { DevelopmentProviders } from "./development-providers.ts";
 
 const workerPath = process.argv[2] ?? repositoryPaths.demoWorkerPath;
 const stateDirectory = await mkdtemp(join(tmpdir(), "sepet-local-demo-proof-"));
-const runtimeSchema = z.object({ kind: z.literal("local-demo"), version: z.literal(1), appOrigin: z.string(), capability: z.string().min(32), autoConfirm: z.literal(true), storeUrl: z.literal("/dev/store"), inboxUrl: z.literal("/dev/inbox") });
+const runtimeSchema = z.strictObject({ kind: z.literal("local-demo"), version: z.literal(1), appOrigin: z.string(), capability: z.string().min(32), demoEmail: z.literal("melike@sepetkit.com"), autoConfirm: z.literal(true), storeUrl: z.literal("/dev/store"), inboxUrl: z.literal("/dev/inbox") });
 const merchantSchema = z.object({ id: z.string().uuid(), siteRevision: z.number().int(), draftRevision: z.number().int(), liveRevision: z.number().int(), status: z.string(), verifiedAt: z.number().nullable() });
 const storesSchema = z.object({ merchants: z.array(merchantSchema), onboardingCompletedAt: z.number().nullable() });
+const accountSchema = z.object({ user: z.object({ id: z.literal(DEMO_USER_ID), email: z.literal("melike@sepetkit.com"), emailVerified: z.boolean(), name: z.string() }) });
 const checkoutSchema = z.object({ orderPublicId: z.string(), orderAccessToken: z.string(), statusUrl: z.string(), status: z.string(), amountMinor: z.number(), isTest: z.boolean(), paymentUrl: z.string().nullable(), canRetry: z.boolean() });
 type PaymentFrame = Readonly<{ path: string; nonce: string }>;
 let host = await startDevelopmentHost({ port: 0, stateDirectory, workerPath });
@@ -32,6 +36,29 @@ async function signIn(capability: string) {
   cookie = response.headers.getSetCookie().map(value => value.split(";")[0]).join("; ");
   assert(cookie.includes("better-auth.session_token="), "Demo login issues a real Better Auth cookie");
 }
+async function signInWithOtp(development: z.infer<typeof runtimeSchema>) {
+  cookie = "";
+  assert.equal((await request("/api/account")).status, 401, "Reading local runtime never authenticates the browser");
+  const headers = { "X-Development-Capability": development.capability };
+  assert.equal((await request("/api/dev/demo-code", { method: "POST", headers, body: "{}" })).status, 404, "No challenge means no demo OTP");
+  await json("/api/account/otp/request", { method: "POST", body: JSON.stringify({ email: development.demoEmail }) });
+  const delivered = z.strictObject({ otp: z.string().regex(/^\d{6}$/u) }).parse(await json("/api/dev/demo-code", { method: "POST", headers, body: "{}" }));
+  assert((await (await request("/dev/inbox")).text()).includes(development.demoEmail), "Normal OTP request reaches only the simulated mail provider");
+  const verified = await request("/api/account/otp/verify", { method: "POST", body: JSON.stringify({ email: development.demoEmail, otp: delivered.otp }) });
+  assert.equal(verified.status, 200, "Existing demo owner signs in without new-account name onboarding");
+  cookie = verified.headers.getSetCookie().map(value => value.split(";")[0]).join("; ");
+  assert(cookie.includes("better-auth.session_token="), "Normal OTP verification issues a Better Auth session");
+  const session = z.object({ user: z.object({ id: z.literal(DEMO_USER_ID), email: z.literal("melike@sepetkit.com") }) }).parse(await json("/api/auth/get-session"));
+  assert.equal(session.user.id, DEMO_USER_ID);
+  assert.equal((await request("/api/dev/demo-code", { method: "POST", headers, body: "{}" })).status, 404, "Consumed OTP mail is never disclosed");
+  assert.equal((await request("/api/account/otp/verify", { method: "POST", body: JSON.stringify({ email: development.demoEmail, otp: delivered.otp }) })).status, 400, "Consumed demo OTP cannot be replayed");
+}
+
+async function persistedDatabase(action: (db: DevelopmentDatabase) => Promise<void>) {
+  const fixture = new Miniflare({ ...convertV4MiniflareOptions({ modules: true, script: "export default { fetch() { return new Response('Fixture'); } };", compatibilityDate: "2026-09-29", d1Databases: ["DB"], port: 0, host: "127.0.0.1" }), resourcePersistencePath: join(stateDirectory, "resources") });
+  try { await action(await fixture.getD1Database("DB")); }
+  finally { await fixture.dispose(); }
+}
 async function frame(paymentUrl: string, capability: string) {
   const response = z.object({ frameUrl: z.string() }).parse(await json("/api/dev/payment-frame", { method: "POST", headers: { "X-Development-Capability": capability }, body: JSON.stringify({ paymentUrl }) }));
   const url = new URL(response.frameUrl);
@@ -44,6 +71,74 @@ async function frame(paymentUrl: string, capability: string) {
 }
 async function settle(paymentFrame: PaymentFrame, outcome: "success" | "failed") {
   return request(paymentFrame.path, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ nonce: paymentFrame.nonce, outcome }) });
+}
+async function checkActiveDemoOtp() {
+  const directory = await mkdtemp(join(tmpdir(), "sepet-demo-otp-proof-"));
+  const origin = "http://127.0.0.1:8799";
+  const resendKey = "local_dummy_otp_acceptance";
+  let providers: DevelopmentProviders | undefined;
+  const fixture = new Miniflare({ ...convertV4MiniflareOptions({
+    modules: true, scriptPath: workerPath, compatibilityDate: "2026-09-29", compatibilityFlags: ["nodejs_compat"], port: 0, host: "127.0.0.1", d1Databases: ["DB"],
+    bindings: { AUTH_ORIGIN: origin, APP_ENV: "local", BETTER_AUTH_SECRET: "isolated-demo-otp-acceptance-secret-at-least-32", RESEND_API_KEY: resendKey, RESEND_FROM_EMAIL: "demo@sepetkit.example", RESEND_FROM_NAME: "SepetKit Local Demo" },
+    ratelimits: { AUTH_RATE_LIMIT: { namespace_id: "4", simple: { limit: 50, period: 60 } } },
+    outboundService: async request => {
+      if (!providers) throw new Error("OTP fixture provider is not initialized");
+      return providers.handle(request);
+    },
+  }), resourcePersistencePath: directory });
+  try {
+    const db = await fixture.getD1Database("DB");
+    await applyDevelopmentMigrations(db, repositoryPaths.migrationsRoot);
+    providers = new DevelopmentProviders(db, origin, { merchantId: "999999", merchantKey: "local_dummy_otp_key", merchantSalt: "local_dummy_otp_salt" }, resendKey);
+    await providers.initialize();
+    await db.prepare("INSERT INTO user(id,name,email,email_verified,created_at,updated_at) VALUES(?,?,?,1,?,?)").bind(DEMO_USER_ID, "Demo Merchant", DEMO_EMAIL, Date.now(), Date.now()).run();
+    const worker = await fixture.getWorker();
+    assert.equal(await providers.activeDemoOtp(), null, "Absent challenge is not disclosed");
+    const other = await worker.fetch(new URL("/api/account/otp/request", origin).href, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify({ email: "another-owner@example.com" }) });
+    assert.equal(other.status, 200);
+    assert((await providers.inbox()).some(message => message.recipient === "another-owner@example.com"), "Another identity receives its own simulated mail");
+    assert.equal(await providers.activeDemoOtp(), null, "Another identity's active code is never returned");
+    const requested = await worker.fetch(new URL("/api/account/otp/request", origin).href, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify({ email: DEMO_EMAIL }) });
+    assert.equal(requested.status, 200);
+    const otp = await providers.activeDemoOtp();
+    assert(otp && /^\d{6}$/u.test(otp), "Current simulated demo delivery matches the actual challenge");
+    const identifier = `sign-in-otp-${DEMO_EMAIL}`;
+    const issuance = await db.prepare("SELECT id,value,expires_at AS expiresAt FROM verification WHERE identifier=?").bind(identifier).first<{ id: string; value: string; expiresAt: number }>();
+    assert(issuance);
+    const key = `otp:${createHash("sha256").update(issuance.id).digest("base64url")}`;
+    const mail = await db.prepare("SELECT text FROM development_message WHERE idempotency_key=?").bind(key).first<{ text: string }>();
+    assert(mail && mail.text.includes(otp));
+    await db.prepare("UPDATE verification SET expires_at=? WHERE identifier=?").bind(Date.now() - 1, identifier).run();
+    assert.equal(await providers.activeDemoOtp(), null, "Expired challenge cannot disclose retained mail");
+    await db.prepare("UPDATE verification SET expires_at=?,value=? WHERE identifier=?").bind(issuance.expiresAt, `${issuance.value.split(":")[0]}:3`, identifier).run();
+    assert.equal(await providers.activeDemoOtp(), null, "Exhausted challenge cannot disclose retained mail");
+    await db.prepare("UPDATE verification SET value=? WHERE identifier=?").bind(issuance.value, identifier).run();
+    await db.prepare("UPDATE development_message SET recipient=? WHERE idempotency_key=?").bind("another-owner@example.com", key).run();
+    assert.equal(await providers.activeDemoOtp(), null, "Mail for another recipient is not accepted even with the same issuance key");
+    await db.prepare("UPDATE development_message SET recipient=?,text=? WHERE idempotency_key=?").bind(DEMO_EMAIL, mail.text.replace(otp, otp === "000000" ? "111111" : "000000"), key).run();
+    assert.equal(await providers.activeDemoOtp(), null, "Mail code must match the persisted challenge hash");
+    await db.prepare("UPDATE development_message SET text=? WHERE idempotency_key=?").bind(mail.text, key).run();
+    const cooldownKey = `account-send:${createHash("sha256").update(DEMO_EMAIL).digest("base64url")}`;
+    await db.prepare("UPDATE rate_limit SET last_request=? WHERE key=?").bind(Date.now() - 61_000, cooldownKey).run();
+    const rotated = await worker.fetch(new URL("/api/account/otp/request", origin).href, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify({ email: DEMO_EMAIL }) });
+    assert.equal(rotated.status, 200);
+    const current = await db.prepare("SELECT id FROM verification WHERE identifier=?").bind(identifier).first<{ id: string }>();
+    assert(current && current.id !== issuance.id, "Real resend replaces the challenge issuance identity");
+    const currentKey = `otp:${createHash("sha256").update(current.id).digest("base64url")}`;
+    const currentOtp = await providers.activeDemoOtp();
+    assert(currentOtp);
+    await db.prepare("UPDATE development_message SET idempotency_key=? WHERE idempotency_key=?").bind(`otp:${createHash("sha256").update("undelivered-fixture").digest("base64url")}`, currentKey).run();
+    assert.equal(await providers.activeDemoOtp(), null, "Retained stale delivery cannot stand in for the current issuance");
+    await db.prepare("UPDATE development_message SET idempotency_key=? WHERE idempotency_key=?").bind(currentKey, `otp:${createHash("sha256").update("undelivered-fixture").digest("base64url")}`).run();
+    assert.equal(await providers.activeDemoOtp(), currentOtp);
+    const verified = await worker.fetch(new URL("/api/account/otp/verify", origin).href, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify({ email: DEMO_EMAIL, otp: currentOtp }) });
+    assert.equal(verified.status, 200);
+    assert.equal(await providers.activeDemoOtp(), null, "Normal verification consumes the challenge without deleting its simulated mail");
+    assert((await providers.inbox()).some(message => message.text.includes(currentOtp)));
+  } finally {
+    await fixture.dispose();
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 
 try {
@@ -66,8 +161,28 @@ try {
   assert.equal((await request("/api/dev/runtime", { headers: { Origin: "https://remote.example" } })).status, 403);
   const preflight = await request("/api/dev/session", { method: "OPTIONS", headers: { Origin: "https://remote.example", "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "X-Development-Capability" } });
   assert.equal(preflight.headers.get("Access-Control-Allow-Origin"), null);
-  await signIn(development.capability);
-  const account = z.object({ user: z.object({ emailVerified: z.boolean(), name: z.string() }) }).parse(await json("/api/account"));
+  assert.equal((await fetch(new URL("/api/dev/demo-code", host.origin), { method: "POST", headers: { "Content-Type": "application/json", "X-Development-Capability": development.capability }, body: "{}" })).status, 403, "A capability without Origin cannot retrieve demo OTP");
+  const deniedCodeRequests: RequestInit[] = [
+    { body: "{}", headers: {} },
+    { body: "{}", headers: { "X-Development-Capability": "wrong-capability" } },
+    { body: "{}", headers: { Origin: "https://remote.example", "X-Development-Capability": development.capability } },
+    { body: "{}", headers: { "Sec-Fetch-Site": "cross-site", "X-Development-Capability": development.capability } },
+    { body: "{}", headers: { Referer: "https://remote.example/login", "X-Development-Capability": development.capability } },
+    { body: "{}", headers: { "Content-Type": "text/plain", "X-Development-Capability": development.capability } },
+  ];
+  for (const options of deniedCodeRequests) {
+    const response = await request("/api/dev/demo-code", { method: "POST", ...options });
+    assert.equal(response.status, 403, "Demo OTP retrieval retains Origin, site, referer, content-type and capability fences");
+    assert.equal(response.headers.get("Set-Cookie"), null);
+    assert.equal(response.headers.get("Access-Control-Allow-Origin"), null);
+  }
+  for (const body of [{ email: development.demoEmail }, { email: "other@example.com" }, { userId: DEMO_USER_ID }, { arbitrary: true }, [], null]) {
+    assert.equal((await request("/api/dev/demo-code", { method: "POST", headers: { "X-Development-Capability": development.capability }, body: JSON.stringify(body) })).status, 400, "Only an empty object may retrieve the fixed demo identity's code");
+  }
+  assert.equal((await request("/api/dev/demo-code?email=other%40example.com", { method: "POST", headers: { "X-Development-Capability": development.capability }, body: "{}" })).status, 400, "Query parameters cannot choose an OTP identity");
+  assert.equal((await request("/api/dev/demo-code")).status, 404, "Demo code retrieval is POST-only");
+  await signInWithOtp(development);
+  const account = accountSchema.parse(await json("/api/account"));
   assert.equal(account.user.emailVerified, true);
   const stores = storesSchema.parse(await json("/api/merchants"));
   const store = stores.merchants[0];
@@ -99,13 +214,22 @@ try {
   assert.equal(z.object({ user: z.object({ name: z.string() }) }).parse(await json("/api/account")).user.name, renamed, "Saved profile is visible before restart");
   const origin = host.origin;
   await host.dispose();
+  await persistedDatabase(async db => {
+    await db.prepare("UPDATE user SET email=? WHERE id=?").bind("demo.merchant@example.com", DEMO_USER_ID).run();
+    assert.equal((await db.prepare("SELECT name FROM user WHERE id=?").bind(DEMO_USER_ID).first<{ name: string }>())?.name, renamed);
+    assert.equal((await db.prepare("SELECT owner_user_id AS owner FROM merchant WHERE id=?").bind(store.id).first<{ owner: string }>())?.owner, DEMO_USER_ID, "Demo store belongs to the fixed persisted user");
+    const cooldownKey = `account-send:${createHash("sha256").update(DEMO_EMAIL).digest("base64url")}`;
+    await db.prepare("UPDATE rate_limit SET last_request=? WHERE key=?").bind(Date.now() - 61_000, cooldownKey).run();
+  });
   host = await startDevelopmentHost({ port: Number(new URL(origin).port), stateDirectory, workerPath });
   assert.equal(host.origin, origin);
   const restarted = runtimeSchema.parse(await json("/api/dev/runtime"));
   assert.notEqual(restarted.capability, development.capability);
   assert.equal((await request("/api/dev/session", { method: "POST", headers: { "X-Development-Capability": development.capability }, body: "{}" })).status, 403, "Restart revokes runtime capabilities");
   await signIn(restarted.capability);
-  assert.equal(z.object({ user: z.object({ name: z.string() }) }).parse(await json("/api/account")).user.name, renamed, "Bootstrap preserves edited profile");
+  await signInWithOtp(restarted);
+  const restoredAccount = accountSchema.parse(await json("/api/account"));
+  assert.equal(restoredAccount.user.name, renamed, "Bootstrap updates the old demo address without overwriting the edited profile");
   const retained = storesSchema.parse(await json("/api/merchants"));
   assert.deepEqual(retained.merchants, stores.merchants, "Restart retains merchant identity and revisions without republishing");
   const restoredFrame = await frame(pending.paymentUrl, restarted.capability);
@@ -133,7 +257,7 @@ try {
   try {
     const productionWorker = await production.getWorker();
     assert.equal((await productionWorker.fetch(new URL("/api/embed/read", host.origin).href, { headers: { "Sec-Fetch-Site": "same-origin" } })).status, 403, "Normal Worker never synthesizes installation Origin");
-    for (const path of ["/api/dev/runtime", "/api/dev/session", "/api/dev/payment-frame"]) {
+    for (const path of ["/api/dev/runtime", "/api/dev/session", "/api/dev/demo-code", "/api/dev/payment-frame"]) {
       const response = await productionWorker.fetch(new URL(path, host.origin).href, { method: path.endsWith("runtime") ? "GET" : "POST", headers: { Origin: host.origin, "Content-Type": "application/json", "X-Development-Capability": restarted.capability }, ...(path.endsWith("runtime") ? {} : { body: "{}" }) });
       assert.equal(response.status, 404, "Production Worker contains no demo authority even with local-shaped flags and URL");
       assert.equal(response.headers.get("Set-Cookie"), null);
@@ -171,7 +295,8 @@ try {
       ]);
     } finally { clearTimeout(timer); }
   } finally { socket.close(); }
-  console.log("Local development acceptance passed: genuine demo session, strict host/origin/capability guards, real verified publication, test-only checkout, nonce-protected signed settlement, retained pending token/profile/store on restart, simulated paid receipts, and disabled demo endpoints in the normal Worker.");
+  await checkActiveDemoOtp();
+  console.log("Local development acceptance passed: normal demo OTP request/code/verify and Better Auth session, strict host/origin/capability guards, real verified publication, test-only checkout, nonce-protected signed settlement, retained pending token/profile/store on restart, simulated paid receipts, and disabled demo endpoints in the normal Worker.");
 } finally {
   await host.dispose();
   await rm(stateDirectory, { recursive: true, force: true });

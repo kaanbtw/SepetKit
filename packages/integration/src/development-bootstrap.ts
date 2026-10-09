@@ -17,7 +17,7 @@ export interface DevelopmentWorker {
   fetch(input: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<DevelopmentWorkerResponse>;
 }
 export const DEMO_USER_ID = "a11ce000-0000-4000-8000-000000000001";
-export const DEMO_EMAIL = "demo.merchant@example.com";
+export const DEMO_EMAIL = "melike@sepetkit.com";
 
 export function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new TypeError("Expected an object");
@@ -60,6 +60,7 @@ export async function bootstrapDevelopment(options: { db: DevelopmentDatabase; r
   const { db, runtime, origin, secret, credentials } = options;
   const state = await db.prepare("SELECT merchant_id AS merchantId,complete FROM development_bootstrap WHERE id=1").first<{ merchantId: string | null; complete: number }>();
   if (!state) throw new Error("Missing local bootstrap state");
+  await db.prepare("UPDATE user SET email=?,email_verified=1,updated_at=? WHERE id=? AND (email<>? OR email_verified<>1)").bind(DEMO_EMAIL, Date.now(), DEMO_USER_ID, DEMO_EMAIL).run();
   if (state.complete) {
     if (!state.merchantId || !await db.prepare("SELECT id FROM user WHERE id=?").bind(DEMO_USER_ID).first()) throw new Error("Local demo identity is missing; existing data was not reseeded");
     return state.merchantId;

@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { PaytrCredentials } from "@sepetkit/api/tooling/paytr";
-import { object, text, type DevelopmentDatabase } from "./development-bootstrap.ts";
+import { OTP_POLICY } from "@sepetkit/api/tooling/auth";
+import { DEMO_EMAIL, DEMO_USER_ID, object, text, type DevelopmentDatabase } from "./development-bootstrap.ts";
 
 type BoundaryRequest = Readonly<{ url: string; method: string; headers: { get(name: string): string | null }; text(): Promise<string> }>;
 export interface DevelopmentPayment { token: string; merchantOid: string; form: string }
@@ -95,6 +96,20 @@ export class DevelopmentProviders {
     const form = new URLSearchParams(payment.form);
     const amount = status === "success" ? text(form.get("payment_amount")) : "0";
     return new URLSearchParams({ merchant_oid: payment.merchantOid, status, total_amount: amount, hash: createHmac("sha256", this.credentials.merchantKey).update(payment.merchantOid + this.credentials.merchantSalt + status + amount).digest("base64"), test_mode: "1", payment_type: "card", ...(status === "success" ? { payment_amount: amount, currency: text(form.get("currency")) } : { failed_reason_code: "local_demo_declined", failed_reason_msg: "Simulated payment declined" }) });
+  }
+
+  async activeDemoOtp(): Promise<string | null> {
+    const identifier = `sign-in-otp-${DEMO_EMAIL}`;
+    const issuance = await this.db.prepare("SELECT id,value FROM verification WHERE identifier=? AND expires_at>?").bind(identifier, Date.now()).first<{ id: string; value: string }>();
+    if (!issuance) return null;
+    const stored = /^([A-Za-z0-9_-]{43}):(0|[1-9]\d*)$/u.exec(issuance.value);
+    if (!stored || Number(stored[2]) >= OTP_POLICY.allowedAttempts) return null;
+    const key = `otp:${createHash("sha256").update(issuance.id).digest("base64url")}`;
+    const message = await this.db.prepare("SELECT dm.text FROM development_message dm JOIN verification v ON v.id=? AND v.identifier=? AND v.value=? AND v.expires_at>? JOIN user u ON u.id=? AND u.email=? AND u.email_verified=1 WHERE dm.idempotency_key=? AND dm.recipient=?").bind(issuance.id, identifier, issuance.value, Date.now(), DEMO_USER_ID, DEMO_EMAIL, key, DEMO_EMAIL).first<{ text: string }>();
+    if (!message) return null;
+    const otp = /^SepetKit doğrulama kodunuz: (\d{6})\n/u.exec(message.text)?.[1];
+    if (!otp || createHash("sha256").update(otp).digest("base64url") !== stored[1]) return null;
+    return otp;
   }
 
   async inbox(): Promise<DevelopmentMessage[]> {

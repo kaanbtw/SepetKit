@@ -66,7 +66,9 @@ bun install --frozen-lockfile
 bun run dev
 ```
 
-`http://127.0.0.1:8787` üzerinde hazır yerel demo açılır: gerçek Better Auth oturumuyla otomatik giriş, iki ürün, mevcut düğme eşlemeleri, doğrulanmış site ve test ödeme ayarları. `/dev/store` gerçek embed betiğini, `/dev/inbox` simüle edilmiş e-postaları gösterir. Geliştirme onayları otomatik geçilir; sahiplik, veri doğrulama, revizyon çakışmaları ve imzalı ödeme bildirimi kontrolleri çalışmaya devam eder.
+`http://127.0.0.1:8787` üzerinde hazır yerel demo açılır: iki ürün, mevcut düğme eşlemeleri, doğrulanmış yerel site ve test ödeme ayarları. Otomatik giriş yapılmaz. Yalnızca `/login` sayfasındaki küçük demo kutusunda `melike@sepetkit.com` görünür; “Demoyu dene” e-postayı ve doğrulama kodunu adım adım doldurup normal OTP isteği/doğrulamasıyla gerçek Better Auth oturumu açar. Masaüstünde kutu sağ alttadır; dar veya kısa ekranlarda formun altında kalır. `/dev/store` gerçek embed betiğini, `/dev/inbox` simüle edilmiş e-postaları gösterir. Geliştirme onayları otomatik geçilir; sahiplik, veri doğrulama, revizyon çakışmaları ve imzalı ödeme bildirimi kontrolleri çalışmaya devam eder.
+
+Demo e-postası yazılırken **Giriş Yap** aktif görünür; ikinci bir istek başlatılmaz. E-posta tamamlandığında buton en az bir saniye, istek daha uzun sürerse yanıt gelene kadar spinner gösterir. Doğrulama ekranı yumuşak bir geçişle açılır ve altı kutulu OTP alanını doldurur. Azaltılmış hareket tercihinde geçiş animasyonu çalışmaz.
 
 Dashboard UI, aynı portta Vite geliştirme middleware'i üzerinden kaynak dosyalardan sunulur. CSS değişiklikleri HMR ile, TS/TSX değişiklikleri uygun component sınırlarında React Fast Refresh ile uygulanır; giriş modülü gibi sınırların dışında tarayıcı otomatik yenilenir. UI düzenlerken yeniden build veya sunucu restart gerekmez. Demo API, oturum ve veritabanı aynı çalışan Worker üzerinde korunur. Worker/backend kodu veya demo host betikleri değiştiğinde `bun run dev` sürecini yeniden başlatın; `dev:strict` derlenmiş frontend kullanmaya devam eder.
 
@@ -76,7 +78,7 @@ Veri ve üretilen yerel anahtarlar Git dışında kalan `.wrangler/local-demo/` 
 
 ### Gerçek sağlayıcılı, manuel yerel geliştirme
 
-Otomatik demo yerine normal giriş ve onay akışları için `bun run dev:strict` kullanın. Bu komut yerel D1 migration'larını uygular, frontend'i derler ve Wrangler Worker'ını `http://127.0.0.1:8787` üzerinde başlatır. Aynı porttaki demo sürecini önce durdurun.
+Simüle edilmiş sağlayıcılar yerine gerçek sağlayıcılar ve manuel onay akışları için `bun run dev:strict` kullanın. Bu komut yerel D1 migration'larını uygular, frontend'i derler ve Wrangler Worker'ını `http://127.0.0.1:8787` üzerinde başlatır. Aynı porttaki demo sürecini önce durdurun.
 
 `.dev.vars.example` dosyasını `.dev.vars` olarak kopyalayın ve yer tutucuları gerçek değerlerle değiştirin. Mevcut secret dosyalarının üzerine yazmayın. `BETTER_AUTH_SECRET` en az 32 karakter; `PAYMENT_CREDENTIALS_ENCRYPTION_KEY` base64 kodlu 32 rastgele byte olmalıdır. Secret üretirken terminale değer yazdırmak yerine doğrudan Git dışında kalan dosyaya kaydedin. `.dev.vars`, `.env`, `.wrangler/` ve derleme çıktıları Git dışında tutulur.
 
