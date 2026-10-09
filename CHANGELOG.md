@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Move the SepetKit landing page into the independent `apps/landing` workspace and translate visible text, accessibility labels, image descriptions, and metadata into Turkish. Build and assemble it under `/landing/` on the existing Worker, and serve it with separate Vite middleware and HMR in local development. Remove the old web landing entry, styles, and assets; redirect signed-out root visitors while preserving authenticated dashboard, login, registration, and checkout routes.
 - Move source into five Bun workspaces: web UI, Worker API, neutral contracts, merchant embed, and integration tooling. Keep one same-origin Worker, existing D1/resource identities, root migrations, stable asset URLs, and product behavior. Use finite source-only exports and `workspace:check` for runtime and type-only dependency boundaries.
 - Add Turborepo with separate web/embed outputs and root-only asset assembly, transitive source hashing, strict environment inputs, local cache, and disabled remote cache. Use isolated frozen Bun installs; leave native/demo acceptance, dev hosts, migrations, and infrastructure uncached. Real PayTR/Resend acceptance remains separate; this migration performs no deployment.
 

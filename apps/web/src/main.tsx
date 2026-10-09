@@ -221,9 +221,10 @@ function EmailAttachmentGate({ refreshSession }: { refreshSession: () => unknown
 }
 function SessionApp() {
   const { data: session, isPending, error, refetch } = authClient.useSession(); const authRoute = location.pathname === '/login' || location.pathname === '/register';
+  const landingRoute = location.pathname === '/' && !location.search;
   const [accountReload, setAccountReload] = useState(0);
   const account = useRemote<Account>(session ? '/api/account' : null, accountReload);
-  useEffect(() => { if (isPending || error) return; if (!session && !authRoute) location.replace('/login'); if (session && authRoute) location.replace('/'); }, [session, isPending, error, authRoute]);
+  useEffect(() => { if (isPending || error) return; if (!session && !authRoute) location.replace(landingRoute ? '/landing/' : '/login'); if (session && authRoute) location.replace('/'); }, [session, isPending, error, authRoute, landingRoute]);
   if (isPending || (!session && !authRoute) || (session && authRoute)) return <main className="session-state"><Loading /></main>;
   if (error) return <main className="session-state"><ErrorNotice message="Oturum kontrol edilemedi. Lütfen tekrar deneyin." /><Button onClick={() => void refetch()}>Tekrar dene</Button></main>;
   if (session && account.kind === 'loading') return <main className="session-state"><Loading /></main>;

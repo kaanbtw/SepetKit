@@ -35,11 +35,12 @@ Hafıza Git dışında kalır, clone ile taşınmaz ve şifrelenmez. API anahtar
 
 ## Workspace sahipliği ve komutlar
 
-Beş workspace vardır:
+Altı workspace vardır:
 
 | Sahip | Sorumluluk |
 | --- | --- |
 | `apps/web` / `@sepetkit/web` | Dashboard, auth ve checkout tarayıcı arayüzü; `apps/web/vite.config.ts` ve `apps/web/public/` |
+| `apps/landing` / `@sepetkit/landing` | Türkçe tanıtım sayfası; bağımsız React/Vite girişi, stiller, fontlar ve `/landing/` altında sunulan görseller |
 | `apps/api` / `@sepetkit/api` | Worker HTTP sınırı, auth, katalog, ödeme, e-posta ve D1 schema |
 | `packages/contracts` / `@sepetkit/contracts` | Sunucu ve tarayıcı arasında nötr DTO, protokol, tarih ve sepet görünümü kaynakları |
 | `packages/embed` / `@sepetkit/embed` | Merchant embed betiği ve sepet renderer |
@@ -49,9 +50,11 @@ Root aynı-origin tek Worker deployment'ını, D1 kimliklerini, `drizzle/` migra
 
 `bun install --frozen-lockfile`, Bun 1.4.2 ve `bunfig.toml` içindeki isolated linker ile mevcut lockfile'ı kullanır. Isolated kurulum bir güvenlik sınırı değildir. `bun run workspace:check`, workspace manifest'lerini, sonlu export'ları, doğrudan bağımlılık sahipliğini ve runtime/type-only import yönlerini denetler. `bun run typecheck` önce bu kontrolü çalıştırır; tüm workspace testleri için `bun run test` kullanın.
 
-`bun run build`, web çıktısını `apps/web/dist/`, embed çıktısını `packages/embed/dist/` içinde üretir ve yalnızca root assembler ile `dist/` altında birleştirir. `/embed.js?v=2`, `/cart-appearance.js?v=2`, `/cart-view.js?v=2` ve `/fonts/*` adresleri değişmez. Source-only bağımlılıklar `topo` görevleriyle transitif olarak cache anahtarlarına dahil edilir.
+`bun run build`, web çıktısını `apps/web/dist/`, landing çıktısını `apps/landing/dist/`, embed çıktısını `packages/embed/dist/` içinde üretir. Root assembler bunları `dist/` altında birleştirir; landing dosyaları `dist/landing/` altında kalır. `/embed.js?v=2`, `/cart-appearance.js?v=2`, `/cart-view.js?v=2` ve `/fonts/*` adresleri değişmez. Source-only bağımlılıklar `topo` görevleriyle transitif olarak cache anahtarlarına dahil edilir.
 
 Turbo strict environment kullanır; yerel cache `.turbo/cache` içindedir ve remote cache kapalıdır. Build görevleri yalnızca `NODE_ENV`, testler yalnızca `TZ` environment girdisini bildirir; framework inference kapalıdır. Secret'lar, D1, anahtarlar ve receipt state'i cache girdisi veya çıktısı değildir. Native Worker dry run/kabul ve demo bundle/kabul görevleri cache kullanmaz. Gerçek dev host'u Turbo dışında başlar ve `LOCAL_DEMO_PORT` değerini korur; manuel state, migration ve altyapı komutları da cache dışındadır.
+
+Landing, dashboard paketini veya stillerini içe aktarmaz. `/landing` ve `/landing/` tanıtım sayfasını açar; oturumu kapalı ziyaretçiler `/` adresinden buraya yönlendirilir. Oturumu açık kullanıcılar `/` üzerinden dashboard'a devam eder. `bun run dev` iki Vite uygulamasını aynı host üzerinde ayrı HMR bağlantılarıyla sunar. Yalnızca landing üzerinde çalışmak için `bun run --cwd apps/landing vite` kullanın; giriş ve kayıt bağlantılarını doğrulamak için tam yerel host'u açın.
 
 ## Yerel geliştirme
 

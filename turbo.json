@@ -18,7 +18,7 @@
     "build": { "dependsOn": ["topo"], "inputs": ["$TURBO_DEFAULT$"], "outputs": ["dist/**"], "env": ["NODE_ENV"] },
     "//#typecheck:root": { "inputs": ["tsconfig.json", "alchemy.run.ts", "drizzle.config.ts"], "outputs": [] },
     "//#build:assets": {
-      "dependsOn": ["@sepetkit/web#build", "@sepetkit/embed#build"],
+      "dependsOn": ["@sepetkit/web#build", "@sepetkit/embed#build", "@sepetkit/landing#build"],
       "inputs": ["packages/integration/src/assemble-assets.ts", "packages/integration/src/repository-paths.ts"],
       "outputs": ["dist/**"]
     },

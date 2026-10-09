@@ -91,8 +91,14 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("LOCAL_DEMO_PORT must be a valid local TCP port");
   let serveRequest: (request: NativeRequest) => Promise<Response> = async () => safeResponse(new Response("Local demo is starting", { status: 503 }));
   let frontend: ViteDevServer | undefined;
+  let landingFrontend: ViteDevServer | undefined;
   const server = createServer(async (incoming, outgoing) => {
     const pathname = new URL(incoming.url ?? "/", "http://127.0.0.1").pathname;
+    if (landingFrontend && (pathname === "/landing" || pathname.startsWith("/landing/"))) {
+      if (pathname === "/landing") incoming.url = `/landing/${incoming.url?.slice("/landing".length) ?? ""}`;
+      landingFrontend.middlewares(incoming, outgoing, () => outgoing.writeHead(404).end("Not found"));
+      return;
+    }
     if (frontend && pathname !== "/api" && !pathname.startsWith("/api/") && pathname !== "/dev" && !pathname.startsWith("/dev/") && !["/embed.js", "/cart-appearance.js", "/cart-view.js"].includes(pathname)) {
       frontend.middlewares(incoming, outgoing, () => outgoing.writeHead(404).end("Not found"));
       return;
@@ -139,7 +145,7 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
       serveRequest = async () => safeResponse(new Response("Local demo has stopped", { status: 503 }));
       clearInterval(timer);
       try {
-        await frontend?.close();
+        await Promise.all([frontend?.close(), landingFrontend?.close()]);
         const closing = Promise.withResolvers<void>();
         server.close(error => error ? closing.reject(error) : closing.resolve());
         server.closeAllConnections();
@@ -164,6 +170,23 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
           allowedHosts: ["127.0.0.1"],
           fs: {
             allow: [repositoryPaths.webRoot, repositoryPaths.contractsRoot, repositoryPaths.nodeModulesRoot],
+            deny: [
+              ".env", ".env.*", "*.{crt,pem,key,p12,pfx,cer,der}", ".npmrc", ".yarnrc.yml", "**/.git/**",
+              "**/.dev.vars", "**/.dev.vars.*", "**/.wrangler/**", "**/.alchemy/**",
+              "**/apps/api/**", "**/packages/integration/**", "**/@sepetkit/api/**", "**/@sepetkit/integration/**",
+            ],
+          },
+        },
+      });
+      landingFrontend = await createViteServer({
+        root: repositoryPaths.landingRoot,
+        configFile: repositoryPaths.landingConfigFile,
+        server: {
+          middlewareMode: true,
+          hmr: { server, path: "__hmr" },
+          allowedHosts: ["127.0.0.1"],
+          fs: {
+            allow: [repositoryPaths.landingRoot, repositoryPaths.nodeModulesRoot],
             deny: [
               ".env", ".env.*", "*.{crt,pem,key,p12,pfx,cer,der}", ".npmrc", ".yarnrc.yml", "**/.git/**",
               "**/.dev.vars", "**/.dev.vars.*", "**/.wrangler/**", "**/.alchemy/**",

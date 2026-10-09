@@ -48,6 +48,7 @@ type Definition = {
 const repositoryRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const definitions: Definition[] = [
   { name: "@sepetkit/web", directory: "apps/web", dependencies: ["@sepetkit/contracts"], exports: {} },
+  { name: "@sepetkit/landing", directory: "apps/landing", dependencies: [], exports: {} },
   { name: "@sepetkit/api", directory: "apps/api", dependencies: ["@sepetkit/contracts"], exports: {
     "./tooling/auth": { browser: null, node: "./src/auth.ts" },
     "./tooling/token": { browser: null, node: "./src/token.ts" },
@@ -66,7 +67,7 @@ const definitions: Definition[] = [
     "./cart-view": { types: "./src/cart-view.d.ts", default: "./src/cart-view.js" },
   } },
   { name: "@sepetkit/integration", directory: "packages/integration", dependencies: [
-    "@sepetkit/api", "@sepetkit/contracts", "@sepetkit/web", "@sepetkit/embed",
+    "@sepetkit/api", "@sepetkit/contracts", "@sepetkit/web", "@sepetkit/embed", "@sepetkit/landing",
   ], exports: {} },
 ];
 type Owner = { definition: Definition; root: string; dependencies: Set<string>; runtimeDependencies: Set<string>; exports: z.infer<typeof PackageExports> };
@@ -191,7 +192,7 @@ function checkEdge(file: File, edge: Edge, owners: Map<string, Owner>): void {
   if (file.context !== "runtime") return;
   const ownerName = file.owner.definition.name;
   if (ownerName === "@sepetkit/contracts") report(file.path, edge.line, `neutral source cannot import external/host authority ${specifier}`);
-  else if (ownerName === "@sepetkit/web" || ownerName === "@sepetkit/embed") {
+  else if (["@sepetkit/web", "@sepetkit/embed", "@sepetkit/landing"].includes(ownerName)) {
     const browserEntry = Object.hasOwn(browserPackages, name) && (specifier === name
       || ["react/jsx-runtime", "react/jsx-dev-runtime", "react/compiler-runtime", "react-dom/client", "motion/react"].includes(specifier)
       || (file.path.endsWith(".css") || specifier.endsWith(".css")) && ["@heroui/styles", "@fontsource-variable/geist", "@fontsource/inter"].includes(name));
@@ -304,7 +305,7 @@ async function main(): Promise<void> {
   if (JSON.stringify(rootManifest.workspaces) !== JSON.stringify(["apps/*", "packages/*"])) report(rootManifestPath, 1, "expected exactly the apps/* and packages/* workspace roots");
   for (const family of ["apps", "packages"]) {
     for (const entry of readdirSync(join(repositoryRoot, family), { withFileTypes: true })) {
-      if ((entry.isDirectory() || entry.isSymbolicLink()) && existsSync(join(repositoryRoot, family, entry.name, "package.json")) && !definitions.some(definition => definition.directory === `${family}/${entry.name}`)) report(rootManifestPath, 1, `unexpected workspace ${family}/${entry.name}; the gate owns a finite five-package graph`);
+      if ((entry.isDirectory() || entry.isSymbolicLink()) && existsSync(join(repositoryRoot, family, entry.name, "package.json")) && !definitions.some(definition => definition.directory === `${family}/${entry.name}`)) report(rootManifestPath, 1, `unexpected workspace ${family}/${entry.name}; the gate owns a finite six-package graph`);
     }
   }
   const owners = new Map<string, Owner>();
@@ -355,7 +356,7 @@ async function main(): Promise<void> {
       const path = join(owner.root, directory);
       if (existsSync(path)) collect(owner, path, files);
     }
-    if (owner.definition.name === "@sepetkit/web") collect(owner, join(owner.root, "public"), files);
+    if (["@sepetkit/web", "@sepetkit/landing"].includes(owner.definition.name)) collect(owner, join(owner.root, "public"), files);
     for (const entry of readdirSync(owner.root, { withFileTypes: true })) {
       if (entry.isFile() && codeExtension.test(entry.name)) files.push({ path: join(owner.root, entry.name), owner, context: context(owner, join(owner.root, entry.name)) });
     }
@@ -376,7 +377,7 @@ async function main(): Promise<void> {
     if (compiler.baseUrl !== undefined) report(path, 1, "baseUrl bypasses the selected resolver contract");
     if (typeof config.extends === "string" && ![join(repositoryRoot, "tsconfig.base.json"), join(owner.root, "tsconfig.json")].includes(resolve(dirname(path), config.extends))) report(path, 1, "tsconfig extends must use the inspected owner tsconfig.json or root tsconfig.base.json");
     if (owner.definition.name === "@sepetkit/integration" && entry.name === "tsconfig.json" && JSON.stringify(compiler.customConditions) !== JSON.stringify(["node"])) report(path, 1, "integration must resolve API tooling with customConditions [\"node\"]");
-    if ((["@sepetkit/web", "@sepetkit/embed", "@sepetkit/contracts"].includes(owner.definition.name) || path === join(repositoryRoot, "tsconfig.base.json")) && Array.isArray(compiler.customConditions) && compiler.customConditions.includes("node")) report(path, 1, "browser/neutral or shared compiler configs cannot opt into node exports");
+    if ((["@sepetkit/web", "@sepetkit/landing", "@sepetkit/embed", "@sepetkit/contracts"].includes(owner.definition.name) || path === join(repositoryRoot, "tsconfig.base.json")) && Array.isArray(compiler.customConditions) && compiler.customConditions.includes("node")) report(path, 1, "browser/neutral or shared compiler configs cannot opt into node exports");
   }
   for (const file of files) if (extname(file.path) === ".css") cssEdges(file, owners);
   const sourceFiles = files.filter(file => codeExtension.test(file.path));
@@ -406,7 +407,7 @@ async function main(): Promise<void> {
   if (violationCount) {
     process.stderr.write(`Workspace boundary check failed with ${violationCount} violation(s).\n`);
     process.exitCode = 1;
-  } else process.stdout.write(`Workspace boundaries valid. Inspected 5 workspaces, ${files.length} source/CSS files and ${edgeCount} import edges. Classic embed protocol exemptions: ${protocolExemptions} exact SDK URL import(s).\n`);
+  } else process.stdout.write(`Workspace boundaries valid. Inspected 6 workspaces, ${files.length} source/CSS files and ${edgeCount} import edges. Classic embed protocol exemptions: ${protocolExemptions} exact SDK URL import(s).\n`);
 }
 main().catch((error: unknown) => {
   for (const diagnostic of diagnostics) process.stderr.write(`${diagnostic}\n`);

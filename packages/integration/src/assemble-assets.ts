@@ -5,6 +5,7 @@ import { repositoryPaths } from "./repository-paths";
 const embedFiles = ["embed.js", "cart-appearance.js", "cart-view.js"];
 const requiredFiles = [
   "index.html", "theme.js", "_headers", "test-store.html",
+  "landing/index.html", "landing/theme.js",
   ...embedFiles,
   "fonts/inter-latin-400-normal.woff2", "fonts/inter-latin-500-normal.woff2",
   "fonts/inter-latin-ext-400-normal.woff2", "fonts/inter-latin-ext-500-normal.woff2",
@@ -41,9 +42,13 @@ async function collect(root: string, path: string, name: string, ancestors: Set<
   }
 }
 
-for (const root of [repositoryPaths.webAssetsRoot, repositoryPaths.embedAssetsRoot]) {
+for (const { root, prefix } of [
+  { root: repositoryPaths.webAssetsRoot, prefix: "" },
+  { root: repositoryPaths.embedAssetsRoot, prefix: "" },
+  { root: repositoryPaths.landingAssetsRoot, prefix: "landing" },
+]) {
   if ((await lstat(root)).isSymbolicLink()) throw new Error(`Asset producer root must not be a symlink: ${root}`);
-  await collect(root, root, "", new Set());
+  await collect(root, root, prefix, new Set());
 }
 const producedEmbedFiles = (await readdir(repositoryPaths.embedAssetsRoot)).sort();
 if (producedEmbedFiles.join(",") !== [...embedFiles].sort().join(",")) {
