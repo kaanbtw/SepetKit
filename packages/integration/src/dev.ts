@@ -13,8 +13,10 @@ import { escapeHtml } from "@sepetkit/api/tooling/mailer";
 import { createServer as createViteServer } from "vite";
 import type { ViteDevServer } from "vite";
 import { repositoryPaths } from "./repository-paths";
+import { SADE_SOURCE_URL } from "./sade-store.ts";
 
 const EMBED_ASSET_PATHS = new Set(["/embed.js", "/cart-appearance.js", "/cart-view.js"]);
+const LOCAL_EMBED_MARKER = "<!-- SEPET_LOCAL_EMBED -->";
 
 export interface DevelopmentHostOptions { port?: number; stateDirectory?: string; workerPath?: string; frontend?: boolean }
 export interface DevelopmentHost { origin: string; storeUrl: string; inboxUrl: string; dispose(): Promise<void> }
@@ -238,6 +240,8 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
     await localProviders.initialize();
     const worker = await workerRuntime.getWorker();
     const merchantId = await bootstrapDevelopment({ db, runtime: worker, origin, secret: keys.authSecret, credentials: localProviders.credentials });
+    const storeTemplate = await readFile(new URL("../fixtures/sade-store.html", import.meta.url), "utf8");
+    const storePolicy = `default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline' ${new URL("styles.css", SADE_SOURCE_URL).href} https://fonts.googleapis.com; img-src 'self' ${new URL("images/", SADE_SOURCE_URL).href} data:; font-src 'self' https://fonts.gstatic.com; frame-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'self'`;
     const maintenance = (): Promise<void> => {
       scheduled ??= (async () => {
         const result = await worker.scheduled({ cron: "*/5 * * * *", scheduledTime: new Date() });
@@ -324,7 +328,9 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
             const store = await db.prepare("SELECT id,name,site_origin AS siteOrigin,site_revision AS siteRevision,live_revision AS liveRevision FROM merchant WHERE id=?").bind(merchantId).first<{ id: string; name: string; siteOrigin: string; siteRevision: number; liveRevision: number }>();
             if (!store) return safeResponse(new Response("Demo merchant was removed", { status: 404 }));
             const token = await signToken(`sepet-embed-v1:${store.id}:${store.siteOrigin}`, keys.authSecret);
-            return safeResponse(html(`<small>YEREL DEMO · Gerçek ödeme veya e-posta gönderilmez · Site revizyonu ${store.siteRevision}, yayın ${store.liveRevision}</small><h1>${escapeHtml(store.name)}</h1><p>Bu mevcut mağaza butonları gerçek SepetKit embed betiğiyle eşlenmiştir. Taslak ve yayın değişikliklerinizi panelden yönetin.</p><article><h2>Çay</h2><button id="buy-button" type="button">Çay satın al</button></article><article><h2>Kahve</h2><button id="add-point" type="button">Kahve satın al</button></article><p><a href="/">Kontrol paneli</a><a href="/dev/inbox">Simüle e-posta kutusu</a></p><script src="/embed.js?v=2" data-sepet-merchant="${store.id}" data-sepet-token="${token}" defer></script>`));
+            const embed = `<script src="/embed.js?v=2" data-sepet-merchant="${escapeHtml(store.id)}" data-sepet-token="${escapeHtml(token)}" defer></script>`;
+            const body = storeTemplate.replace(LOCAL_EMBED_MARKER, `<small class="wrap" style="display:block;padding-block:12px">Yerel site revizyonu ${store.siteRevision}, yayın ${store.liveRevision}</small>${embed}`);
+            return safeResponse(new Response(body, { headers: { "Content-Type": "text/html; charset=utf-8", "Referrer-Policy": "same-origin", "Content-Security-Policy": storePolicy } }));
           }
           if (url.pathname === "/dev/inbox" && request.method === "GET") {
             const messages = await localProviders.inbox();

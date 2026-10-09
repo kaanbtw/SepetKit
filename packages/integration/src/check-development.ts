@@ -8,8 +8,10 @@ import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { z } from "zod";
 import { startDevelopmentHost } from "./dev.ts";
 import { repositoryPaths } from "./repository-paths";
-import { applyDevelopmentMigrations, DEMO_EMAIL, DEMO_USER_ID, type DevelopmentDatabase } from "./development-bootstrap.ts";
+import { applyDevelopmentMigrations, bootstrapDevelopment, issueDevelopmentSession, DEMO_EMAIL, DEMO_USER_ID, object, text, type DevelopmentDatabase, type DevelopmentWorker } from "./development-bootstrap.ts";
 import { DevelopmentProviders } from "./development-providers.ts";
+import { parseAppearanceSnapshot } from "@sepetkit/contracts/cart-appearance";
+import { SADE_PRODUCTS } from "./sade-store.ts";
 
 const workerPath = process.argv[2] ?? repositoryPaths.demoWorkerPath;
 const stateDirectory = await mkdtemp(join(tmpdir(), "sepet-local-demo-proof-"));
@@ -135,6 +137,184 @@ async function checkActiveDemoOtp() {
     assert.equal(verified.status, 200);
     assert.equal(await providers.activeDemoOtp(), null, "Normal verification consumes the challenge without deleting its simulated mail");
     assert((await providers.inbox()).some(message => message.text.includes(currentOtp)));
+  } finally {
+    await fixture.dispose();
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+async function checkSadeCutover() {
+  const directory = await mkdtemp(join(tmpdir(), "sepet-sade-cutover-proof-"));
+  const origin = "http://127.0.0.1:8798";
+  const secret = "isolated-sade-cutover-acceptance-secret-at-least-32";
+  const resendKey = "local_dummy_sade_acceptance";
+  const credentials = { merchantId: "999999", merchantKey: "local_dummy_sade_key", merchantSalt: "local_dummy_sade_salt" };
+  let providers: DevelopmentProviders | undefined;
+  const fixture = new Miniflare({ ...convertV4MiniflareOptions({
+    modules: true, scriptPath: workerPath, compatibilityDate: "2026-09-29", compatibilityFlags: ["nodejs_compat"], port: 0, host: "127.0.0.1", d1Databases: ["DB"],
+    bindings: { AUTH_ORIGIN: origin, APP_ENV: "local", LOCAL_TEST_ACCOUNT: "1", ALLOW_LIVE_PAYMENTS: "0", BETTER_AUTH_SECRET: secret, RESEND_API_KEY: resendKey, RESEND_FROM_EMAIL: "demo@sepetkit.example", RESEND_FROM_NAME: "SepetKit Local Demo", PAYMENT_CREDENTIALS_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"), PAYMENT_CREDENTIALS_KEY_VERSION: "sade-acceptance", PAYMENT_CREDENTIALS_PREVIOUS_KEYS: "{}" },
+    ratelimits: { EMBED_RATE_LIMIT: { namespace_id: "1", simple: { limit: 300, period: 60 } }, CHECKOUT_RATE_LIMIT: { namespace_id: "2", simple: { limit: 10, period: 60 } }, ORDER_STATUS_RATE_LIMIT: { namespace_id: "3", simple: { limit: 60, period: 60 } }, AUTH_RATE_LIMIT: { namespace_id: "4", simple: { limit: 50, period: 60 } } },
+    outboundService: async request => {
+      if (!providers) throw new Error("Sade fixture provider is not initialized");
+      return providers.handle(request);
+    },
+  }), resourcePersistencePath: directory });
+  try {
+    const db = await fixture.getD1Database("DB");
+    await applyDevelopmentMigrations(db, repositoryPaths.migrationsRoot);
+    providers = new DevelopmentProviders(db, origin, credentials, resendKey);
+    await providers.initialize();
+    await db.prepare("INSERT INTO user(id,name,email,email_verified,created_at,updated_at) VALUES(?,?,?,1,?,?)").bind(DEMO_USER_ID, "Korunan profil", DEMO_EMAIL, Date.now(), Date.now()).run();
+    const issued = await issueDevelopmentSession(db, origin, secret);
+    assert(issued.ok);
+    const fixtureCookie = issued.headers.getSetCookie().map(value => value.split(";")[0]).join("; ");
+    const worker = await fixture.getWorker();
+    const api = async (path: string, method = "GET", body?: unknown) => {
+      const response = await worker.fetch(new URL(path, origin).href, { method, headers: { Origin: origin, Cookie: fixtureCookie, "Content-Type": "application/json", "CF-Connecting-IP": "127.0.0.1" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      assert(response.ok, `${method} ${path} succeeds with a real owner session`);
+      return object(await response.json());
+    };
+    const bootstrap = (runtime: DevelopmentWorker = worker) => bootstrapDevelopment({ db, runtime, origin, secret, credentials });
+    for (const pendingDraft of [false, true]) {
+      const created = await api("/api/merchants", "POST", { name: "Korunan mağaza", websiteUrl: `${origin}/dev/store`, currency: "TRY" });
+      const merchantId = text(object(created.merchant).id);
+      const base = `/api/merchants/${merchantId}`;
+      const read = async () => merchantSchema.extend({ name: z.string(), websiteUrl: z.string() }).parse(object((await api(base)).merchant));
+      let merchant = await read();
+      const legacyIds: string[] = [];
+      for (const product of [{ name: "Demo çay", priceMinor: 12500 }, { name: "Demo kahve", priceMinor: 18500 }, { name: "Korunan ürün", priceMinor: 12345 }]) {
+        legacyIds.push(text(object((await api(`${base}/products`, "POST", { expectedDraftRevision: merchant.draftRevision, product })).item).id));
+        merchant = await read();
+      }
+      const teaId = legacyIds[0], coffeeId = legacyIds[1], unrelatedId = legacyIds[2];
+      assert(teaId && coffeeId && unrelatedId);
+      const ownerTarget = SADE_PRODUCTS[0];
+      assert(ownerTarget);
+      const ownerBinding = { id: crypto.randomUUID(), productId: unrelatedId, selector: ownerTarget.selector };
+      const archivedId = pendingDraft
+        ? text(object((await api(`${base}/products`, "POST", { expectedDraftRevision: merchant.draftRevision, product: { name: "Arşivlenen ürün", priceMinor: 6200 } })).item).id)
+        : null;
+      if (archivedId) merchant = await read();
+      const editorToken = text((await api(`${base}/editor-session`, "POST", { siteRevision: merchant.siteRevision, channelId: crypto.randomUUID() })).token);
+      await api(`${base}/editor/save`, "POST", { token: editorToken, pathname: "/dev/store", expectedDraftRevision: merchant.draftRevision, bindings: [
+        { kind: "existing", id: crypto.randomUUID(), productId: teaId, target: { pathname: "/dev/store", selector: "#buy-button" } },
+        { kind: "existing", id: crypto.randomUUID(), productId: coffeeId, target: { pathname: "/dev/store", selector: "#add-point" } },
+        { kind: "existing", id: crypto.randomUUID(), productId: unrelatedId, target: { pathname: "/dev/store", selector: ".merchant-owned-button" } },
+        ...(pendingDraft ? [{ kind: "existing", id: ownerBinding.id, productId: ownerBinding.productId, target: { pathname: "/dev/store", selector: ownerBinding.selector } }] : []),
+        ...(archivedId ? [{ kind: "existing", id: crypto.randomUUID(), productId: archivedId, target: { pathname: "/dev/store", selector: ".archived-merchant-button" } }] : []),
+      ] });
+      const embedCode = text((await api(base)).embedCode);
+      const installationToken = /data-sepet-token="([0-9a-f]{64})"/.exec(embedCode)?.[1];
+      assert(installationToken);
+      const seen = await worker.fetch(new URL("/api/embed/seen?pathname=%2Fdev%2Fstore&scriptVersion=2", origin).href, { method: "POST", headers: { Origin: origin, "Content-Type": "text/plain", "CF-Connecting-IP": "127.0.0.1" }, body: `${merchantId}:${installationToken}` });
+      assert(seen.ok);
+      assert.equal((await api(`${base}/verify`, "POST", {})).verified, true);
+      merchant = await read();
+      await api(`${base}/publish`, "POST", { expectedDraftRevision: merchant.draftRevision, siteRevision: merchant.siteRevision });
+      await api(`${base}/payments`, "PUT", { ...credentials, mode: "test", checkoutEnabled: true });
+      const appearance = parseAppearanceSnapshot(await api(`${base}/cart-appearance`));
+      const savedAppearance = await api(`${base}/cart-appearance`, "PUT", { expectedRevision: appearance.revision, appearance: { ...appearance.appearance, accent: "#305b43", showImages: true } });
+      const legacyOrder = checkoutSchema.parse(await api("/api/public/checkout", "POST", { merchantId, installationToken, siteRevision: merchant.siteRevision, publicationRevision: merchant.draftRevision, idempotencyKey: crypto.randomUUID(), items: [{ productId: teaId, quantity: 1 }], customer: { name: "Korunan alıcı", email: "sade-cutover@sepetkit.example", phone: "+905550000002", address: "Korunan yerel adres 12" }, consent: true }));
+      assert.equal(legacyOrder.amountMinor, 12500);
+      if (pendingDraft) {
+        await api(`${base}/products/${unrelatedId}`, "PATCH", { expectedDraftRevision: merchant.draftRevision, product: { priceMinor: 44444, description: "Yayımlanmamış kullanıcı düzenlemesi" } });
+        merchant = await read();
+        assert(archivedId);
+        await api(`${base}/products/${archivedId}`, "DELETE", { expectedDraftRevision: merchant.draftRevision });
+        await api(`${base}/payments`, "PUT", { mode: "test", checkoutEnabled: false });
+      }
+      const originalProducts = (await db.prepare("SELECT * FROM catalog_product WHERE merchant_id=? AND channel='draft' ORDER BY id").bind(merchantId).all()).results;
+      const originalLive = await read();
+      const liveSnapshot = async () => (await db.batch([
+        db.prepare("SELECT * FROM catalog_product WHERE merchant_id=? AND channel='live' ORDER BY id").bind(merchantId),
+        db.prepare("SELECT * FROM catalog_binding WHERE merchant_id=? AND channel='live' ORDER BY id").bind(merchantId),
+        db.prepare("SELECT * FROM catalog_state WHERE merchant_id=? AND channel='live'").bind(merchantId),
+      ])).map(result => result.results);
+      const originalLiveDocument = await liveSnapshot();
+      const preserved = async () => (await db.batch([
+        db.prepare("SELECT name,email,email_verified,onboarding_completed_at FROM user WHERE id=?").bind(DEMO_USER_ID),
+        db.prepare("SELECT * FROM payment_setting WHERE merchant_id=?").bind(merchantId),
+        db.prepare("SELECT id,merchant_id,key_version,created_at FROM payment_credential_version WHERE merchant_id=? ORDER BY id").bind(merchantId),
+        db.prepare("SELECT * FROM commerce_order WHERE merchant_id=? ORDER BY id").bind(merchantId),
+      ])).map(result => result.results);
+      await api(`${base}/onboarding/finish`, "POST", { siteRevision: merchant.siteRevision });
+      const originalState = await preserved();
+      await db.prepare("UPDATE development_bootstrap SET merchant_id=?,complete=1 WHERE id=1").bind(merchantId).run();
+      let interrupted = false;
+      const interruptedRuntime: DevelopmentWorker = {
+        async fetch(input, init) {
+          const response = await worker.fetch(input, init);
+          if (!interrupted && init?.method === "POST" && new URL(input).pathname === `${base}/products` && response.ok) {
+            interrupted = true;
+            throw new Error("Sade cutover interrupted after a committed product");
+          }
+          return response;
+        },
+      };
+      await assert.rejects(bootstrap(interruptedRuntime), /Sade cutover interrupted/u);
+      if (!pendingDraft) {
+        const publicationInterruptedRuntime: DevelopmentWorker = {
+          async fetch(input, init) {
+            const response = await worker.fetch(input, init);
+            if (init?.method === "POST" && new URL(input).pathname === `${base}/publish` && response.ok) throw new Error("Sade cutover interrupted after a committed publication");
+            return response;
+          },
+        };
+        await assert.rejects(bootstrap(publicationInterruptedRuntime), /Sade cutover interrupted/u);
+        const published = await read();
+        assert.equal(await bootstrap(), merchantId);
+        assert.equal((await read()).liveRevision, published.liveRevision, "Publication committed before interruption is not repeated");
+      }
+      assert.equal(await bootstrap(), merchantId);
+      merchant = await read();
+      assert.equal(merchant.name, originalLive.name, "Source cutover does not rename the merchant");
+      assert.equal(merchant.websiteUrl, `${origin}/dev/store`, "Source cutover retains local origin authority");
+      assert.deepEqual(await api(`${base}/cart-appearance`), savedAppearance, "Source cutover retains saved appearance and its revision");
+      assert.deepEqual(await preserved(), originalState, "Source cutover preserves profile, orders and payment credentials");
+      for (const original of originalProducts) {
+        const id = text(object(original).id);
+        assert.deepEqual(await db.prepare("SELECT * FROM catalog_product WHERE merchant_id=? AND channel='draft' AND id=?").bind(merchantId, id).first(), original, "Legacy and unrelated products are retained without overwrites");
+      }
+      const seeded = (await db.prepare(`SELECT p.id,p.price_minor AS priceMinor,b.selector FROM catalog_product p
+        JOIN catalog_binding b ON b.merchant_id=p.merchant_id AND b.channel=p.channel AND b.product_id=p.id
+        WHERE p.merchant_id=? AND p.channel='draft' AND b.pathname='/dev/store'`).bind(merchantId).all<{ id: string; priceMinor: number; selector: string }>()).results;
+      assert.equal(seeded.filter(value => value.selector === ".merchant-owned-button" && value.id === unrelatedId).length, 1, "Unrelated mapping survives the old seed replacement");
+      assert.equal(seeded.filter(value => ["#buy-button", "#add-point"].includes(value.selector)).length, 0);
+      if (pendingDraft) {
+        assert.deepEqual(await db.prepare(`SELECT id,product_id AS productId,selector FROM catalog_binding
+          WHERE merchant_id=? AND channel='draft' AND pathname='/dev/store' AND selector=?`)
+          .bind(merchantId, ownerBinding.selector).first(), ownerBinding, "Bootstrap completes without replacing the owner's canonical-button product mapping");
+        assert.equal(await db.prepare("SELECT id FROM catalog_binding WHERE merchant_id=? AND channel='draft' AND product_id=?").bind(merchantId, archivedId).first(), null, "Archived products remain retained without invalid draft button mappings");
+        assert.equal(merchant.liveRevision, originalLive.liveRevision, "Originally pending drafts are never automatically published");
+        assert.deepEqual(await liveSnapshot(), originalLiveDocument, "Pending source cutover leaves the entire live document untouched");
+        assert(merchant.draftRevision > merchant.liveRevision);
+        assert.equal((await db.prepare("SELECT price_minor AS price FROM catalog_product WHERE merchant_id=? AND channel='live' AND id=?").bind(merchantId, unrelatedId).first<{ price: number }>())?.price, 12345);
+      } else {
+        assert.equal(merchant.liveRevision, merchant.draftRevision, "Originally clean stores publish the Sade mapping");
+        const items = SADE_PRODUCTS.map(expected => {
+          const mapped = seeded.find(value => value.selector === expected.selector);
+          assert(mapped);
+          return { productId: mapped.id, quantity: 1 };
+        });
+        const sadeOrder = checkoutSchema.parse(await api("/api/public/checkout", "POST", { merchantId, installationToken, siteRevision: merchant.siteRevision, publicationRevision: merchant.liveRevision, idempotencyKey: crypto.randomUUID(), items, customer: { name: "Sade alıcı", email: "sade-catalog@sepetkit.example", phone: "+905550000003", address: "Sade yerel adres 12" }, consent: true }));
+        assert.equal(sadeOrder.amountMinor, 479000, "Published four-product cart uses the actual Sade prices");
+      }
+      const editable = seeded.find(value => value.selector === SADE_PRODUCTS[0]?.selector);
+      assert(editable);
+      await api(`${base}/products/${editable.id}`, "PATCH", { expectedDraftRevision: merchant.draftRevision, product: { priceMinor: editable.priceMinor + 17 } });
+      const restartSnapshot = async () => (await db.batch([
+        db.prepare("SELECT * FROM merchant WHERE id=?").bind(merchantId),
+        db.prepare("SELECT * FROM catalog_product WHERE merchant_id=? ORDER BY channel,id").bind(merchantId),
+        db.prepare("SELECT * FROM catalog_binding WHERE merchant_id=? ORDER BY channel,id").bind(merchantId),
+        db.prepare("SELECT * FROM catalog_state WHERE merchant_id=? ORDER BY channel").bind(merchantId),
+      ])).map(result => result.results);
+      const beforeRestart = await restartSnapshot();
+      const beforeRestartState = await preserved();
+      assert.equal(await bootstrap(), merchantId);
+      assert.equal(await bootstrap(), merchantId);
+      assert.deepEqual(await restartSnapshot(), beforeRestart, "Complete2 restarts retain pending user edits without seeding or republishing");
+      assert.deepEqual(await preserved(), beforeRestartState);
+    }
   } finally {
     await fixture.dispose();
     await rm(directory, { recursive: true, force: true });
@@ -296,7 +476,8 @@ try {
     } finally { clearTimeout(timer); }
   } finally { socket.close(); }
   await checkActiveDemoOtp();
-  console.log("Local development acceptance passed: normal demo OTP request/code/verify and Better Auth session, strict host/origin/capability guards, real verified publication, test-only checkout, nonce-protected signed settlement, retained pending token/profile/store on restart, simulated paid receipts, and disabled demo endpoints in the normal Worker.");
+  await checkSadeCutover();
+  console.log("Local development acceptance passed: normal demo OTP request/code/verify and Better Auth session, strict host/origin/capability guards, real Sade publication and four-product cart pricing, interrupted clean/pending source cutovers, retained drafts/appearance/orders/profile/payment settings, complete2 restart idempotence, test-only checkout, nonce-protected signed settlement, simulated paid receipts, and disabled demo endpoints in the normal Worker.");
 } finally {
   await host.dispose();
   await rm(stateDirectory, { recursive: true, force: true });
