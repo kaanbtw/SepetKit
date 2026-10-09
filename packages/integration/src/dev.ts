@@ -1,5 +1,5 @@
 import { convertV4MiniflareOptions, Miniflare, Request as NativeRequest } from "miniflare";
-import { mkdir, open, readFile, rename, rm, unlink } from "node:fs/promises";
+import { mkdir, open, readFile, rename, rm, stat, unlink } from "node:fs/promises";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,6 +13,8 @@ import { escapeHtml } from "@sepetkit/api/tooling/mailer";
 import { createServer as createViteServer } from "vite";
 import type { ViteDevServer } from "vite";
 import { repositoryPaths } from "./repository-paths";
+
+const EMBED_ASSET_PATHS = new Set(["/embed.js", "/cart-appearance.js", "/cart-view.js"]);
 
 export interface DevelopmentHostOptions { port?: number; stateDirectory?: string; workerPath?: string; frontend?: boolean }
 export interface DevelopmentHost { origin: string; storeUrl: string; inboxUrl: string; dispose(): Promise<void> }
@@ -99,7 +101,7 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
       landingFrontend.middlewares(incoming, outgoing, () => outgoing.writeHead(404).end("Not found"));
       return;
     }
-    if (frontend && pathname !== "/api" && !pathname.startsWith("/api/") && pathname !== "/dev" && !pathname.startsWith("/dev/") && !["/embed.js", "/cart-appearance.js", "/cart-view.js"].includes(pathname)) {
+    if (frontend && pathname !== "/api" && !pathname.startsWith("/api/") && pathname !== "/dev" && !pathname.startsWith("/dev/") && !EMBED_ASSET_PATHS.has(pathname)) {
       frontend.middlewares(incoming, outgoing, () => outgoing.writeHead(404).end("Not found"));
       return;
     }
@@ -251,6 +253,13 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
       try {
         const url = new URL(request.url);
         if (url.origin !== origin || url.username || url.password || request.headers.get("Host") !== authority) return safeResponse(new Response("Invalid local authority", { status: 403 }));
+        if (frontend && EMBED_ASSET_PATHS.has(url.pathname) && (request.method === "GET" || request.method === "HEAD")) {
+          const assetPath = join(repositoryPaths.assetsRoot, url.pathname.slice(1));
+          if (request.method === "HEAD") await stat(assetPath);
+          return safeResponse(new Response(request.method === "HEAD" ? null : await readFile(assetPath), {
+            headers: { "Content-Type": "text/javascript; charset=utf-8", "Access-Control-Allow-Origin": "*" },
+          }), true);
+        }
         const developmentRoute = url.pathname.startsWith("/api/dev/") || url.pathname === "/dev" || url.pathname.startsWith("/dev/");
         if (developmentRoute) {
           const incomingOrigin = request.headers.get("Origin");
