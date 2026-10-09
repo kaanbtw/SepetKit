@@ -31,6 +31,10 @@ export function mountCart({ container, document: store, appearance, active, pers
   const node = (tag, text, className) => { const value = doc.createElement(tag); if (text !== undefined) value.textContent = text; if (className) value.className = className; return value; };
   let disposed = false;
   let settings = parseCartAppearance(appearance);
+  let presentation = { kind: 'dock' };
+  const originalParent = container.parentNode;
+  const originalNext = container.nextSibling;
+  const rows = new Map();
   const products = new Map(store.products.map(product => [product.id, product]));
   const quantities = new Map();
   let storage;
@@ -57,8 +61,10 @@ export function mountCart({ container, document: store, appearance, active, pers
   panel.id = 'sepet-cart'; panel.hidden = true; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Sepet');
   const launcher = button('', () => open(panel.hidden)); launcher.className = 'launcher'; launcher.setAttribute('aria-controls', panel.id); launcher.setAttribute('aria-expanded', 'false');
   const close = button('Kapat', () => open(false));
-  const head = node('div', undefined, 'row head'); head.append(node('h2', store.storeName), close);
+  const title = node('h2', store.storeName);
+  const head = node('div', undefined, 'row head'); head.append(title, close);
   const lines = node('div'); const total = node('p'); const announcement = node('p', '', 'announcement'); announcement.setAttribute('aria-live', 'polite'); announcement.setAttribute('role', 'status');
+  const empty = node('p');
   const status = node('p', '', 'small'); status.id = 'sepet-checkout-status'; status.setAttribute('role', 'status');
   const clear = button('Sepeti temizle', () => { if (!active() || disposed) return; quantities.clear(); save(); render(); close.focus(); announce('Sepet temizlendi.'); emit('cart-change'); });
   const pay = button('Ödemeye geç', () => {
@@ -78,20 +84,40 @@ export function mountCart({ container, document: store, appearance, active, pers
   }
   function open(value) { if (disposed || !active()) return; panel.hidden = !value; launcher.setAttribute('aria-expanded', String(value)); (value ? close : launcher).focus({ preventScroll: true }); emit(value ? 'cart-open' : 'cart-close'); }
   function render(focusId, focusAction) {
-    lines.replaceChildren(); let amount = 0; let count = 0; let missing = false;
+    let amount = 0; let count = 0; let missing = false;
+    for (const [id, entry] of rows) if (!quantities.has(id)) { entry.row.remove(); rows.delete(id); }
     for (const [id, quantity] of quantities) {
       const product = products.get(id); const name = product?.name || 'Artık kullanılamayan ürün'; count += quantity;
-      const row = node('div', undefined, 'line'); row.append(node('strong', name));
-      if (product) { const subtotal = product.priceMinor * quantity; amount += subtotal; row.append(node('p', `${format(product.priceMinor)} × ${quantity} = ${format(subtotal)}`)); }
-      else { missing = true; row.append(node('p', 'Bu ürünü kaldırıp devam edin.')); }
-      const controls = node('div', undefined, 'row');
-      for (const [action, label, next] of [['minus', '−', quantity - 1], ['plus', '+', quantity + 1], ['remove', 'Kaldır', 0]]) {
-        const control = button(label, () => change(id, next, action)); control.setAttribute('aria-label', `${name} ${action === 'minus' ? 'adet azalt' : action === 'plus' ? 'adet artır' : 'kaldır'}`); control.disabled = action === 'plus' && (quantity >= 99 || !product); controls.append(control);
-        if (id === focusId && action === focusAction) queueMicrotask(() => { if (!disposed && control.isConnected) (control.disabled ? close : control).focus({ preventScroll: true }); });
+      let entry = rows.get(id);
+      if (!entry) {
+        const row = node('div', undefined, 'line');
+        const image = node('img', undefined, 'product-image'); image.alt = ''; image.referrerPolicy = 'no-referrer'; image.loading = 'lazy';
+        let imageUrl;
+        try { const url = new URL(product?.imageUrl); if (url.protocol === 'https:' || url.protocol === 'http:') imageUrl = url.href; } catch {}
+        const detail = node('p'); const controls = node('div', undefined, 'row'); const buttons = new Map();
+        entry = { row, image, imageUrl, imageFailed: false, detail, buttons };
+        image.addEventListener('error', () => { entry.imageFailed = true; image.hidden = true; });
+        row.append(image, node('strong', name), detail);
+        for (const [action, label] of [['minus', '−'], ['plus', '+'], ['remove', 'Kaldır']]) {
+          const control = button(label, () => { const current = quantities.get(id) || 0; change(id, action === 'minus' ? current - 1 : action === 'plus' ? current + 1 : 0, action); });
+          control.setAttribute('aria-label', `${name} ${action === 'minus' ? 'adet azalt' : action === 'plus' ? 'adet artır' : 'kaldır'}`);
+          buttons.set(action, control); controls.append(control);
+        }
+        row.append(controls); rows.set(id, entry); lines.append(row);
       }
-      row.append(controls); lines.append(row);
+      entry.image.hidden = !settings.showImages || !entry.imageUrl || entry.imageFailed;
+      if (!entry.image.hidden && !entry.image.src) entry.image.src = entry.imageUrl;
+      if (product) { const subtotal = product.priceMinor * quantity; amount += subtotal; entry.detail.textContent = `${format(product.priceMinor)} × ${quantity} = ${format(subtotal)}`; }
+      else { missing = true; entry.detail.textContent = 'Bu ürünü kaldırıp devam edin.'; }
+      entry.buttons.get('plus').disabled = quantity >= 99 || !product;
+      if (id === focusId && focusAction) { const control = entry.buttons.get(focusAction); queueMicrotask(() => { if (!disposed && control?.isConnected) (control.disabled ? close : control).focus({ preventScroll: true }); }); }
     }
-    if (!quantities.size) lines.append(node('p', 'Sepetiniz boş.'));
+    empty.textContent = settings.emptyMessage;
+    if (!quantities.size && empty.parentNode !== lines) lines.append(empty);
+    else if (quantities.size && empty.parentNode) empty.remove();
+    title.textContent = settings.cartTitle ?? store.storeName;
+    panel.setAttribute('aria-label', title.textContent);
+    pay.textContent = settings.checkoutLabel; launcher.dataset.style = settings.launcherStyle;
     total.textContent = (missing ? 'Kullanılabilir ürünlerin toplamı: ' : 'Toplam: ') + format(amount); launcher.textContent = cartLauncherText(settings, count);
     clear.disabled = !quantities.size;
     pay.disabled = !quantities.size || missing || !checkout?.enabled || !checkout?.providerReady;
@@ -104,9 +130,22 @@ export function mountCart({ container, document: store, appearance, active, pers
     save(); render(id, action); if (!quantity && action) close.focus({ preventScroll: true });
     announce(`${products.get(id)?.name || 'Ürün'}: ${quantity} adet.`); emit('cart-change');
   }
-  function setAppearance(value) { settings = parseCartAppearance(value); const presentation = cartAppearanceStyle(settings); for (const [name, value] of Object.entries(presentation.variables)) container.style.setProperty(name, value); dock.dataset.side = presentation.dockSide; container.style.colorScheme = settings.theme; render(); }
+  function setAppearance(value) { settings = parseCartAppearance(value); const appearanceStyle = cartAppearanceStyle(settings); for (const [name, value] of Object.entries(appearanceStyle.variables)) container.style.setProperty(name, value); container.style.fontSize = appearanceStyle.variables['--sepet-font-size']; container.style.fontWeight = appearanceStyle.variables['--sepet-font-weight']; dock.dataset.side = appearanceStyle.dockSide; container.style.colorScheme = settings.theme; render(); }
+  function setPresentation(value) {
+    if (disposed) return;
+    if (value.kind !== 'dock' && value.kind !== 'workspace') throw new TypeError('invalid_presentation');
+    if (value.kind === 'workspace' && (!value.stage || value.stage.ownerDocument !== doc || value.stage === container || container.contains(value.stage))) throw new TypeError('invalid_presentation');
+    if (presentation.kind === value.kind && (value.kind === 'dock' || presentation.stage === value.stage)) return;
+    presentation = value; dock.dataset.presentation = value.kind; container.dataset.sepetPresentation = value.kind;
+    if (value.kind === 'workspace') { value.stage.append(container); panel.setAttribute('role', 'region'); panel.hidden = false; launcher.setAttribute('aria-expanded', 'true'); }
+    else {
+      if (originalParent) originalParent.insertBefore(container, originalNext?.parentNode === originalParent ? originalNext : null);
+      else container.remove();
+      panel.setAttribute('role', 'dialog'); panel.hidden = true; launcher.setAttribute('aria-expanded', 'false');
+    }
+  }
   const keyboard = event => {
-    if (panel.hidden || disposed || !panel.contains(root.activeElement)) return;
+    if (presentation.kind === 'workspace' || panel.hidden || disposed || !panel.contains(root.activeElement)) return;
     if (event.key === 'Escape') { event.preventDefault(); open(false); }
     else if (event.key === 'Tab' && panel.contains(root.activeElement)) {
       const controls = [...panel.querySelectorAll('button:not(:disabled)')]; const first = controls[0]; const last = controls.at(-1);
@@ -123,6 +162,7 @@ export function mountCart({ container, document: store, appearance, active, pers
     getItems: items,
     confirmPaid(purchased) { const remaining = subtractPurchased(items(), purchased); quantities.clear(); for (const item of remaining) quantities.set(item.productId, item.quantity); save(); render(); announce('Ödeme doğrulandı. Satın alınan ürünler sepetten kaldırıldı.'); emit('checkout-paid'); },
     setAppearance,
+    setPresentation,
     dispose() { disposed = true; doc.removeEventListener('keydown', keyboard); view.removeEventListener('storage', sync); root.replaceChildren(); }
   };
 }

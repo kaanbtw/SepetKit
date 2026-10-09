@@ -41,8 +41,11 @@ function cartFixture({ stored = null, unavailable = false, enabled = true } = {}
   };
   class Node {
     constructor(tag) { this.tag = tag; this.ownerDocument = doc; this.children = []; this.listeners = new Map(); this.attributes = new Map(); this.dataset = {}; this.style = { setProperty() {} }; this.isConnected = true; }
-    append(...children) { this.children.push(...children); }
-    replaceChildren(...children) { this.children = children; }
+    append(...children) { for (const child of children) { child.remove(); child.parentNode = this; this.children.push(child); } }
+    insertBefore(child, next) { child.remove(); child.parentNode = this; const index = this.children.indexOf(next); this.children.splice(index < 0 ? this.children.length : index, 0, child); }
+    remove() { if (this.parentNode) { const parent = this.parentNode; parent.children.splice(parent.children.indexOf(this), 1); this.parentNode = null; } }
+    get nextSibling() { return this.parentNode?.children[this.parentNode.children.indexOf(this) + 1] ?? null; }
+    replaceChildren(...children) { for (const child of [...this.children]) child.remove(); this.append(...children); }
     setAttribute(key, value) { this.attributes.set(key, value); }
     addEventListener(type, listener) { this.listeners.set(type, listener); }
     attachShadow() { this.shadowRoot = new Node('shadow'); return this.shadowRoot; }
@@ -52,10 +55,11 @@ function cartFixture({ stored = null, unavailable = false, enabled = true } = {}
     click() { if (!this.disabled) this.listeners.get('click')?.(); }
   }
   const container = new Node('host');
+  const parent = new Node('body'); const sibling = new Node('aside'); parent.append(container, sibling);
   const events = [];
   const launched = [];
   const controller = mountCart({ container, document: { storeName: 'Shop', currency: 'TRY', products: [{ id: productId, name: 'Tea', priceMinor: 4990 }] }, appearance: DEFAULT_CART_APPEARANCE, active: () => true, persistence: { key: 'cart', siteRevision: 3 }, checkout: { enabled, providerReady: true, launch: items => launched.push(items) }, onEvent: (type, detail) => events.push({ type, detail }) });
-  return { controller, container, data, events, launched, documentEvents, viewEvents, button: text => container.shadowRoot.querySelectorAll().find(node => node.textContent === text) };
+  return { controller, container, parent, sibling, stage: new Node('stage'), data, events, launched, documentEvents, viewEvents, button: text => container.shadowRoot.querySelectorAll().find(node => node.textContent === text) };
 }
 describe('cart controller behavior', () => {
   test('caps quantities, persists only IDs and quantities, and restores reloads', () => {
@@ -114,4 +118,39 @@ test('cart keyboard focus stays inside its own panel and Escape restores launche
   fixture.documentEvents.get('keydown')({key:'Escape',preventDefault(){}});
   expect(fixture.container.shadowRoot.activeElement).toBe(launcher);
   expect(launcher.attributes.get('aria-expanded')).toBe('false');
+});
+
+test('appearance changes retain focused controls, quantities and open state', () => {
+  const fixture = cartFixture();
+  fixture.controller.addProduct(productId);
+  const launcher = fixture.button('Sepeti aç (1)'); launcher.click();
+  const plus = fixture.button('+'); plus.focus();
+  fixture.controller.setAppearance({ ...DEFAULT_CART_APPEARANCE, width: 560, density: 'compact', cartTitle: 'Basket', showLauncherCount: false });
+  expect(fixture.button('+')).toBe(plus);
+  expect(fixture.container.shadowRoot.activeElement).toBe(plus);
+  expect(launcher.attributes.get('aria-expanded')).toBe('true');
+  plus.click();
+  expect(fixture.controller.getItems()).toEqual([{ productId, quantity: 2 }]);
+});
+
+test('workspace reparents the same host, delegates keyboard and restores dock location', () => {
+  const fixture = cartFixture();
+  fixture.controller.addProduct(productId);
+  const plus = fixture.button('+');
+  fixture.controller.setPresentation({ kind: 'workspace', stage: fixture.stage });
+  expect(fixture.container.parentNode).toBe(fixture.stage);
+  plus.focus();
+  let prevented = false;
+  fixture.documentEvents.get('keydown')({ key: 'Escape', preventDefault() { prevented = true; } });
+  expect(prevented).toBe(false);
+  const launcher = fixture.button('Sepeti aç (1)');
+  launcher.click();
+  fixture.controller.setPresentation({ kind: 'workspace', stage: fixture.stage });
+  expect(launcher.attributes.get('aria-expanded')).toBe('false');
+  launcher.click();
+  fixture.controller.setPresentation({ kind: 'dock' });
+  expect(fixture.parent.children).toEqual([fixture.container, fixture.sibling]);
+  expect(launcher.attributes.get('aria-expanded')).toBe('false');
+  expect(fixture.button('+')).toBe(plus);
+  expect(fixture.controller.getItems()).toEqual([{ productId, quantity: 1 }]);
 });

@@ -9,10 +9,11 @@
   let parseCartAppearance;
   let canonicalCartAppearance;
   let defaultCartAppearance;
+  let cartAppearanceStyle;
   let mountCart;
   let parseStoredCart;
   let checkoutHandoff;
-  const modulesReady = modules.then(([appearance, view]) => { parseAppearanceSnapshot = appearance.parseAppearanceSnapshot; parseCartAppearance = appearance.parseCartAppearance; canonicalCartAppearance = appearance.canonicalCartAppearance; defaultCartAppearance = appearance.DEFAULT_CART_APPEARANCE; mountCart = view.mountCart; parseStoredCart = view.parseStoredCart; checkoutHandoff = view.checkoutHandoff; });
+  const modulesReady = modules.then(([appearance, view]) => { parseAppearanceSnapshot = appearance.parseAppearanceSnapshot; parseCartAppearance = appearance.parseCartAppearance; canonicalCartAppearance = appearance.canonicalCartAppearance; defaultCartAppearance = appearance.DEFAULT_CART_APPEARANCE; cartAppearanceStyle = appearance.cartAppearanceStyle; mountCart = view.mountCart; parseStoredCart = view.parseStoredCart; checkoutHandoff = view.checkoutHandoff; });
   modulesReady.catch(() => notice("SepetKit arayüzü yüklenemedi. Sayfayı yeniden yükleyin."));
   function appearanceValid(value) { try { return parseAppearanceSnapshot(value).merchantId === merchantId; } catch { return false; } }
   const publicBody = `${merchantId}:${publicToken}`;
@@ -608,10 +609,6 @@
     let reading = false;
     let activeTool = "none";
     let draftCart;
-    let closePreviewCart = () => {};
-    const compactViewport = window.matchMedia("(max-width:960px)");
-    const compactChanged = () => { if (compactViewport.matches && activeTool !== "none") closePreviewCart(); };
-    compactViewport.addEventListener("change", compactChanged);
     let working = clone(saved.document);
     let conflict = false;
     let saving = null;
@@ -638,6 +635,11 @@
       .dock-highlight[data-pressing]{background:color-mix(in oklab,var(--ink) 15%,transparent)}
       .dock-separator{flex:none;width:1px;height:20px;margin-inline:2px;background:color-mix(in oklab,var(--ink) 12%,transparent)}
       .compact{padding:5px 8px;min-height:44px}.color-controls{display:flex;gap:8px}.color-controls input[type=color]{width:64px;flex:none}.panel-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+      .workspace{--ink:#ededed;--strong:#ededed;--muted:#b5b5b5;--paper:#232323;--default:#333333;--field:#292929;--line:#414141;--control-line:#666666;--accent:#ededed;--primary:#ededed;--primary-ink:#232323;color-scheme:dark;position:fixed;inset:0;width:min(1440px,calc(100vw - 32px));height:min(920px,calc(100dvh - 32px));max-width:none;max-height:none;margin:auto;padding:0;border:1px solid var(--line);border-radius:20px;background:var(--paper);color:var(--ink);pointer-events:auto;overflow:hidden}
+      .workspace::backdrop{background:#0009}.workspace[open]{display:flex;flex-direction:column}.workspace-head,.workspace-footer{flex:none;padding:16px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:12px}.workspace-head h2{font-size:18px}.workspace-head .row{flex-wrap:nowrap}.workspace-footer{border-bottom:0;border-top:1px solid var(--line);align-items:flex-start}.workspace-footer .tools{border:0;padding:0;margin:0}.workspace button{font-size:13px;white-space:normal}.workspace button:focus-visible,.workspace input:focus-visible,.workspace select:focus-visible{outline:2px solid #ededed;outline-offset:2px}
+      .workspace-grid{display:grid;grid-template-columns:240px minmax(0,1fr) 240px;flex:1;min-height:0;overflow:hidden}.appearance-rail{padding:20px;overflow:auto;overscroll-behavior:contain}.appearance-rail legend{float:none;width:100%;font-size:16px;font-weight:500;margin-bottom:8px}.appearance-rail h3{border-top:1px solid var(--line);padding-top:20px}.appearance-rail label{gap:6px}.appearance-rail input[type=checkbox]{width:24px;min-height:24px;accent-color:#ededed}.check-field{display:flex;align-items:center;min-height:44px;gap:10px}.color-field{margin:14px 0}.color-field>label{margin:0 0 6px}.color-field .color-controls{align-items:center}.color-field input[type=color]{padding:4px;width:44px}.color-field button{width:100%;margin-top:6px;min-height:44px}.range-label{display:flex;justify-content:space-between;gap:8px}.range-label output{color:var(--muted)}.workspace-preview{min-width:0;padding:24px;background:#191919;display:flex;flex-direction:column;align-items:center;gap:12px;overflow:auto}.cart-stage{position:relative;display:flex;align-items:center;width:100%;max-width:620px;min-height:360px;flex:1;scroll-margin-top:16px}.workspace[data-preview=mobile] .cart-stage{max-width:390px}.preview-note{width:100%;max-width:620px;margin:0}.preview-return{display:none}.workspace-validation{margin:0 0 4px}.workspace-state{min-width:0;flex:1}.workspace-state p{margin:0 0 4px}.workspace-view{width:auto}
+      @media(max-width:1099px){.workspace-grid{grid-template-columns:1fr 1fr;overflow:auto;align-content:start}.workspace-preview{grid-column:1/-1;grid-row:1;overflow:visible;padding:20px}.cart-stage{flex:none;min-height:360px}.appearance-rail{overflow:visible}.workspace-footer{flex-wrap:wrap}.workspace-state{flex-basis:100%}.preview-return{display:block;width:100%;margin-bottom:16px}}
+      @media(max-width:599px){.workspace{width:100%;height:100dvh;border-radius:0;border:0;overflow:auto;overscroll-behavior:contain}.workspace-head{padding:12px;flex-wrap:wrap}.workspace-head .row{gap:6px}.workspace-grid{grid-template-columns:1fr;flex:none;overflow:visible}.workspace-preview{padding:16px 12px}.appearance-rail{padding:20px 16px}.workspace-footer{padding:12px 12px max(12px,env(safe-area-inset-bottom))}.workspace-footer .tools{width:100%;display:grid;grid-template-columns:1fr 1fr}.workspace-footer .primary{grid-column:1/-1}.workspace-head h2{font-size:16px}}
       @media(max-width:480px){.box{padding:16px}.dock{padding:4px;gap:3px}.dock button{padding-inline:10px;font-size:12px}}
       @media(prefers-reduced-motion:reduce){.dock-highlight{transition:opacity .09s linear,background-color .09s linear}.dock button{transition:none}}
     `));
@@ -687,35 +689,96 @@
     mappingHead.append(title, button("Daralt", () => setTool("none")));
     panel.id = "sepet-mapping-panel";
     panel.append(element("p", "SEPETKIT / ÖZEL TASLAK", "summary"), mappingHead, element("p", "Eşlemeler sadece bu pencerede görünür. Yayın için kontrol panelindeki açık onay gerekir.", "small"), status, message, body, controls, element("p", "Eşlemeler tam sayfa yoluna bağlıdır; sorgu ve hash ayrılmaz. iframe, gölge DOM ve iç içe etkileşimli hedefler desteklenmez.", "small"));
-    const appearancePanel = element("section", undefined, "box editor");
+    const appearancePanel = element("dialog", undefined, "workspace");
     appearancePanel.id = "sepet-appearance-panel";
-    appearancePanel.setAttribute("aria-label", "Sepet görünümü");
-    const appearanceHead = element("div", undefined, "panel-head");
-    appearanceHead.append(element("h2", "Sepet görünümü"), button("Daralt", () => setTool("none")));
-    const appearanceBody = element("fieldset");
-    function appearanceField(label, input) { const field = element("label", label); field.append(input); appearanceBody.append(field); return field; }
+    appearancePanel.setAttribute("aria-labelledby", "sepet-workspace-title");
+    const appearanceHead = element("header", undefined, "workspace-head");
+    const appearanceTitle = element("h2", "Sepeti düzenle"); appearanceTitle.id = "sepet-workspace-title";
     function choices(options) { const input = element("select"); for (const [value, label] of options) { const option = element("option", label); option.value = value; input.append(option); } return input; }
-    const theme = choices([["dark", "Koyu"], ["light", "Açık"]]);
-    appearanceField("Tema", theme);
-    const color = element("input"); color.type = "color"; color.setAttribute("aria-label", "Vurgu rengini seç");
-    const hex = element("input"); hex.maxLength = 7; hex.spellcheck = false; hex.setAttribute("aria-label", "HEX renk"); hex.setAttribute("aria-describedby", "sepet-appearance-validation");
-    const colors = element("div", undefined, "color-controls"); colors.append(color, hex);
-    appearanceField("Vurgu rengi · HEX", colors);
-    const radius = element("input"); radius.type = "range"; radius.min = "0"; radius.max = "24"; radius.step = "1";
-    const radiusLabel = appearanceField("Köşe yuvarlaklığı", radius);
-    const position = choices([["bottom-right", "Sağ alt"], ["bottom-left", "Sol alt"]]);
-    appearanceField("Ekrandaki konum", position);
-    const launcherLabel = element("input"); launcherLabel.setAttribute("aria-describedby", "sepet-appearance-validation");
-    appearanceField("Sepet düğmesi metni · 1–40 karakter", launcherLabel);
-    const validation = element("p", "", "error small"); validation.id = "sepet-appearance-validation"; validation.setAttribute("role", "alert");
+    const previewMode = choices([["desktop", "Masaüstü"], ["mobile", "Mobil"]]); previewMode.className = "workspace-view"; previewMode.setAttribute("aria-label", "Önizleme boyutu");
+    previewMode.addEventListener("change", () => { appearancePanel.dataset.preview = previewMode.value; });
+    const headActions = element("div", undefined, "row"); headActions.append(previewMode, button("Kapat", () => setTool("none")));
+    appearanceHead.append(appearanceTitle, headActions);
+    const appearanceGrid = element("div", undefined, "workspace-grid");
+    const appearanceBody = element("fieldset", undefined, "appearance-rail");
+    appearanceBody.append(element("legend", "Görünüm"));
+    const contentBody = element("fieldset", undefined, "appearance-rail");
+    contentBody.append(element("legend", "İçerik ve düğme"));
+    const previewArea = element("section", undefined, "workspace-preview"); previewArea.setAttribute("aria-label", "Gerçek sepet önizlemesi");
+    const cartStage = element("div", undefined, "cart-stage"); cartStage.id = "sepet-cart-preview"; cartStage.tabIndex = -1;
+    const previewInstruction = element("p", "Bu gerçek taslak sepettir. Boşsa çalışma alanını kapatıp sitedeki eşlenmiş ürün butonlarından ürün ekleyin. Örnek ürün eklenmez.", "small preview-note");
+    const widthInstruction = element("p", "Tercih edilen genişlik kullanılabilir alana sığdırılır. Mobil görünüm yalnızca bu önizlemeyi daraltır.", "small preview-note");
+    previewArea.append(cartStage, previewInstruction, widthInstruction);
+    for (const rail of [appearanceBody, contentBody]) rail.append(button("Önizlemeye dön", () => { previewArea.scrollIntoView({ block: "start" }); cartStage.focus({ preventScroll: true }); }));
+    for (const rail of [appearanceBody, contentBody]) rail.lastChild.className = "preview-return";
+    const appearanceInputs = new Map();
+    const colorInputs = new Map();
+    const rangeOutputs = new Map();
+    function appearanceField(rail, label, input, key, type = "text") {
+      const field = element("label", label); field.append(input); rail.append(field);
+      input.id = `sepet-appearance-${key}`; field.htmlFor = input.id;
+      if (type === "boolean") field.className = "check-field";
+      input.setAttribute("aria-describedby", "sepet-appearance-validation");
+      appearanceInputs.set(key, { input, type });
+      input.addEventListener("input", () => {
+        if (disposed || mutationBusy() || !authorized()) return;
+        workingAppearance[key] = type === "boolean" ? input.checked : type === "number" ? Number(input.value) : type === "nullable" && !input.value.trim() ? null : input.value;
+        appearanceMessage.textContent = ""; updateAppearance();
+      });
+      return field;
+    }
+    function selectField(rail, label, key, options, type) { return appearanceField(rail, label, choices(options), key, type); }
+    function textField(rail, label, key, max, nullable = false) { const input = element("input"); input.maxLength = max * 2; return appearanceField(rail, label, input, key, nullable ? "nullable" : "text"); }
+    function rangeField(label, key, min, max, unit) {
+      const input = element("input"); input.type = "range"; input.min = String(min); input.max = String(max); input.step = "1";
+      const field = appearanceField(appearanceBody, "", input, key, "number");
+      const caption = element("span", undefined, "range-label"); const output = element("output");
+      caption.append(element("span", label), output); field.prepend(caption); rangeOutputs.set(key, { output, unit });
+    }
+    function colorField(label, key, nullable) {
+      const field = element("div", undefined, "color-field"); const input = element("input"); input.maxLength = 7; input.spellcheck = false; input.placeholder = nullable ? "Tema rengi" : "#0485f7";
+      const picker = element("input"); picker.type = "color"; picker.setAttribute("aria-label", `${label} seç`);
+      const controls = element("div", undefined, "color-controls"); controls.append(picker);
+      appearanceField(field, `${label} · HEX`, input, key, nullable ? "nullable" : "text"); field.append(controls); controls.append(input);
+      picker.addEventListener("input", () => { if (disposed || mutationBusy() || !authorized()) return; workingAppearance[key] = picker.value; input.value = picker.value; appearanceMessage.textContent = ""; updateAppearance(); });
+      if (nullable) { const resetColor = button("Tema rengine dön", () => { if (disposed || mutationBusy() || !authorized()) return; workingAppearance[key] = null; input.value = ""; appearanceMessage.textContent = ""; updateAppearance(); }); resetColor.setAttribute("aria-label", `${label} rengini temaya sıfırla`); field.append(resetColor); }
+      appearanceBody.append(field); colorInputs.set(key, picker);
+    }
+    selectField(appearanceBody, "Tema", "theme", [["dark", "Koyu"], ["light", "Açık"]]);
+    appearanceBody.append(element("h3", "Renkler"));
+    colorField("Vurgu", "accent", false); colorField("Yüzey", "surfaceColor", true); colorField("Ana metin", "textColor", true); colorField("İkincil metin", "mutedColor", true); colorField("Dekoratif kenarlık", "borderColor", true);
+    appearanceBody.append(element("h3", "Yazı ve yerleşim"));
+    rangeField("Yazı boyutu", "fontSize", 14, 18, "px");
+    selectField(appearanceBody, "Yazı ağırlığı", "fontWeight", [["400", "Normal"], ["500", "Orta"]], "number");
+    rangeField("Tercih edilen sepet genişliği", "width", 320, 560, "px");
+    selectField(appearanceBody, "Yoğunluk", "density", [["compact", "Sıkı"], ["comfortable", "Rahat"], ["spacious", "Geniş"]]);
+    rangeField("Köşe yuvarlaklığı", "radius", 0, 24, "px");
+    selectField(appearanceBody, "Gölge", "shadow", [["none", "Yok"], ["soft", "Hafif"], ["raised", "Belirgin"]]);
+    textField(contentBody, "Sepet başlığı · en çok 120 karakter, boşsa mağaza adı", "cartTitle", 120, true);
+    textField(contentBody, "Ödeme düğmesi metni · 1–40 karakter", "checkoutLabel", 40);
+    textField(contentBody, "Boş sepet mesajı · 1–120 karakter", "emptyMessage", 120);
+    function checkField(label, key) { const input = element("input"); input.type = "checkbox"; appearanceField(contentBody, label, input, key, "boolean"); }
+    checkField("Ürün görsellerini göster", "showImages");
+    contentBody.append(element("p", "Yalnızca ürünün mevcut görseli kullanılır. Eksik veya yüklenemeyen görseller gösterilmez.", "small"), element("h3", "Sepeti açan düğme"));
+    textField(contentBody, "Sepet düğmesi metni · 1–40 karakter", "launcherLabel", 40);
+    selectField(contentBody, "Ekrandaki konum", "position", [["bottom-right", "Sağ alt"], ["bottom-left", "Sol alt"]]);
+    selectField(contentBody, "Düğme boyutu", "launcherSize", [["compact", "Küçük"], ["regular", "Normal"], ["large", "Büyük"]]);
+    selectField(contentBody, "Düğme stili", "launcherStyle", [["filled", "Dolgulu"], ["outline", "Çerçeveli"]]);
+    checkField("Düğmede ürün adedini göster", "showLauncherCount");
+    const validation = element("p", "", "error small workspace-validation"); validation.id = "sepet-appearance-validation"; validation.setAttribute("role", "alert");
+    const contrastMessage = element("p", "", "small"); contrastMessage.setAttribute("aria-live", "polite"); appearanceBody.append(contrastMessage);
     const appearanceStatus = element("p", "", "status"); appearanceStatus.setAttribute("aria-live", "polite");
     const appearanceMessage = element("p", "", "error"); appearanceMessage.setAttribute("aria-live", "polite");
-    const appearanceSave = button("Görünümü kaydet", () => void saveAppearance());
-    appearanceSave.className = "primary";
-    const resetAppearance = button("Varsayılana sıfırla", () => { if (!authorized() || mutationBusy()) return; workingAppearance = clone(defaultCartAppearance); syncAppearanceInputs(); updateAppearance(); });
+    const appearanceSave = button("Görünümü kaydet", () => void saveAppearance()); appearanceSave.className = "primary";
+    const resetAppearance = button("Varsayılana sıfırla", () => { if (!authorized() || mutationBusy() || location.pathname !== editorPath) return; workingAppearance = clone(defaultCartAppearance); syncAppearanceInputs(); updateAppearance(); });
     const appearanceReload = button("Kaydedilmiş görünümü yeniden yükle", () => void reloadAppearance());
-    const appearanceControls = element("div", undefined, "row tools"); appearanceControls.append(appearanceSave, resetAppearance, appearanceReload);
-    appearancePanel.append(appearanceHead, element("p", "Görünüm kaydedildiğinde ziyaretçiler sonraki sayfa yüklemesinde görür. Ürünler ve buton eşlemeleri yayınlanmaz.", "small"), appearanceBody, validation, appearanceStatus, appearanceMessage, appearanceControls);
+    const appearanceControls = element("div", undefined, "row tools"); appearanceControls.append(resetAppearance, appearanceReload, appearanceSave);
+    const appearanceState = element("div", undefined, "workspace-state"); appearanceState.append(validation, appearanceStatus, appearanceMessage, element("p", "Görünüm kaydı ürünleri ve buton eşlemelerini yayınlamaz.", "small"));
+    const appearanceFooter = element("footer", undefined, "workspace-footer"); appearanceFooter.append(appearanceState, appearanceControls);
+    appearanceGrid.append(appearanceBody, previewArea, contentBody);
+    appearancePanel.append(appearanceHead, appearanceGrid, appearanceFooter);
+    appearancePanel.addEventListener("cancel", event => { event.preventDefault(); setTool("none"); });
+    appearancePanel.addEventListener("close", () => { if (!disposed && !appearancePanel.open && activeTool === "appearance") setTool("none"); });
     const dock = element("div", undefined, "dock"); dock.setAttribute("aria-label", "Mağaza düzenleme araçları");
     const mappingTool = button("Butonları eşle", () => setTool(activeTool === "mapping" ? "none" : "mapping"));
     const appearanceTool = button("Sepeti düzenle", () => setTool(activeTool === "appearance" ? "none" : "appearance"));
@@ -729,8 +792,14 @@
       if (disposed) return;
       const previousTool = activeTool;
       cancelPick?.(); activeTool = tool;
-      if (tool !== "none" && compactViewport.matches) closePreviewCart();
-      panel.hidden = tool !== "mapping"; appearancePanel.hidden = tool !== "appearance";
+      panel.hidden = tool !== "mapping";
+      if (tool === "appearance") {
+        if (!appearancePanel.open) appearancePanel.showModal();
+        draftCart?.setPresentation({ kind: "workspace", stage: cartStage });
+      } else {
+        draftCart?.setPresentation({ kind: "dock" });
+        if (appearancePanel.open) appearancePanel.close();
+      }
       mappingTool.setAttribute("aria-expanded", String(tool === "mapping")); appearanceTool.setAttribute("aria-expanded", String(tool === "appearance"));
       mappingTool.setAttribute("aria-pressed", String(tool === "mapping")); appearanceTool.setAttribute("aria-pressed", String(tool === "appearance"));
       if (restoreFocus) {
@@ -745,19 +814,35 @@
     function exitEditor() { if (!authorized() || (localDevelopment && mutationBusy())) return; if (!localDevelopment && (canonical(working) !== canonical(saved.document) || appearanceDirty() || mutationBusy()) && !window.confirm("Kaydedilmemiş veya sonucu beklenen değişiklikler var. Düzenleyiciden çıkılsın mı?")) return; stopEditor("", true); }
     function beforeUnload(event) { if (!disposed && (mutationBusy() || (!localDevelopment && (canonical(working) !== canonical(saved.document) || appearanceDirty())))) { event.preventDefault(); event.returnValue = ""; } }
     window.addEventListener("beforeunload", beforeUnload);
-    function syncAppearanceInputs() { theme.value = workingAppearance.theme; hex.value = workingAppearance.accent; radius.value = String(workingAppearance.radius); position.value = workingAppearance.position; launcherLabel.value = workingAppearance.launcherLabel; }
+    function syncAppearanceInputs() {
+      for (const [key, { input, type }] of appearanceInputs) {
+        if (type === "boolean") input.checked = workingAppearance[key];
+        else input.value = workingAppearance[key] === null ? "" : String(workingAppearance[key]);
+      }
+    }
     function updateAppearance() {
-      const parsed = parsedAppearance();
+      let parsed;
+      let error;
+      try { parsed = parseCartAppearance(workingAppearance); } catch (caught) { error = caught; }
       if (parsed) { lastValidAppearance = parsed; draftCart?.setAppearance(parsed); }
-      color.value = lastValidAppearance.accent;
-      radiusLabel.firstChild.textContent = `Köşe yuvarlaklığı · ${workingAppearance.radius} px`;
-      validation.textContent = parsed ? "" : "Altı basamaklı HEX renk ve 1–40 karakterlik tek satırlı düğme metni girin.";
-      hex.setAttribute("aria-invalid", String(!/^#[0-9a-f]{6}$/i.test(workingAppearance.accent)));
-      launcherLabel.setAttribute("aria-invalid", String(!parsed && /^#[0-9a-f]{6}$/i.test(workingAppearance.accent)));
+      const themePalette = cartAppearanceStyle({ ...defaultCartAppearance, theme: workingAppearance.theme }).variables;
+      const effectiveColors = { surfaceColor: themePalette["--sepet-surface"], textColor: themePalette["--sepet-foreground"], mutedColor: themePalette["--sepet-muted"], borderColor: themePalette["--sepet-border"] };
+      for (const [key, picker] of colorInputs) picker.value = /^#[0-9a-f]{6}$/i.test(workingAppearance[key]) ? workingAppearance[key] : key === "accent" ? lastValidAppearance.accent : effectiveColors[key];
+      for (const [key, { output, unit }] of rangeOutputs) output.textContent = `${workingAppearance[key]} ${unit}`;
+      validation.textContent = parsed ? "" : error?.message === "invalid_contrast" ? "Metin ve yüzey renklerinin etkin kontrastı 4,5:1 altında. Ana metin, ikincil metin veya yüzey rengini değiştirin ya da Tema rengine dön ile sıfırlayın. Önizleme son geçerli görünümü gösteriyor." : "Altı basamaklı HEX renk ve belirtilen uzunlukta tek satırlı metin girin. Önizleme son geçerli görünümü gösteriyor.";
+      for (const [key, { input, type }] of appearanceInputs) {
+        let invalid = !input.checkValidity();
+        if (colorInputs.has(key)) invalid = !(type === "nullable" && workingAppearance[key] === null) && !/^#[0-9a-f]{6}$/i.test(workingAppearance[key]);
+        if (["cartTitle", "checkoutLabel", "emptyMessage", "launcherLabel"].includes(key)) {
+          const value = workingAppearance[key]; const max = key === "cartTitle" || key === "emptyMessage" ? 120 : 40;
+          invalid = value !== null && (typeof value !== "string" || !value.trim() || [...value.trim()].length > max || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value));
+        }
+        if (error?.message === "invalid_contrast" && ["surfaceColor", "textColor", "mutedColor"].includes(key)) invalid = true;
+        input.setAttribute("aria-invalid", String(invalid));
+      }
+      contrastMessage.textContent = `Etkin yüzey ${workingAppearance.surfaceColor || effectiveColors.surfaceColor}, ana metin ${workingAppearance.textColor || effectiveColors.textColor}, ikincil metin ${workingAppearance.mutedColor || effectiveColors.mutedColor}. ${error?.message === "invalid_contrast" ? "Kontrast yetersiz." : parsed ? "Her iki metin kontrastı en az 4,5:1." : "Kontrast için önce geçerli renk girin."} Özel renkler tema değişiminde korunur.`;
       renderState();
     }
-    for (const [input, key] of [[theme, "theme"], [hex, "accent"], [radius, "radius"], [position, "position"], [launcherLabel, "launcherLabel"]]) input.addEventListener("input", () => { if (disposed || mutationBusy() || !authorized()) return; workingAppearance[key] = key === "radius" ? Number(input.value) : input.value; appearanceMessage.textContent = ""; updateAppearance(); });
-    color.addEventListener("input", () => { if (disposed || mutationBusy() || !authorized()) return; workingAppearance.accent = color.value; hex.value = color.value; appearanceMessage.textContent = ""; updateAppearance(); });
     function syncCleanAppearance(snapshot) { if (appearanceDirty() || appearanceBlocked) return; savedAppearance = clone(snapshot); workingAppearance = clone(snapshot.appearance); syncAppearanceInputs(); updateAppearance(); }
     const errorMessages = {
       publication_cancelled: "Yayınlama iptal edildi. Kaydedilmiş taslağınız korunur.",
@@ -780,7 +865,8 @@
       publish.disabled = mutationBusy() || conflict;
       reload.hidden = !conflict;
       reload.disabled = mutationBusy();
-      appearanceBody.disabled = mutationBusy() || location.pathname !== editorPath;
+      appearanceBody.disabled = contentBody.disabled = mutationBusy() || location.pathname !== editorPath;
+      previewMode.disabled = mutationBusy();
       appearanceSave.disabled = mutationBusy() || appearanceBlocked || !parsedAppearance() || !appearanceDirty() || location.pathname !== editorPath;
       appearanceSave.setAttribute("aria-busy", String(appearanceSaving));
       resetAppearance.disabled = mutationBusy() || location.pathname !== editorPath;
@@ -792,11 +878,8 @@
       draftDispose?.();
       draftDispose = mountDocument(working, lastValidAppearance, "", () => !disposed && authorized(), (items) => { issues.textContent = items.length ? "Hedef uyarıları: " + items.join(" · ") : ""; }, 2147483646, undefined, (cart, cartHost) => {
         draftCart = cart;
-        const cartRoot = cartHost.shadowRoot;
-        const cartPanel = cartRoot.querySelector(".cart");
-        closePreviewCart = () => { if (!cartPanel.hidden) cartPanel.querySelector(".head button").click(); };
-        cartRoot.addEventListener("focusin", () => { if (compactViewport.matches && cartPanel.contains(cartRoot.activeElement)) setTool("none", false); });
-        cartHost.shadowRoot.append(element("style", "@media(max-width:960px){.dock{bottom:calc(88px + env(safe-area-inset-bottom));max-height:calc(100dvh - 104px - env(safe-area-inset-bottom) - env(safe-area-inset-top))}}"));
+        cartHost.style.setProperty("--sepet-editor-dock-offset", "88px");
+        if (activeTool === "appearance") cart.setPresentation({ kind: "workspace", stage: cartStage });
       });
     }
     function renderLists() {
@@ -996,7 +1079,7 @@
       finally { reading = false; renderState(); }
     }
     syncAppearanceInputs(); updateAppearance();
-    panel.hidden = true; appearancePanel.hidden = true;
+    panel.hidden = true;
     mappingTool.setAttribute("aria-expanded", "false"); appearanceTool.setAttribute("aria-expanded", "false");
     mappingTool.setAttribute("aria-pressed", "false"); appearanceTool.setAttribute("aria-pressed", "false");
     renderLists();
@@ -1004,7 +1087,7 @@
     renderState();
     return {
       pathChanged() { cancelPick?.(); message.textContent = location.pathname === editorPath ? "" : "Sayfa yolu değişti. Yerel eşlemeler korundu; kaydedin ve yeni sayfayı panelden açın."; renderState(); },
-      dispose() { disposed = true; cancelPick?.(); disposeDock(); compactViewport.removeEventListener("change", compactChanged); window.removeEventListener("beforeunload", beforeUnload); draftDispose?.(); draftCart = null; closePreviewCart = () => {}; host.remove(); }
+      dispose() { disposed = true; cancelPick?.(); disposeDock(); window.removeEventListener("beforeunload", beforeUnload); draftDispose?.(); draftCart = null; if (appearancePanel.open) appearancePanel.close(); host.remove(); }
     };
   }
   window.addEventListener("message", receive);

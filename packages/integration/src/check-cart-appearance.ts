@@ -77,10 +77,13 @@ const installToken = /data-sepet-token="([0-9a-f]{64})"/.exec(setup.embedCode)?.
 assert.ok(installToken);
 const installation = `${merchantId}:${installToken}`;
 let appearance = await getAppearance(owner, merchantId);
+const legacyAppearance = { version: appearance.appearance.version, theme: appearance.appearance.theme, accent: appearance.appearance.accent, radius: appearance.appearance.radius, position: appearance.appearance.position, launcherLabel: appearance.appearance.launcherLabel };
+const legacyNoOp = await json<AppearanceSnapshot>(await request(`${store}/cart-appearance`, { expectedRevision: appearance.revision, appearance: legacyAppearance }, owner), 200, "Legacy sparse defaults are a semantic no-op");
+assert.deepEqual(legacyNoOp, appearance, "Legacy shape preserves appearance CAS revision");
 const hidden = await publicResponse(installation);
 const hiddenEtag = hidden.headers.get("ETag");
 assert.ok(hiddenEtag);
-const customized: CartAppearance = { ...appearance.appearance, theme: "light", accent: "#c6ff00", radius: 0, position: "bottom-left", launcherLabel: "Çantam" };
+const customized: CartAppearance = { ...appearance.appearance, theme: "light", accent: "#c6ff00", radius: 0, position: "bottom-left", launcherLabel: "Çantam", width: 480, fontSize: 18, fontWeight: 500, density: "spacious", shadow: "soft", surfaceColor: "#ffffff", textColor: "#232323", mutedColor: "#666666", borderColor: "#dddddd", cartTitle: "Çantam", checkoutLabel: "Siparişi tamamla", emptyMessage: "Henüz ürün yok.", showImages: true, launcherSize: "large", launcherStyle: "outline", showLauncherCount: false };
 appearance = await json<AppearanceSnapshot>(await request(`${store}/cart-appearance`, { expectedRevision: appearance.revision, appearance: customized }, owner), 200, "Save appearance without publication");
 assert.equal((await publicView(installation)).mode, "hidden", "Cosmetics do not activate a hidden store");
 assert.equal((await publicResponse(installation, { etag: hiddenEtag })).status, 200, "Hidden appearance changes invalidate scoped metadata");
@@ -174,6 +177,13 @@ const malformed: readonly unknown[] = [
   { ...appearance.appearance, launcherLabel: "   " },
   { ...appearance.appearance, launcherLabel: "a\nb" },
   { ...appearance.appearance, launcherLabel: "x".repeat(41) },
+  { ...appearance.appearance, width: 561 },
+  { ...appearance.appearance, fontSize: 13 },
+  { ...appearance.appearance, fontWeight: 600 },
+  { ...appearance.appearance, showImages: "true" },
+  { ...appearance.appearance, textColor: appearance.appearance.surfaceColor },
+  { ...appearance.appearance, mutedColor: appearance.appearance.surfaceColor },
+  { ...appearance.appearance, checkoutLabel: "x".repeat(41) },
   { ...appearance.appearance, css: "body{}" },
 ];
 for (const invalid of malformed) assert.equal((await request(`${store}/cart-appearance`, { expectedRevision: appearance.revision, appearance: invalid }, owner)).status, 400, "Malformed styling is rejected without writes");
