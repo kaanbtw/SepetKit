@@ -10,7 +10,7 @@ import { startDevelopmentHost } from "./dev.ts";
 import { repositoryPaths } from "./repository-paths";
 import { applyDevelopmentMigrations, bootstrapDevelopment, issueDevelopmentSession, DEMO_EMAIL, DEMO_USER_ID, object, text, type DevelopmentDatabase, type DevelopmentWorker } from "./development-bootstrap.ts";
 import { DevelopmentProviders } from "./development-providers.ts";
-import { parseAppearanceSnapshot } from "@sepetkit/contracts/cart-appearance";
+import { canonicalCartAppearance,parseAppearanceSnapshot } from "@sepetkit/contracts/cart-appearance";
 import { SADE_PRODUCTS } from "./sade-store.ts";
 
 const workerPath = process.argv[2] ?? repositoryPaths.demoWorkerPath;
@@ -212,8 +212,11 @@ async function checkSadeCutover() {
       merchant = await read();
       await api(`${base}/publish`, "POST", { expectedDraftRevision: merchant.draftRevision, siteRevision: merchant.siteRevision });
       await api(`${base}/payments`, "PUT", { ...credentials, mode: "test", checkoutEnabled: true });
-      const appearance = parseAppearanceSnapshot(await api(`${base}/cart-appearance`));
-      const savedAppearance = await api(`${base}/cart-appearance`, "PUT", { expectedRevision: appearance.revision, appearance: { ...appearance.appearance, accent: "#305b43", showImages: true } });
+      const appearance = parseAppearanceSnapshot((await api(`${base}/editor/read`, "POST", { token: editorToken, pathname: "/dev/store" })).cartAppearance);
+      const savedAppearance = { ...appearance, revision: appearance.revision + 1, appearance: { ...appearance.appearance, accent: "#305b43", showImages: true } };
+      const seededAppearance = await db.prepare("UPDATE merchant SET cart_appearance=?,cart_appearance_revision=? WHERE id=? AND owner_user_id=?")
+        .bind(canonicalCartAppearance(savedAppearance.appearance), savedAppearance.revision, merchantId, DEMO_USER_ID).run();
+      assert.equal(seededAppearance.meta.changes, 1, "Only the isolated fixture owner's merchant receives a preserved customized appearance");
       const legacyOrder = checkoutSchema.parse(await api("/api/public/checkout", "POST", { merchantId, installationToken, siteRevision: merchant.siteRevision, publicationRevision: merchant.draftRevision, idempotencyKey: crypto.randomUUID(), items: [{ productId: teaId, quantity: 1 }], customer: { name: "Korunan alıcı", email: "sade-cutover@sepetkit.example", phone: "+905550000002", address: "Korunan yerel adres 12" }, consent: true }));
       assert.equal(legacyOrder.amountMinor, 12500);
       if (pendingDraft) {
@@ -269,7 +272,7 @@ async function checkSadeCutover() {
       merchant = await read();
       assert.equal(merchant.name, originalLive.name, "Source cutover does not rename the merchant");
       assert.equal(merchant.websiteUrl, `${origin}/dev/store`, "Source cutover retains local origin authority");
-      assert.deepEqual(await api(`${base}/cart-appearance`), savedAppearance, "Source cutover retains saved appearance and its revision");
+      assert.deepEqual(parseAppearanceSnapshot((await api(`${base}/editor/read`, "POST", { token: editorToken, pathname: "/dev/store" })).cartAppearance), savedAppearance, "Source cutover retains saved appearance and its revision");
       assert.deepEqual(await preserved(), originalState, "Source cutover preserves profile, orders and payment credentials");
       for (const original of originalProducts) {
         const id = text(object(original).id);

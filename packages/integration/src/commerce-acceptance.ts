@@ -5,6 +5,8 @@ import type { Miniflare } from "miniflare";
 import type { D1Database } from "@cloudflare/workers-types/experimental";
 import type { BuyerOrderStatus, CheckoutCustomer, CheckoutRequest, CheckoutResponse, CommerceCurrency, OrderItem } from "@sepetkit/contracts/commerce";
 import type { PaytrCredentials } from "@sepetkit/api/tooling/paytr";
+import { canonicalCartAppearance,DEFAULT_CART_APPEARANCE,parseAppearanceSnapshot } from "@sepetkit/contracts/cart-appearance";
+import { parseStoreDocument,type Binding } from "@sepetkit/contracts/editor-document";
 import { repositoryPaths } from "./repository-paths";
 
 type BoundaryRequest = Readonly<{ url: string; method: string; headers: { get(name: string): string | null }; text(): Promise<string>; json(): Promise<unknown> }>;
@@ -323,6 +325,71 @@ export async function runCommerceAcceptance(options: CommerceAcceptanceOptions):
   assert(ownerIdentity.emailVerified === true && secondIdentity.emailVerified === true && ownerIdentity.id !== secondIdentity.id, "Commerce owners are distinct actual email-verified identities");
   let store = await createStore(ownerCookie, "Acceptance Store A", "store-a.sepetkit.example.com", [12345, 205]);
   const otherStore = await createStore(secondCookie, "Acceptance Store B", "store-b.sepetkit.example.com", [599]);
+  {
+    const preservedStore = await createStore(ownerCookie, "Preserved cart appearance", "preserved-cart.sepetkit.example.com", [321]);
+    const base = `/api/merchants/${preservedStore.id}`;
+    const appearance = parseAppearanceSnapshot({ merchantId: preservedStore.id, revision: 7, appearance: { ...DEFAULT_CART_APPEARANCE, accent: "#305b43", radius: 0, position: "bottom-left", launcherLabel: "Çantam", cartTitle: "Korunan sepet", showImages: true } });
+    const seeded = await db.prepare("UPDATE merchant SET cart_appearance=?,cart_appearance_revision=? WHERE id=? AND owner_user_id=?")
+      .bind(canonicalCartAppearance(appearance.appearance), appearance.revision, preservedStore.id, text(ownerIdentity.id, "Fixture owner identity")).run();
+    assert.equal(seeded.meta.changes, 1, "Customized appearance is seeded only into this isolated owner's fixture store");
+    const persistedAppearance = async () => db.prepare("SELECT cart_appearance,cart_appearance_revision FROM merchant WHERE id=?").bind(preservedStore.id).first();
+    const originalAppearance = await persistedAppearance();
+    const grant = await expectJson(await request(`${base}/editor-session`, "POST", { siteRevision: preservedStore.siteRevision, channelId: crypto.randomUUID() }, ownerCookie), 200, "Issue actual session-bound mapping editor grant");
+    const token = text(grant.token, "Native editor grant");
+    const read = async () => expectJson(await request(`${base}/editor/read`, "POST", { token, pathname: "/products" }, ownerCookie), 200, "Read preserved appearance through the existing editor");
+    const snapshot = async () => (await db.batch([
+      db.prepare("SELECT * FROM merchant WHERE id=?").bind(preservedStore.id),
+      db.prepare("SELECT * FROM catalog_product WHERE merchant_id=? ORDER BY channel,id").bind(preservedStore.id),
+      db.prepare("SELECT * FROM catalog_binding WHERE merchant_id=? ORDER BY channel,id").bind(preservedStore.id),
+      db.prepare("SELECT * FROM catalog_state WHERE merchant_id=? ORDER BY channel").bind(preservedStore.id),
+      db.prepare("SELECT * FROM catalog_publication WHERE merchant_id=? ORDER BY revision").bind(preservedStore.id),
+    ])).map(result => result.results);
+    const retiredBody = { expectedRevision: appearance.revision, appearance: { ...appearance.appearance, accent: "#112233", launcherLabel: "Rejected replacement" } };
+    const rejectRetiredWrites = async () => {
+      const before = await snapshot();
+      await reject(await request(`${base}/cart-appearance`, "GET", undefined, ownerCookie), 404, "Retired owner appearance read route is also removed");
+      for (const method of ["POST", "PUT"]) {
+        const rejected = await expectJson(await request(`${base}/cart-appearance`, method, retiredBody, ownerCookie), 404, `Retired owner ${method} cart appearance route`);
+        assert.equal(rejected.error, "not_found");
+      }
+      const rejected = await expectJson(await request(`${base}/editor/appearance-save`, "POST", { token, pathname: "/products", ...retiredBody }, ownerCookie), 404, "Retired editor write rejects an actual session-bound grant");
+      assert.equal(rejected.error, "not_found");
+      for (const action of ["appearance-save", "unknown-action"]) {
+        await reject(await request(`${base}/editor/${action}`, "POST", { token, pathname: 42, expectedRevision: -1, appearance: null, bindings: [{ kind: "inline" }] }, ownerCookie), 404, "Unknown editor actions reject before parsing write fields");
+        const malformed = await runtime.dispatchFetch(new URL(`${base}/editor/${action}`, origin), { method: "POST", headers: { Origin: origin, Cookie: ownerCookie, "Content-Type": "application/json" }, body: "{", signal: AbortSignal.timeout(20_000) });
+        await reject(malformed, 404, "Unknown editor actions reject before parsing the request body");
+      }
+      assert.deepEqual(await snapshot(), before, "Retired writes cannot mutate appearance, drafts, live catalogs or publications");
+    };
+    const initialEditor = await read();
+    assert.deepEqual(parseAppearanceSnapshot(initialEditor.cartAppearance), appearance, "Editor reads retain the saved appearance and revision");
+    const initialPublic = await embedConfig(preservedStore);
+    assert(initialPublic.kind === "modified");
+    assert.deepEqual(parseAppearanceSnapshot(initialPublic.value.cartAppearance), appearance, "Public cart reads retain the saved appearance and revision");
+    await rejectRetiredWrites();
+    assert((await embedConfig(preservedStore, initialPublic.etag)).kind === "unchanged", "Rejected writes leave the public cart validator unchanged");
+    const product = preservedStore.items[0];
+    assert(product);
+    const changed = await expectJson(await request(`${base}/products/${product.productId}`, "PATCH", { expectedDraftRevision: preservedStore.draftRevision, product: { name: "Independent mapping product", priceMinor: 654 } }, ownerCookie), 200, "Product draft editing remains available");
+    const binding: Binding = { kind: "existing", id: crypto.randomUUID(), productId: product.productId, target: { pathname: "/products", selector: "#preserved-cart-product" } };
+    const mapped = await expectJson(await request(`${base}/editor/save`, "POST", { token, pathname: "/products", expectedDraftRevision: integer(changed.revision, "Product draft revision"), bindings: [binding] }, ownerCookie), 200, "Mapping editor saves independently of retired cart writes");
+    const draft = object(mapped.draft);
+    assert.deepEqual(parseStoreDocument(draft.document).bindings, [binding]);
+    assert.deepEqual(mapped.live, initialEditor.live, "Saving a mapping cannot publish pending products");
+    assert.deepEqual(parseAppearanceSnapshot(mapped.cartAppearance), appearance);
+    await rejectRetiredWrites();
+    assert.deepEqual(await read(), mapped, "Rejected writes cannot replace a pending mapping or product draft");
+    assert((await embedConfig(preservedStore, initialPublic.etag)).kind === "unchanged", "Draft-only edits do not invalidate the live public cart");
+    const published = await expectJson(await request(`${base}/editor/publish`, "POST", { token, pathname: "/products", expectedDraftRevision: integer(draft.revision, "Mapped draft revision") }, ownerCookie), 200, "Mapping editor publication remains available");
+    assert.deepEqual(parseStoreDocument(object(published.live).document).bindings, [binding]);
+    const publishedPublic = await embedConfig(preservedStore, initialPublic.etag);
+    assert(publishedPublic.kind === "modified" && publishedPublic.etag !== initialPublic.etag, "Independent publication invalidates the public cart validator");
+    const publishedDocument = parseStoreDocument(object(publishedPublic.value.live).document);
+    assert.equal(publishedDocument.products[0]?.priceMinor, 654, "Public cart receives the independently published product price");
+    assert.deepEqual(publishedDocument.bindings, [binding]);
+    assert.deepEqual(parseAppearanceSnapshot(publishedPublic.value.cartAppearance), appearance, "Publication preserves the customized cart read payload");
+    assert.deepEqual(await persistedAppearance(), originalAppearance, "Retired writes and mapping publication preserve the exact appearance DB record");
+  }
   const savedA = await saveSettings(store, credentialsA, "live");
   assert(savedA.readiness === true, "Verified published store with verified owner and provider credentials is ready");
   const enabledConfig = await embedConfig(store);

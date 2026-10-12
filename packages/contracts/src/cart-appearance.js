@@ -56,11 +56,9 @@ export function cartAppearanceStyle(appearance) {
 export function cartLauncherText(appearance, quantity) { return `${appearance.launcherLabel}${appearance.showLauncherCount && quantity > 0 ? ` (${quantity})` : ""}`; }
 export const CART_STYLE = `
 :host{all:initial;font-family:Inter,"Inter Fallback",ui-sans-serif,system-ui,sans-serif;color:var(--sepet-foreground);font-size:var(--sepet-font-size);line-height:1.4;font-weight:var(--sepet-font-weight);letter-spacing:normal}
-:host([data-sepet-presentation="workspace"]){display:block;width:100%;min-width:0}
 *,*::before,*::after{box-sizing:border-box;corner-shape:squircle squircle squircle squircle}[hidden]{display:none!important}
 .dock{position:fixed;bottom:max(16px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px;max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);z-index:var(--sepet-cart-layer,2147483645);align-items:flex-end}
 .dock[data-side="left"]{left:max(16px,env(safe-area-inset-left));align-items:flex-start}.dock[data-side="right"]{right:max(16px,env(safe-area-inset-right))}
-.dock[data-presentation="workspace"]{position:static;max-height:none;max-width:100%;width:100%;align-items:center}.dock[data-presentation="workspace"] .cart{max-width:100%;max-height:none}
 .cart{width:var(--sepet-width);max-width:calc(100vw - 32px);min-height:0;flex:0 1 auto;overflow:auto;background:var(--sepet-surface);color:var(--sepet-foreground);border:1px solid var(--sepet-border);border-radius:var(--sepet-surface-radius);padding:var(--sepet-padding);box-shadow:var(--sepet-shadow)}
 button{font:inherit;line-height:1.3;min-width:44px;min-height:44px;border:1px solid var(--sepet-control-border);border-radius:var(--sepet-radius);background:var(--sepet-surface);color:var(--sepet-foreground);cursor:pointer;padding:8px 12px}button:disabled{opacity:.6;cursor:default}button:focus-visible{outline:3px solid var(--sepet-focus);outline-offset:3px}
 .launcher{flex:0 0 auto;background:var(--sepet-accent);color:var(--sepet-primary-foreground);border-color:var(--sepet-accent);padding:var(--sepet-launcher-padding);max-width:100%;overflow-wrap:anywhere;box-shadow:var(--sepet-shadow)}.launcher[data-style="outline"]{background:var(--sepet-surface);color:var(--sepet-foreground);border-color:var(--sepet-control-border)}

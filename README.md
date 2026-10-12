@@ -119,7 +119,7 @@ Tamamlanma kullanıcı hesabındaki `onboarding_completed_at` alanında saklanı
 1. Mağaza adı, HTTPS website, TRY/USD/EUR para birimi ve IANA saat dilimini kaydedin. Varsayılan saat dilimi `Europe/Istanbul` olur. Sipariş kayıtları UTC, dashboard tarihleri ve gün filtreleri mağazanın saat dilimindedir. Bir hesap birden fazla mağazaya sahip olabilir; yetki owner membership ve güncel oturumdan türetilir.
 2. Verilen sürümlü script'i sitenin kapanış `</body>` etiketinden önce ekleyin. Sitenizi açıp bağlantıyı doğrulayın. Eski script sinyali dashboard'da güncelleme uyarısı gösterir.
 3. Dashboard'da ürün ekleyin; fiyatları integer küçük para biriminde saklayın. Liste sunucuda sayfalanır ve aranır; tüm katalog tarayıcıya yüklenmez.
-4. Dashboard'da **Siteyi düzenle** seçeneğine basın. Kayıtlı mağaza siteniz ayrı pencerede açılır. Alttaki floating dock'tan **Butonları eşle** veya **Sepeti düzenle** aracını açın. Mevcut düğmeleri seçilen ürüne eşleyin. Eşlemeler pathname ve tekil CSS seçicisine bağlıdır. iframe ve shadow-root içindeki merchant düğmeleri desteklenmez. Araç değiştirmek kaydedilmemiş eşlemeleri veya görünümü silmez.
+4. Dashboard'da **Siteyi düzenle** seçeneğine basın. Kayıtlı mağaza siteniz ayrı pencerede açılır. Alttaki floating dock'tan **Butonları eşle** aracını açın. Mevcut düğmeleri seçilen ürüne eşleyin. Eşlemeler pathname ve tekil CSS seçicisine bağlıdır. iframe ve shadow-root içindeki merchant düğmeleri desteklenmez. Paneli kapatıp açmak kaydedilmemiş eşlemeleri silmez.
 
    Floating dock, [Arc Floating Button Group](https://uiarc.dev/components/floating-button-group) tasarım ve etkileşimlerinin bağımsız Shadow DOM uyarlamasıdır; merchant sitesine React yüklemez. Tab ile tek duraktan girilir; sol/sağ oklar araçlar arasında, Home/End ilk/son araca geçer. Enter/Space aracı çalıştırır; Escape açık aracı kapatır. Hareket azaltma tercihi desteklenir.
 5. Taslak revizyonunu açıkça onaylayarak yayınlayın. Ürünler, eşlemeler ve mağaza metadata'sı aynı D1 batch ile atomik canlı sürüme geçer. Site yayın eylemi de tüm bu taslağı yayınlar; ayrı bir ürün-yayınlama garantisi vermez.
@@ -150,11 +150,9 @@ Güncel embed sürümü `2` ve kurulum URL'si `/embed.js?v=2` olur. Public confi
 
 Ziyaretçi sepeti merchant/origin kapsamlı yerel kayıtta yalnızca ürün kimliği ve adedi tutar; owner veya ödeme credential'ı içermez. Ürünler yeniden doğrulanır; checkout fiyatı daima sunucudaki canlı katalogdan gelir. Başarısız/pending ödeme sepeti silmez. `postMessage` tek başına ödeme kanıtı değildir: backend'den paid doğrulanır ve yalnızca ödenmiş snapshot adetleri düşülür.
 
-**Sepeti düzenle**, mağaza sayfasında ortada gerçek taslak sepetini, solda **Görünüm**, sağda **İçerik ve düğme** alanlarını açar. Sepet ve düzenleme alanı dashboard ile aynı nötr koyu renk dilini kullanır. Dar ekranlarda önizleme üstte, ayarlar altta sıralanır; **Önizlemeye dön** sepeti yeniden görünür alana getirir. Alanlara odaklanmak sepeti kapatmaz. Masaüstü ve mobil önizleme seçimi yalnızca çalışma alanının genişliğini değiştirir.
+Sepet görünümü düzenleyicisi kaldırılmıştır. Site düzenleme dock'u yalnızca **Butonları eşle** ve **Çık** eylemlerini içerir. Taslak sepeti sitedeki mevcut eşlenmiş butonlarla kullanabilirsiniz. Taslak önizlemesi ödeme almaz ve örnek ürün eklemez.
 
-Tema, vurgu, yüzey, ana ve ikincil metin, dekoratif kenarlık renklerini; yazı boyutu ve ağırlığını, 320–560 px tercih edilen genişliği, yoğunluğu, köşeleri ve gölgeyi ayarlayın. Başlık, ödeme düğmesi, boş sepet ve açıcı düğme metinlerini değiştirebilirsiniz. Mevcut ürün görsellerini açıp kapatın; açıcı düğmenin konumunu, boyutunu, dolgulu veya çerçeveli görünümünü ve adet gösterimini seçin. Özel renkleri ayrı ayrı tema rengine döndürebilirsiniz. Ana ve ikincil metin için en az 4,5:1 kontrast gerekir. Geçersiz girdide son geçerli önizleme korunur ve kayıt engellenir. HTML, CSS ve JavaScript girdisi kabul edilmez.
-
-Bu önizleme ödeme almaz ve örnek ürün eklemez. Ürün eklemek için çalışma alanını kapatıp sitedeki mevcut eşlenmiş butonları kullanın. Görünüm değişiklikleri, alanı kapatıp açma, varsayılana sıfırlama ve sunucudan görünüm yükleme sepetteki adetleri korur. **Görünümü kaydet**, bağımsız CAS revizyonuyla görünümü kaydeder; ürünleri veya eşlemeleri yayınlamaz. Ziyaretçiler sonraki sayfa yüklemesinde yeni görünümü görür. Çakışma veya belirsiz kayıt sonucu yerel girdiler korunur; yeniden kaydetmeden önce kaydedilmiş görünümü açıkça yükleyin. Eski altı alanlı v1 kayıtları yeni ayarların varsayılanlarıyla okunur. Değişmemiş görünümü kaydetmek revizyonu artırmaz; veritabanı migration'ı gerekmez. Güncellemeden önce açılmış editörleri yeniden açın.
+Mevcut mağazaların kayıtlı sepet görünümü ve revizyonu korunur. Ziyaretçi sepeti ve taslak sepeti bu ayarlarla çizilir. Yeni mağazalar varsayılan görünümü kullanır. Görünüm düzenleme, kaydetme ve sıfırlama artık yoktur. `/api/merchants/:id/cart-appearance` ve `/api/merchants/:id/editor/appearance-save` uçları `404` döndürür. Görünüm verisi public config ve yetkili editör okumasında kalır. Bu kaldırma veritabanı migration'ı gerektirmez. Güncellemeden önce açılmış editörleri yeniden açın.
 
 Manuel moda ait ayrı website örneği: `http://127.0.0.1:8790/`, ardından `bun run packages/integration/src/demo-merchant.ts <merchant-id> <installation-token>`. Ürünler kataloğa otomatik aktarılmaz. Varsayılan `bun run dev` demosu bu ek komutu gerektirmez.
 
@@ -232,7 +230,7 @@ bun run check:editor
 bun run check:cart-appearance
 ```
 
-Bunlar gerçek Wrangler/D1 signed oturumlarla tenant/session/CAS/draft-live/origin/logout/config cache davranışını çalıştırır. Rastgele test kullanıcıları oluşturur; secret veya parola yazdırmaz.
+Bu komutlar gerçek Wrangler/D1 signed oturumlarla tenant/session/CAS/draft-live/origin/logout/config cache davranışını çalıştırır. `check:cart-appearance`, korunmuş görünüm okumalarını, preview cache sınırlarını ve eşleme yayınını doğrular. Kaldırılmış görünüm yazmalarının `404` dönmesini ve mevcut kayıtları değiştirmemesini `check:worker` doğrular. Araçlar rastgele test kullanıcıları oluşturur; secret veya parola yazdırmaz.
 
 Node 24 ve derlenmiş native Worker kabulü:
 
@@ -257,7 +255,7 @@ Demo `8790` üzerinde mevcut iki merchant düğmesi sunar; son argüman yalnızc
 ### Troubleshooting ve dış kabul sınırları
 
 - OTP `503`: Resend key/from/domain, provider rejection ve suppression kayıtlarını kontrol edin; secret'ı loglamayın.
-- `409`: stale draft/site/appearance revizyonu; girdileri koruyup açıkça reload/discard yapın.
+- `409` yanıtında eski taslak veya site revizyonunu kontrol edin. Girdileri koruyup taslağı açıkça yeniden yükleyin.
 - Embed görünmüyor: origin/site revision/installation token, live publication ve merchant CSP'yi kontrol edin; GET config ile seen ACK'ını karıştırmayın.
 - Editör bağlanmıyor: popup/opener, COOP, exact origin ve güncel oturumu kontrol edin.
 - Ödeme pending: return URL değil signed callback, pinlenmiş credential/key version, amount/mode tutarlılığı ve provider callback panelini kontrol edin.

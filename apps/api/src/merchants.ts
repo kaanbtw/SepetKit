@@ -1,7 +1,7 @@
 import { createAuth } from "./auth";
 import { inputJson,json,ownerGuard,sessionGuard,revision,sqlNow,type Authority,type MerchantEnv,type MerchantContext } from "./contracts";
 import { catalogDocument,draftSummary,guardedBatch,handleProducts,pathname,publishCatalog } from "./catalog";
-import { appearanceSnapshot,editorColumns,handleCartAppearanceRequest,handleEditorRequest,livePublication,type AppearanceRow,type LiveDocumentRow } from "./editor";
+import { appearanceSnapshot,editorColumns,handleEditorRequest,livePublication,type AppearanceRow,type LiveDocumentRow } from "./editor";
 import { isUuid,type StoreDocument } from "@sepetkit/contracts/editor-document";
 import { EMBED_SCRIPT_VERSION, type MerchantView, type MerchantsResponse, type OnboardingFinishResponse } from "@sepetkit/contracts/merchant";
 import { signToken,verifyToken } from "./token";
@@ -108,7 +108,7 @@ export async function handleMerchantRequest(request:Request,env:MerchantEnv,_ctx
  }
  if(!isUuid(merchantId))return json({error:'not_found'},404);const a:Authority={merchantId,userId:session.user.id,sessionId:session.session.id};const row=await env.DB.prepare(`SELECT ${columns} FROM merchant WHERE id=? AND ${ownerGuard}`).bind(merchantId,a.userId,a.sessionId).first<MerchantRow>();if(!row)return json({error:'merchant_forbidden'},403);
  if(action==='products'||action.startsWith('products/'))return await handleProducts(request,env.DB,a,action==='products'?undefined:action.slice(9));
- if(action==='editor-session')return await handleEditorRequest(request,env,merchantId,'session');if(action.startsWith('editor/'))return await handleEditorRequest(request,env,merchantId,action.slice(7));if(action==='cart-appearance')return await handleCartAppearanceRequest(request,env,merchantId);
+ if(action==='editor-session')return await handleEditorRequest(request,env,merchantId,'session');if(action.startsWith('editor/'))return await handleEditorRequest(request,env,merchantId,action.slice(7));
  if(!action&&request.method==='GET')return response(row,env);
  if(!action&&request.method==='PATCH'){
  const b=await inputJson(request,8192),d=merchantDetails({...row,...b},env),expected=revision(b.expectedDraftRevision);const changedSite=d.siteOrigin!==row.siteOrigin;
@@ -118,6 +118,7 @@ export async function handleMerchantRequest(request:Request,env:MerchantEnv,_ctx
  if(request.method==='GET'&&action==='publications'){const publications=await env.DB.prepare('SELECT revision,site_revision AS siteRevision,published_at AS publishedAt FROM catalog_publication WHERE merchant_id=? ORDER BY published_at DESC,revision DESC LIMIT 3').bind(merchantId).all();return json({publications:publications.results});}
  if(request.method!=='POST')return json({error:'not_found'},404);
  if(action==='verify'){const verified=await env.DB.prepare(`UPDATE merchant SET verified_at=${sqlNow},updated_at=${sqlNow} WHERE id=? AND ${ownerGuard} AND last_seen_at<=${sqlNow} AND last_seen_at>=${sqlNow}-120000 RETURNING ${columns}`).bind(merchantId,a.userId,a.sessionId).first<MerchantRow>();return json({merchant:merchantView(verified??row),draftSummary:await draftSummary(env.DB,merchantId),verified:Boolean(verified)});}
+ if(!['onboarding/finish','preview','publish','rollback'].includes(action))return json({error:'not_found'},404);
  const b=await inputJson(request,4096);if(revision(b.siteRevision)!==row.siteRevision)return json({error:'stale_site'},409);
  if(action==='onboarding/finish'){
  const completed=await env.DB.prepare(`UPDATE user SET updated_at=CASE WHEN onboarding_completed_at IS NULL THEN ${sqlNow} ELSE updated_at END,onboarding_completed_at=coalesce(onboarding_completed_at,${sqlNow}) WHERE id=? AND ${sessionGuard} AND EXISTS(SELECT 1 FROM merchant WHERE id=? AND ${ownerGuard} AND site_revision=? AND (user.onboarding_completed_at IS NOT NULL OR verified_at IS NOT NULL)) RETURNING onboarding_completed_at AS onboardingCompletedAt`).bind(a.userId,a.sessionId,a.userId,merchantId,a.userId,a.sessionId,row.siteRevision).first<OnboardingFinishResponse>();

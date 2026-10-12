@@ -30,10 +30,7 @@ export function mountCart({ container, document: store, appearance, active, pers
   const root = container.attachShadow({ mode: 'open' });
   const node = (tag, text, className) => { const value = doc.createElement(tag); if (text !== undefined) value.textContent = text; if (className) value.className = className; return value; };
   let disposed = false;
-  let settings = parseCartAppearance(appearance);
-  let presentation = { kind: 'dock' };
-  const originalParent = container.parentNode;
-  const originalNext = container.nextSibling;
+  const settings = parseCartAppearance(appearance);
   const rows = new Map();
   const products = new Map(store.products.map(product => [product.id, product]));
   const quantities = new Map();
@@ -130,22 +127,8 @@ export function mountCart({ container, document: store, appearance, active, pers
     save(); render(id, action); if (!quantity && action) close.focus({ preventScroll: true });
     announce(`${products.get(id)?.name || 'Ürün'}: ${quantity} adet.`); emit('cart-change');
   }
-  function setAppearance(value) { settings = parseCartAppearance(value); const appearanceStyle = cartAppearanceStyle(settings); for (const [name, value] of Object.entries(appearanceStyle.variables)) container.style.setProperty(name, value); container.style.fontSize = appearanceStyle.variables['--sepet-font-size']; container.style.fontWeight = appearanceStyle.variables['--sepet-font-weight']; dock.dataset.side = appearanceStyle.dockSide; container.style.colorScheme = settings.theme; render(); }
-  function setPresentation(value) {
-    if (disposed) return;
-    if (value.kind !== 'dock' && value.kind !== 'workspace') throw new TypeError('invalid_presentation');
-    if (value.kind === 'workspace' && (!value.stage || value.stage.ownerDocument !== doc || value.stage === container || container.contains(value.stage))) throw new TypeError('invalid_presentation');
-    if (presentation.kind === value.kind && (value.kind === 'dock' || presentation.stage === value.stage)) return;
-    presentation = value; dock.dataset.presentation = value.kind; container.dataset.sepetPresentation = value.kind;
-    if (value.kind === 'workspace') { value.stage.append(container); panel.setAttribute('role', 'region'); panel.hidden = false; launcher.setAttribute('aria-expanded', 'true'); }
-    else {
-      if (originalParent) originalParent.insertBefore(container, originalNext?.parentNode === originalParent ? originalNext : null);
-      else container.remove();
-      panel.setAttribute('role', 'dialog'); panel.hidden = true; launcher.setAttribute('aria-expanded', 'false');
-    }
-  }
   const keyboard = event => {
-    if (presentation.kind === 'workspace' || panel.hidden || disposed || !panel.contains(root.activeElement)) return;
+    if (panel.hidden || disposed || !panel.contains(root.activeElement)) return;
     if (event.key === 'Escape') { event.preventDefault(); open(false); }
     else if (event.key === 'Tab' && panel.contains(root.activeElement)) {
       const controls = [...panel.querySelectorAll('button:not(:disabled)')]; const first = controls[0]; const last = controls.at(-1);
@@ -156,13 +139,14 @@ export function mountCart({ container, document: store, appearance, active, pers
   doc.addEventListener('keydown', keyboard);
   const sync = event => { if (persistence && event.key === persistence.key) { quantities.clear(); for (const item of parseStoredCart(event.newValue, persistence.siteRevision)) quantities.set(item.productId, item.quantity); render(); } };
   view.addEventListener('storage', sync);
-  setAppearance(settings);
+  const appearanceStyle = cartAppearanceStyle(settings);
+  for (const [name, value] of Object.entries(appearanceStyle.variables)) container.style.setProperty(name, value);
+  container.style.fontSize = appearanceStyle.variables['--sepet-font-size']; container.style.fontWeight = appearanceStyle.variables['--sepet-font-weight']; dock.dataset.side = appearanceStyle.dockSide; container.style.colorScheme = settings.theme;
+  render();
   return {
     addProduct(id) { if (!products.has(id)) return; const quantity = quantities.get(id) || 0; if (quantity >= 99) { announce('Bir ürün en fazla 99 adet olabilir.'); return; } change(id, quantity + 1); },
     getItems: items,
     confirmPaid(purchased) { const remaining = subtractPurchased(items(), purchased); quantities.clear(); for (const item of remaining) quantities.set(item.productId, item.quantity); save(); render(); announce('Ödeme doğrulandı. Satın alınan ürünler sepetten kaldırıldı.'); emit('checkout-paid'); },
-    setAppearance,
-    setPresentation,
     dispose() { disposed = true; doc.removeEventListener('keydown', keyboard); view.removeEventListener('storage', sync); root.replaceChildren(); }
   };
 }

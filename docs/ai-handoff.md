@@ -1,12 +1,16 @@
 # SepetKit status and AI handoff
 
-Updated: 2026-10-08. This is a verification snapshot, not a production-readiness certificate.
+Updated: 2026-10-12. This is a verification snapshot, not a production-readiness certificate.
 
 ## Current status
 
 The current application is deployed at https://sepet-website-prod-mvzt4zuqqi26s3kg.alsokaan.workers.dev, version `6ae94f51-2ede-47eb-abfa-9fcb602748b3` (2026-10-06), with live payments disabled. The local-demo host is not part of the hosted Worker; hosted authentication and approval controls remain normal. Real-provider production acceptance remains open.
 
 The user grants standing approval to deploy verified application changes to the existing production Worker after each change. Build and exercise the changed behavior, deploy, and verify the live page. Preserve Worker/D1 identities and secrets. This approval does not cover destructive database changes, new infrastructure, DNS changes, enabling live payments, real-money tests, or customer messages.
+
+Cart customization removal is verified locally and is not deployed. The editor dock now contains only `Butonları eşle` and `Çık`. The appearance workspace, mutable cart-controller appearance/presentation APIs, relay command and owner/editor appearance write routes are removed. Existing stored appearance values and revisions remain readable and render normally. No database migration or data reset is required.
+
+Typecheck, 105 tests, build, compiled native Worker acceptance and isolated development acceptance passed. The native regression exercises retired owner POST/PUT and session-bound editor writes, requires 404, and compares persisted appearance/catalog/publication records. Real browser checks on an isolated compiled local host covered normal demo OTP login, popup/opener connection, the two-action dock, mapping save, mapped-product cart addition and quantity preservation through mapping-panel toggles. Desktop and 390 px mobile screenshots were inspected. Cloudflare authentication and the documented private release configuration are absent on this checkout, so production deployment remains blocked.
 
 The Arc-inspired dashboard uses one management-scoped stylesheet, self-hosted Geist display headings and existing Inter body fonts. Acceptance passed typecheck, production build and release dry run. Real browser checks covered seven management pages in both themes at 1440×1000 and 390×844 (28 cases), plus long persisted Turkish store names at 320/390/768/1440px, collapsed/expanded navigation, reduced motion, mobile drawer focus return, select portals, manual dirty-change cancel/discard, invalid checkout fields and nested checkout geometry. Manual confirmations were exercised with only the local runtime metadata probe blocked; the genuine D1-backed session and merchant APIs remained active. The mobile overlay check caught an absent native `--z-index-overlay` token, fixed in the scoped bridge and verified after rebuilding.
 
@@ -22,9 +26,9 @@ Editor connection hotfix: comparing the server expiry against browser `Date.now(
 
 Navigation hotfix: leaving the cart appearance preview removed its iframe before the controller's cleanup accessed `document.defaultView`, causing `Cannot read properties of null (reading 'removeEventListener')` and the application fallback. `mountCart` now retains the original window for listener registration and removal. The detached-document regression failed before the fix and passed afterward; all 99 tests, typecheck and build passed. Real authenticated browser execution against isolated D1 exercised preview carts before leaving and completed 27 transitions across all 9 panels without console errors. Deployed cart/preview/app hashes matched the build; the deployed renderer also disposed a real removed iframe, cleared its UI, and rejected subsequent cart additions. Live account-authenticated navigation was not exercised. No migration, secret or snippet change; refresh an already-open dashboard to load the corrected bundle.
 
-The unified site editor is deployed. `Siteyi düzenle` opens the merchant popup directly from the navigation gesture, including the dirty-discard confirmation gesture. The bottom shadow-DOM dock owns persistent mapping and appearance tools. Workspace-level relay ownership survives dashboard refreshes and keeps publication approval in the top-level dashboard. Appearance saves use session/site-bound editor grants and an independent CAS revision. The separate appearance page and its sample-preview styles are removed.
+The earlier unified site-editor deployment included mapping and appearance tools. Appearance customization has since been removed locally as recorded above. `Siteyi düzenle` still opens the merchant popup directly from the navigation gesture. Workspace-level relay ownership and top-level publication approval remain unchanged.
 
-Local acceptance passed typecheck, build, 99 tests, and both real Worker/D1 editor and appearance acceptance scripts against port 8788 with the local-test flag enabled. Browser checks exercised direct launch, mapping saves, appearance preview and persistence, preserved cart items, invalid input, appearance conflicts and domain-only reload, explicit publication through dashboard refreshes, and dirty-confirmation launch. Compact-screen cart/tool separation and overflow checks passed at 320, 390, 768, 960, and 1365 pixels.
+Historical acceptance before customization removal passed typecheck, build, 99 tests, and real Worker/D1 editor and appearance scripts. Browser checks exercised direct launch, mapping saves, appearance preview and persistence, preserved cart items, invalid input, appearance conflicts and explicit publication. Those appearance-editing checks describe the retired feature, not current behavior.
 
 Deployment acceptance passed typecheck, 99 tests, build, and Wrangler dry run before uploading code and assets with `--keep-vars`. The existing production D1 binding and Alchemy tags were retained; no migration or secret upload was performed. Live entry HTML, app JS, CSS, embed JS, and cart renderer matched the local build by SHA-256. The live login page rendered without browser errors; unauthenticated session read returned 200/null and merchant access returned 401. Authenticated live dock editing was not exercised.
 
@@ -161,7 +165,7 @@ bun run build
 bun run check:worker
 ```
 
-The native harness requires Node 24. The dry-run does not deploy. `bun run dev:check` builds and exercises the isolated local demo, including restart persistence, without real provider calls or modifying user data. For the older editor/appearance fixtures, start `bun run dev:strict` with private local configuration, then run:
+The native harness requires Node 24. The dry-run does not deploy. `bun run dev:check` builds and exercises the isolated local demo, including restart persistence, without real provider calls or modifying user data. For the manual editor and preserved-cart read fixtures, start `bun run dev:strict` with private local configuration, then run:
 
 ```sh
 bun run check:editor

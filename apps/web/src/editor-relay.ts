@@ -9,7 +9,7 @@ import {
   type Binding,
 } from "@sepetkit/contracts/editor-document";
 import type { MerchantView } from "@sepetkit/contracts/merchant";
-import { parseAppearanceSnapshot, parseCartAppearance, type CartAppearance } from "@sepetkit/contracts/cart-appearance";
+import { parseAppearanceSnapshot } from "@sepetkit/contracts/cart-appearance";
 import { localDevelopment } from "./development";
 
 export type RelayState =
@@ -33,7 +33,6 @@ type Hello = Envelope & { action: "hello"; channelId?: string; pathname: string 
 type Command = Envelope & { channelId: string; requestId: string; pathname: string } & (
   | { action: "read" | "check" | "exit" }
   | { action: "save"; expectedDraftRevision: number; bindings: readonly Binding[] }
-  | { action: "appearance-save"; expectedRevision: number; appearance: CartAppearance }
   | { action: "publish"; expectedDraftRevision: number }
   | { action: "products"; q: string; cursor: string | null; limit: number }
 );
@@ -134,10 +133,6 @@ function parseMessage(input: unknown): Hello | Command {
       return { kind: "existing", id: uuid(b.id), productId: uuid(b.productId), target: { pathname: command.pathname, selector: t.selector } };
     });
     return { ...command, action: "save", expectedDraftRevision: integer(value.expectedDraftRevision), bindings };
-  }
-  if (value.action === "appearance-save") {
-    keys(value, [...commandKeys, "expectedRevision", "appearance"]);
-    return { ...command, action: "appearance-save", expectedRevision: integer(value.expectedRevision), appearance: parseCartAppearance(value.appearance) };
   }
   if (value.action === "publish") {
     keys(value, [...commandKeys, "expectedDraftRevision"]);
@@ -437,7 +432,7 @@ export function createEditorRelay({ onState, onPublished, onDraft }: {
 
   async function execute(connection: Connection, command: Command, generation: number) {
     if (!alive(connection, generation) || !connection.token || connection.nonce !== command.documentNonce) return;
-    if ((command.action === "save" || command.action === "appearance-save" || command.action === "publish") && connection.publication) {
+    if ((command.action === "save" || command.action === "publish") && connection.publication) {
       result(connection, command, generation, undefined, "publication_pending");
       return;
     }
@@ -476,9 +471,7 @@ export function createEditorRelay({ onState, onPublished, onDraft }: {
       }
       const body = command.action === "save"
         ? { token: connection.token, expectedDraftRevision: command.expectedDraftRevision, bindings: command.bindings, pathname: command.pathname }
-        : command.action === "appearance-save"
-          ? { token: connection.token, expectedRevision: command.expectedRevision, appearance: command.appearance, pathname: command.pathname }
-          : { token: connection.token, pathname: command.pathname };
+        : { token: connection.token, pathname: command.pathname };
       const raw = await request(`/api/merchants/${connection.merchant.id}/editor/${command.action}`, body, connection.pageController.signal);
       if (!alive(connection, generation)) return;
       let data: EditorReadResponse | { expiresAt: number };
@@ -522,7 +515,7 @@ export function createEditorRelay({ onState, onPublished, onDraft }: {
     }
     connection.requestIds.add(message.requestId);
     connection.pendingIds.add(message.requestId);
-    if (message.action === "save" || message.action === "appearance-save" || message.action === "publish") {
+    if (message.action === "save" || message.action === "publish") {
       if (connection.publication) {
         result(connection, message, generation, undefined, "publication_pending");
         return;
