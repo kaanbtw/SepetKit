@@ -102,10 +102,19 @@ Earlier product and release evidence below remains historical. This migration pe
 | Dashboard | `apps/web/src/main.tsx`, `apps/web/src/product-catalog.tsx`, `apps/web/src/settings-page.tsx`, `apps/web/src/payment-page.tsx`, `apps/web/src/orders-page.tsx` |
 | Timezone boundaries | `packages/contracts/src/date-time.ts` |
 | Database/infrastructure | `apps/api/src/db/schema.ts`, `drizzle/`, `alchemy.run.ts`, `wrangler.dev.jsonc` |
-| Local-only demo host/bootstrap/providers | `packages/integration/src/dev.ts`, `packages/integration/src/development-bootstrap.ts`, `packages/integration/src/development-providers.ts` |
+| Shared demo seed/providers | `apps/api/src/development/bootstrap.ts`, `apps/api/src/development/providers.ts`, `apps/api/src/development/sade-store.ts` |
+| Local demo host/migrations | `packages/integration/src/dev.ts`, `packages/integration/src/development-migrations.ts` |
+| Hosted demo runtime/deploy | `apps/api/src/development-worker.ts`, `wrangler.hosted-dev.jsonc`, `packages/integration/src/deploy-development.ts`, `packages/integration/src/check-hosted-development.ts` |
 | Local browser capability/acceptance | `apps/web/src/development.ts`, `apps/web/src/development.test.ts`, `packages/integration/src/check-development.ts` |
 
 ## Verified evidence and limits
+
+Persistent demo deployment is verified at https://sepet-dev.alsokaan.workers.dev using `sepet-dev-db`, UUID `d6e97609-4a8c-4466-9bbb-a70b5622e8c0`. The separate hosted entry requires staging mode, exact HTTPS origin, dummy providers and disabled live payments. Production Alchemy and local Wrangler configs remain unchanged. Normal browser demo OTP login reached the authenticated ready dashboard; public routes returned 200. A deployed simulated test checkout settled paid through the normal signed callback and displayed a merchant receipt. Native hosted acceptance passed with zero provider egress, persistent frames across fresh isolates, protected bootstrap/idempotence, enrollment mail and non-demo inbox privacy. Typecheck, 105 unit tests and both production/demo builds passed.
+
+The production Worker artifact was inspected separately. It contains real provider defaults and no newly hosted bootstrap/runtime/demo-code/frame/store/inbox handlers or simulator modules. The pre-existing `/api/dev/seed` remains guarded to local loopback/test-account requests; this deployment does not remove that existing path. Production was not deployed.
+
+Keep `.wrangler/hosted-dev/<account>/deployment-state.json` private and backed up. Redeployment refuses lost ownership/secret state rather than rotating keys. Interrupted deployment or bootstrap locks require deliberate recovery after confirming the old holder is inactive. The public demo mailbox and shared demo owner are not private accounts. Remote Sade assets still need browser network access; no real PayTR/Resend acceptance was performed.
+
 
 Historical development-policy verification, with earlier product acceptance distinguished below:
 

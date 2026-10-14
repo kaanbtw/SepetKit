@@ -1,5 +1,6 @@
 import type { CheckoutCustomer, CommerceCurrency } from "@sepetkit/contracts/commerce";
 import { paytrBasket, type PaymentBasketItem, type PaytrCredentials } from "./paytr";
+import type { ProviderTransport } from "./mailer";
 
 export type PaymentInitiation = Readonly<{
   credentials: PaytrCredentials; merchantOid: string; customer: CheckoutCustomer;
@@ -33,14 +34,15 @@ export async function buildPaytrForm(input: PaymentInitiation): Promise<URLSearc
   return form;
 }
 
-export const paytrPaymentProvider: PaymentProvider = {
+export function createPaytrPaymentProvider(transport: ProviderTransport = request => fetch(request)): PaymentProvider {
+  return {
   async initiate(input) {
     if (!input.isTest && !input.allowLivePayments) return { kind: "blocked", code: "live_payments_disabled" };
     try {
-      const response = await fetch("https://www.paytr.com/odeme/api/get-token", {
+      const response = await transport(new Request("https://www.paytr.com/odeme/api/get-token", {
         method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: await buildPaytrForm(input), signal: AbortSignal.timeout(20_000), redirect: "manual",
-      });
+      }));
       if (!response.ok || Number(response.headers.get("Content-Length") ?? 0) > 8192) {
         return { kind: "ambiguous", code: "provider_unavailable" };
       }
@@ -64,4 +66,7 @@ export const paytrPaymentProvider: PaymentProvider = {
       return { kind: "ambiguous", code: "provider_unavailable" };
     } catch { return { kind: "ambiguous", code: "provider_unavailable" }; }
   },
-};
+  };
+}
+
+export const paytrPaymentProvider = createPaytrPaymentProvider();

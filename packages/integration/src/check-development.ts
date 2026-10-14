@@ -8,10 +8,11 @@ import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { z } from "zod";
 import { startDevelopmentHost } from "./dev.ts";
 import { repositoryPaths } from "./repository-paths";
-import { applyDevelopmentMigrations, bootstrapDevelopment, issueDevelopmentSession, DEMO_EMAIL, DEMO_USER_ID, object, text, type DevelopmentDatabase, type DevelopmentWorker } from "./development-bootstrap.ts";
-import { DevelopmentProviders } from "./development-providers.ts";
+import { bootstrapDevelopment, issueDevelopmentSession, DEMO_EMAIL, DEMO_USER_ID, object, text, type DevelopmentDatabase, type DevelopmentWorker } from "@sepetkit/api/tooling/development-bootstrap";
+import { applyDevelopmentMigrations } from "./development-migrations";
+import { DevelopmentProviders } from "@sepetkit/api/tooling/development-providers";
 import { canonicalCartAppearance,parseAppearanceSnapshot } from "@sepetkit/contracts/cart-appearance";
-import { SADE_PRODUCTS } from "./sade-store.ts";
+import { SADE_PRODUCTS } from "@sepetkit/api/tooling/sade-store";
 
 const workerPath = process.argv[2] ?? repositoryPaths.demoWorkerPath;
 const stateDirectory = await mkdtemp(join(tmpdir(), "sepet-local-demo-proof-"));

@@ -7,7 +7,12 @@
     "./tooling/auth": { "browser": null, "node": "./src/auth.ts" },
     "./tooling/token": { "browser": null, "node": "./src/token.ts" },
     "./tooling/mailer": { "browser": null, "node": "./src/mailer.ts" },
-    "./tooling/paytr": { "browser": null, "node": "./src/paytr.ts" }
+    "./tooling/paytr": { "browser": null, "node": "./src/paytr.ts" },
+    "./tooling/worker": { "browser": null, "node": "./src/worker.ts" },
+    "./tooling/development-bootstrap": { "browser": null, "node": "./src/development/bootstrap.ts" },
+    "./tooling/development-providers": { "browser": null, "node": "./src/development/providers.ts" },
+    "./tooling/sade-store": { "browser": null, "node": "./src/development/sade-store.ts" },
+    "./tooling/sade-store.html": { "browser": null, "node": "./src/development/sade-store.html" }
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",

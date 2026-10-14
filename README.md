@@ -12,6 +12,8 @@ Dashboard'ın görsel sistemi [Arc Button](https://uiarc.dev/components/button),
 
 `apps/web/src/dashboard.css`, yalnızca `.merchant-shell > .merchant-layout` bulunan yönetim ekranlarının stil sahibidir. Nötr açık/koyu renkler, ölçüler ve HeroUI portal eşlemeleri burada tutulur; auth, ilk kurulum ve bağımsız checkout temel stilleri `apps/web/src/style.css` içinde kalır. Ödeme ayarlarındaki gömülü checkout dashboard renklerini ve kontrollerini kullanır; kendi başlık, iç boşluk ve ödeme iframe ölçülerini korur. Mağaza seçimi üst bardadır; tek sayfa başlığı ve genel bakışın metrik/kurulum/sipariş bölümleri mevcut işlemleri değiştirmeden içerik hiyerarşisini ayırır. Mobil üst bar sabitlenmez; odak ve azaltılmış hareket desteği portal menülerinde de korunur.
 
+Yönetim sayfalarının ortak `.merchant-workspace` kapsayıcısı, sidebar dışında kalan genişliğin tamamını kullanır; masaüstünde 48 px, 840 px ve altındaki ekranlarda 18 px yatay boşluk korunur. Başlıklar, tablolar, listeler ve kart grupları aynı içerik genişliğini paylaşır. Dar ekranlarda tablolar kendi kapsayıcılarında yatay kayar; form ve açıklama metinlerinin okunabilirlik sınırları korunur.
+
 Current implementation status, verified evidence, and the remaining staging/provider acceptance steps are recorded in the English [AI handoff report](docs/ai-handoff.md).
 
 ## Ajan hafızası
@@ -46,7 +48,7 @@ Altı workspace vardır:
 | `packages/embed` / `@sepetkit/embed` | Merchant embed betiği ve sepet renderer |
 | `packages/integration` / `@sepetkit/integration` | Yerel demo host'u, native kabul araçları, workspace kontrolü ve asset birleştirme |
 
-Root aynı-origin tek Worker deployment'ını, D1 kimliklerini, `drizzle/` migration geçmişini ve altyapı yapılandırmasını korur. Ayrı API ve web deployment'ları yoktur. Paketler yalnızca manifest'te tek tek belirtilen kaynak export'larını paylaşır; wildcard, barrel veya library `dist` export'u yoktur. API'nin dört `tooling/*` export'u tarayıcıda kapalı, Node için açıktır; web ve integration kaynak export etmez.
+Root aynı-origin Worker deployment'ını, üretim D1 kimliklerini, `drizzle/` migration geçmişini ve altyapı yapılandırmasını korur. API ve web aynı Worker'da sunulur; kalıcı demo ayrı Worker ve D1 kullanır. Paketler yalnızca manifest'te tek tek belirtilen kaynak export'larını paylaşır; wildcard, barrel veya library `dist` export'u yoktur. API'nin dokuz `tooling/*` export'u tarayıcıda kapalı, Node için açıktır; web ve integration kaynak export etmez.
 
 `bun install --frozen-lockfile`, Bun 1.4.2 ve `bunfig.toml` içindeki isolated linker ile mevcut lockfile'ı kullanır. Isolated kurulum bir güvenlik sınırı değildir. `bun run workspace:check`, workspace manifest'lerini, sonlu export'ları, doğrudan bağımlılık sahipliğini ve runtime/type-only import yönlerini denetler. `bun run typecheck` önce bu kontrolü çalıştırır; tüm workspace testleri için `bun run test` kullanın.
 
@@ -204,6 +206,40 @@ bun run build
 ```
 
 Custom SQL trigger'lar ve backfill'ler Drizzle snapshot'ında temsil edilmez. Gelecekte generated SQLite table rebuild'inde immutable trigger'ları ayrıca koruyup gerçek D1 üzerinde doğrulayın. Migration geçmişini değiştirmeyin; üretim öncesi backup/restore ve staging migration kabulü yapın.
+
+### Kalıcı Cloudflare geliştirme demosunu yayınla
+
+Demo adresi: https://sepet-dev.alsokaan.workers.dev. Ayrı `wrangler.hosted-dev.jsonc` dosyasındaki `dev` ortamı `sepet-dev` Worker'ını ve `sepet-dev-db` D1 veritabanını kullanır. Veritabanı kimliği `d6e97609-4a8c-4466-9bbb-a70b5622e8c0` değeridir. Üretim Alchemy yapılandırması ve yerel `wrangler.dev.jsonc` değiştirilmez.
+
+Node 22 ve kilitli Bun bağımlılıkları gerekir. API token'ını güvenli bir environment dosyasından yükleyin; token değerini terminale yazdırmayın. Bu checkout için yeniden yayınlama komutu:
+
+```sh
+source /tmp/cf-dev.env
+export CLOUDFLARE_ACCOUNT_ID=bb9a023338c336f22ea9e49e4f669c81
+PATH="/tmp/sepet-node/node_modules/.bin:$PATH" bun run deploy:dev
+```
+
+Token, seçilen hesapta Account Read, Workers Scripts Edit ve D1 Edit yetkilerine sahip olmalıdır. Hesapta workers.dev subdomain'i yoksa Workers Subdomain Edit gerekir. Komut mevcut subdomain'i korur; yalnızca kayıt yoksa `kaanbtw` veya yakın bir varyant kaydeder.
+
+`deploy:dev`, `bun run build:dev` ile ayrı `apps/web/dist-dev/` ve root `dist-dev/` çıktıları üretir. Uygulama migration'larını yalnızca demo D1'e uygular, özel demo entry'sini yayınlar ve auth/encryption secret'larını stdin üzerinden `wrangler secret put --env dev` ile yükler. Runtime hazır olduktan sonra ayrı HMAC ile korunan bootstrap normal merchant API'leri üzerinden yerel demo ile aynı kullanıcıyı, dört Sade ürününü, mevcut düğme eşlemelerini ve test ödeme ayarlarını oluşturur. Yeniden yayınlama mevcut mağazayı, ürünleri, siparişleri ve anahtarları korur.
+
+`APP_ENV=staging`, `HOSTED_DEMO=1` ve `ALLOW_LIVE_PAYMENTS=0` birlikte zorunludur. `AUTH_ORIGIN` tam yayın adresidir; Better Auth aynı HTTPS origin'i ve secure session cookie'lerini kullanır. PayTR ve Resend yalnızca D1-backed simülatöre gider. `/login` demo kartı normal OTP akışıyla giriş yapar. `/dev/store` mevcut Sade düğmelerini korur. `/dev/inbox` yalnızca sabit demo hesabına gönderilen OTP ve merchant makbuzlarını gösterir; diğer hesapların doğrulama kodlarını yayınlamaz.
+
+Demo herkese açıktır ve sabit demo hesabı paylaşılır. Gerçek müşteri, ödeme veya özel merchant verisi kaydetmeyin. Sade görselleri ve stilleri ile Google Fonts tarayıcıda dış ağ erişimi gerektirir; simülasyon gerçek sağlayıcı kabulü değildir.
+
+Özel `.wrangler/hosted-dev/<account>/deployment-state.json` dosyası 0600 izniyle kalıcı anahtarları ve kaynak kimliklerini saklar. Güvenli yedekleyin; paylaşmayın veya commit etmeyin. Bu dosya kaybolursa komut mevcut uzak kaynakları sahiplenmez ve anahtarları yeniden üretmez. Cloudflare saklanan secret değerlerini geri vermez. Kesilen yayın veya bootstrap kilidi otomatik devralınmaz; kilit temizliği öncesinde eski işlemin durduğunu doğrulayın. Migration, upload ve secret adımları atomik değildir; hata sonrası tamamlanan adımlar korunur.
+
+Native hosted kabulü:
+
+```sh
+bun run build:dev
+wrangler deploy --config wrangler.hosted-dev.jsonc --env dev --dry-run --outdir .wrangler/hosted-dev-bundle
+bun run dev:bundle
+bun run check:hosted-dev .wrangler/hosted-dev-bundle/development-worker.js .wrangler/local-demo-bundle/worker.js dist-dev
+```
+
+Bu kabul gerçek workerd, D1 ve WebCrypto ile OTP/session, enrollment mail, bootstrap idempotence, isolate değişiminde payment frame kalıcılığı, imzalı başarılı/reddedilmiş ödeme, makbuzlar, origin/capability sınırları, canlı ödeme yasağı ve üretim entry'sindeki hosted demo route yokluğunu doğrular. Test sağlayıcı ağını tamamen reddeder.
+
 
 Alchemy için `.env.example` içindeki gerekli değerleri Git dışında `.env` dosyasına koyun. Örneğin güvenli varsayılanı `APP_ENV=local` olduğu için Alchemy kaynak oluşturmadan reddeder. Yalnızca ileride açıkça onaylanmış deployment için Cloudflare OAuth profilini ve ayrı staging ortamını yapılandırın. Alchemy kaynakları yalnızca `staging` veya `production` ortam adını kabul eder; staging'de `ALLOW_LIVE_PAYMENTS=0` kalır ve canlı ödemeler ayrıca sunucuda engellenir. Staging için üretimden ayrı Alchemy stage, D1 ve secret seti kullanın. `PAYMENT_CREDENTIALS_KEY_VERSION` initial default `1` olsa da rotasyonda açıkça artırılmalıdır. Eski anahtarları `PAYMENT_CREDENTIALS_PREVIOUS_KEYS` JSON keyring'inde onlara referans veren credential envelope'ları, pending attempt ve buyer capability'ler kaldığı sürece tutun. Bkz. [ödeme güvenliği](docs/payment-security.md).
 

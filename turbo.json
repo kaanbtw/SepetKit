@@ -16,11 +16,17 @@
       "env": ["TZ"]
     },
     "build": { "dependsOn": ["topo"], "inputs": ["$TURBO_DEFAULT$"], "outputs": ["dist/**"], "env": ["NODE_ENV"] },
+    "@sepetkit/web#build:dev": { "dependsOn": ["topo"], "inputs": ["$TURBO_DEFAULT$"], "outputs": ["dist-dev/**"], "env": ["NODE_ENV"] },
     "//#typecheck:root": { "inputs": ["tsconfig.json", "alchemy.run.ts", "drizzle.config.ts"], "outputs": [] },
     "//#build:assets": {
       "dependsOn": ["@sepetkit/web#build", "@sepetkit/embed#build", "@sepetkit/landing#build"],
       "inputs": ["packages/integration/src/assemble-assets.ts", "packages/integration/src/repository-paths.ts"],
       "outputs": ["dist/**"]
+    },
+    "//#build:dev:assets": {
+      "dependsOn": ["@sepetkit/web#build:dev", "@sepetkit/embed#build", "@sepetkit/landing#build"],
+      "inputs": ["packages/integration/src/assemble-assets.ts", "packages/integration/src/repository-paths.ts"],
+      "outputs": ["dist-dev/**"]
     },
     "//#bundle:local": { "dependsOn": ["//#build:assets"], "cache": false, "outputs": [] },
     "//#bundle:native": { "dependsOn": ["//#build:assets"], "cache": false, "outputs": [] },

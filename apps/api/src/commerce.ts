@@ -17,6 +17,10 @@ export interface CommerceEnv extends MailEnv {
   CHECKOUT_RATE_LIMIT: RateLimit; ORDER_STATUS_RATE_LIMIT: RateLimit;
 }
 type Context = Pick<ExecutionContext, "waitUntil">;
+export interface CommerceHandlers {
+  handleCommerceRequest(request: Request, env: CommerceEnv, ctx: Context): Promise<Response | null>;
+  runCommerceMaintenance(env: CommerceEnv, ctx: Context): Promise<void>;
+}
 type Dependencies = Readonly<{ provider: PaymentProvider; sendEmail: typeof sendEmail }>;
 type Store = { id: string; ownerUserId: string; siteOrigin: string; siteRevision: number; liveSiteRevision: number; liveRevision: number; verifiedAt: number | null; status: string; storeName: string; currency: CommerceCurrency; privacyUrl: string | null; termsUrl: string | null; refundPolicyUrl: string | null; merchantEmail: string; emailVerified: number; credentialVersionId: string | null; mode: "test" | "live"; checkoutEnabled: number };
 type OrderRow = { id: string; publicId: string; merchantId: string; idempotencyKey: string; fingerprint: string; accessKeyVersion: string; storeName: string; merchantEmail: string; customerName: string; customerEmail: string; customerPhone: string; customerAddress: string; consentAt: number; amountMinor: number; currency: CommerceCurrency; isTest: number; publicationRevision: number; siteRevision: number; paymentStatus: PaymentStatus; fulfillmentStatus: FulfillmentStatus; activeAttemptId: string; createdAt: number; expiresAt: number; paidAt: number | null; fulfilledAt: number | null };
@@ -346,7 +350,7 @@ async function cors(request: Request, env: CommerceEnv, response: Response): Pro
   return new Response(response.body, { status: response.status, headers });
 }
 
-export function createCommerceHandlers(dependencies: Dependencies) {
+export function createCommerceHandlers(dependencies: Dependencies): CommerceHandlers {
   async function handleCommerceRequest(request: Request, env: CommerceEnv, _ctx: Context): Promise<Response | null> {
     const url = new URL(request.url), path = url.pathname;
     const privateRoute = /^\/api\/merchants\/([^/]+)\/(payments(?:\/test)?|orders(?:\/[^/]+(?:\/fulfill)?)?|overview)$/.exec(path);

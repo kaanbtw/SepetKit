@@ -1,0 +1,93 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "sepet-dev",
+  "main": "./apps/api/src/development-worker.ts",
+  "tsconfig": "./apps/api/tsconfig.json",
+  "compatibility_date": "2026-09-29",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "rules": [
+    {
+      "type": "Text",
+      "globs": [
+        "**/*.html"
+      ],
+      "fallthrough": true
+    }
+  ],
+  "env": {
+    "dev": {
+      "name": "sepet-dev",
+      "workers_dev": true,
+      "preview_urls": false,
+      "triggers": {
+        "crons": [
+          "*/5 * * * *"
+        ]
+      },
+      "assets": {
+        "directory": "./dist-dev",
+        "binding": "ASSETS",
+        "run_worker_first": true,
+        "not_found_handling": "single-page-application"
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "sepet-dev-db",
+          "migrations_dir": "drizzle",
+          "database_id": "d6e97609-4a8c-4466-9bbb-a70b5622e8c0"
+        }
+      ],
+      "ratelimits": [
+        {
+          "name": "EMBED_RATE_LIMIT",
+          "namespace_id": "87653521",
+          "simple": {
+            "limit": 300,
+            "period": 60
+          }
+        },
+        {
+          "name": "CHECKOUT_RATE_LIMIT",
+          "namespace_id": "87653522",
+          "simple": {
+            "limit": 10,
+            "period": 60
+          }
+        },
+        {
+          "name": "ORDER_STATUS_RATE_LIMIT",
+          "namespace_id": "87653523",
+          "simple": {
+            "limit": 60,
+            "period": 60
+          }
+        },
+        {
+          "name": "AUTH_RATE_LIMIT",
+          "namespace_id": "87653524",
+          "simple": {
+            "limit": 50,
+            "period": 60
+          }
+        }
+      ],
+      "vars": {
+        "AUTH_ORIGIN": "https://sepet-dev.alsokaan.workers.dev",
+        "APP_ENV": "staging",
+        "HOSTED_DEMO": "1",
+        "ALLOW_LIVE_PAYMENTS": "0",
+        "LOCAL_TEST_ACCOUNT": "0",
+        "RESEND_API_KEY": "local_dummy_hosted_demo",
+        "RESEND_FROM_EMAIL": "demo@sepetkit.example",
+        "RESEND_FROM_NAME": "SepetKit Hosted Demo",
+        "PAYMENT_CREDENTIALS_KEY_VERSION": "hosted-demo-1",
+        "PAYMENT_CREDENTIALS_PREVIOUS_KEYS": "{}"
+      },
+      "account_id": "bb9a023338c336f22ea9e49e4f669c81"
+    }
+  },
+  "account_id": "bb9a023338c336f22ea9e49e4f669c81"
+}

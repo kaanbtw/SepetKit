@@ -36,7 +36,7 @@ export function parseLocalDevelopment(input: unknown, appOrigin: string): LocalD
 export function localDevelopment(): LocalDevelopment | null { return runtime; }
 
 export async function initializeDevelopment(): Promise<void> {
-  if (!import.meta.env.DEV) return;
+  if (!import.meta.env.DEV && import.meta.env.VITE_HOSTED_DEMO !== "1") return;
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 3000);
   try {

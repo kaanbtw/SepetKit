@@ -1,7 +1,11 @@
+export type ProviderTransport = (request: Request) => Promise<Response>;
+const productionTransport: ProviderTransport = request => fetch(request);
+
 export interface MailEnv {
   RESEND_API_KEY: string;
   RESEND_FROM_EMAIL: string;
   RESEND_FROM_NAME: string;
+  PROVIDER_TRANSPORT?: ProviderTransport;
 }
 
 export interface EmailMessage {
@@ -43,7 +47,7 @@ export async function sendEmail(env: MailEnv, message: EmailMessage): Promise<Em
     return { ok: false, retryable: false, code: "invalid_message" };
   }
   try {
-    const response = await fetch("https://api.resend.com/emails", {
+    const response = await (env.PROVIDER_TRANSPORT ?? productionTransport)(new Request("https://api.resend.com/emails", {
       method: "POST",
       redirect: "manual",
       signal: AbortSignal.timeout(15_000),
@@ -59,7 +63,7 @@ export async function sendEmail(env: MailEnv, message: EmailMessage): Promise<Em
         html: message.html,
         text: message.text,
       }),
-    });
+    }));
     if (!response.ok) {
       await response.body?.cancel();
       return response.status === 429 || response.status >= 500 || response.status === 408

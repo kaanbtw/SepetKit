@@ -6,14 +6,15 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { Readable } from "node:stream";
-import { applyDevelopmentMigrations, bootstrapDevelopment, DEMO_EMAIL, DEMO_USER_ID, issueDevelopmentSession, object, text } from "./development-bootstrap.ts";
-import { DevelopmentProviders } from "./development-providers.ts";
+import { bootstrapDevelopment, DEMO_EMAIL, DEMO_USER_ID, issueDevelopmentSession, object, text } from "@sepetkit/api/tooling/development-bootstrap";
+import { applyDevelopmentMigrations } from "./development-migrations";
+import { DevelopmentProviders } from "@sepetkit/api/tooling/development-providers";
 import { signToken } from "@sepetkit/api/tooling/token";
 import { escapeHtml } from "@sepetkit/api/tooling/mailer";
 import { createServer as createViteServer } from "vite";
 import type { ViteDevServer } from "vite";
 import { repositoryPaths } from "./repository-paths";
-import { SADE_SOURCE_URL } from "./sade-store.ts";
+import { SADE_SOURCE_URL } from "@sepetkit/api/tooling/sade-store";
 
 const EMBED_ASSET_PATHS = new Set(["/embed.js", "/cart-appearance.js", "/cart-view.js"]);
 const LOCAL_EMBED_MARKER = "<!-- SEPET_LOCAL_EMBED -->";
@@ -248,7 +249,7 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
     await localProviders.initialize();
     const worker = await workerRuntime.getWorker();
     const merchantId = await bootstrapDevelopment({ db, runtime: worker, origin, secret: keys.authSecret, credentials: localProviders.credentials });
-    const storeTemplate = await readFile(new URL("../fixtures/sade-store.html", import.meta.url), "utf8");
+    const storeTemplate = await readFile(new URL(import.meta.resolve("@sepetkit/api/tooling/sade-store.html")), "utf8");
     const storePolicy = `default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline' ${new URL("styles.css", SADE_SOURCE_URL).href} https://fonts.googleapis.com; img-src 'self' ${new URL("images/", SADE_SOURCE_URL).href} data:; font-src 'self' https://fonts.gstatic.com; frame-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'self'`;
     const maintenance = (): Promise<void> => {
       scheduled ??= (async () => {
@@ -329,7 +330,7 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
             const form = new URLSearchParams(encoded);
             const outcome = form.get("outcome");
             if ([...form.keys()].sort().join(",") !== "nonce,outcome" || !sameSecret(form.get("nonce"), frame.nonce) || outcome !== "success" && outcome !== "failed") return safeResponse(new Response("Invalid payment form", { status: 403 }));
-            const callback = await worker.fetch(new URL("/api/payments/paytr/callback", origin).href, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: localProviders.callback(payment, outcome).toString() });
+            const callback = await worker.fetch(new URL("/api/payments/paytr/callback", origin).href, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: (await localProviders.callback(payment, outcome)).toString() });
             if (callback.status !== 200 || await callback.text() !== "OK") throw new Error("Normal Worker rejected simulated signed callback");
             frames.delete(frameMatch[1]);
             await maintenance();

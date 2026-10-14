@@ -43,7 +43,7 @@ function fixture() {
   const originalFetch = globalThis.fetch;
   const delivered: { email: string; code: string }[] = [];
   globalThis.fetch = Object.assign(async (_input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-    const body = JSON.parse(String(init?.body));
+    const body = await new Request(_input, init).json();
     delivered.push({ email: body.to[0], code: /\b(\d{6})\b/.exec(body.text)?.[1] ?? "" });
     return Response.json({ id: crypto.randomUUID() });
   }, { preconnect: originalFetch.preconnect });

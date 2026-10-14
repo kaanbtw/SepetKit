@@ -3,10 +3,11 @@ import { hashPassword, verifyPassword } from "better-auth/crypto";
 import { createAuth } from "./auth";
 import { expireAccountChallenges, handleAccountRequest } from "./account";
 import { handleMerchantRequest } from "./merchants";
-import { handleCommerceRequest, runCommerceMaintenance } from "./commerce";
+import { handleCommerceRequest, runCommerceMaintenance, type CommerceHandlers } from "./commerce";
+import type { MailEnv } from "./mailer";
 import { expireEmailDelivery, handleEmailDeliveryRequest } from "./email-delivery";
 
-export interface WorkerEnv {
+export interface WorkerEnv extends MailEnv {
   DB: D1Database;
   EMBED_RATE_LIMIT: RateLimit;
   CHECKOUT_RATE_LIMIT: RateLimit;
@@ -54,7 +55,7 @@ async function seedTestAccount(request: Request, env: WorkerEnv): Promise<Respon
   return new Response("Test account created", { status: 201 });
 }
 
-async function route(request: Request, env: WorkerEnv, ctx: ExecutionContext): Promise<Response> {
+async function route(request: Request, env: WorkerEnv, ctx: ExecutionContext, commerceHandlers: CommerceHandlers): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname.startsWith("/api/")) {
     if (!env.AUTH_ORIGIN || !env.BETTER_AUTH_SECRET || env.BETTER_AUTH_SECRET.length < 32 ||
@@ -84,7 +85,7 @@ async function route(request: Request, env: WorkerEnv, ctx: ExecutionContext): P
     if (emailDelivery) return emailDelivery;
     const account = await handleAccountRequest(request, env, ctx);
     if (account) return account;
-    const commerce = await handleCommerceRequest(request, env, ctx);
+    const commerce = await commerceHandlers.handleCommerceRequest(request, env, ctx);
     if (commerce) return commerce;
     const merchant = await handleMerchantRequest(request, env, ctx);
     if (merchant) return merchant;
@@ -104,12 +105,13 @@ async function route(request: Request, env: WorkerEnv, ctx: ExecutionContext): P
   return new Response(asset.body, { status: asset.status, statusText: asset.statusText, headers });
 }
 
-export default {
+export function createWorker(commerceHandlers: CommerceHandlers = { handleCommerceRequest, runCommerceMaintenance }) {
+  return {
   async fetch(request: Request, env: WorkerEnv, ctx: ExecutionContext): Promise<Response> {
     const requestId = crypto.randomUUID();
     let response: Response;
     try {
-      response = await route(request, env, ctx);
+      response = await route(request, env, ctx, commerceHandlers);
     } catch {
       console.error(JSON.stringify({ level: "error", event: "request_failed", requestId }));
       response = Response.json({ code: "internal_error", message: "İşlem tamamlanamadı. Lütfen tekrar deneyin.", requestId }, { status: 500 });
@@ -126,8 +128,11 @@ export default {
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   },
   async scheduled(_controller: ScheduledController, env: WorkerEnv, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(runCommerceMaintenance(env, ctx));
+    ctx.waitUntil(commerceHandlers.runCommerceMaintenance(env, ctx));
     ctx.waitUntil(expireEmailDelivery(env));
     ctx.waitUntil(expireAccountChallenges(env));
   },
-};
+  };
+}
+
+export default createWorker();

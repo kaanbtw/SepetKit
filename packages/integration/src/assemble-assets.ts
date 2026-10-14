@@ -2,6 +2,10 @@ import { copyFile, lstat, mkdir, readdir, realpath, rm } from "node:fs/promises"
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { repositoryPaths } from "./repository-paths";
 
+const hostedDemo = process.argv.includes("--dev");
+const assetsRoot = hostedDemo ? join(repositoryPaths.repositoryRoot, "dist-dev") : repositoryPaths.assetsRoot;
+const webAssetsRoot = hostedDemo ? join(repositoryPaths.webRoot, "dist-dev") : repositoryPaths.webAssetsRoot;
+
 const embedFiles = ["embed.js", "cart-appearance.js", "cart-view.js"];
 const requiredFiles = [
   "index.html", "theme.js", "_headers", "test-store.html",
@@ -43,7 +47,7 @@ async function collect(root: string, path: string, name: string, ancestors: Set<
 }
 
 for (const { root, prefix } of [
-  { root: repositoryPaths.webAssetsRoot, prefix: "" },
+  { root: webAssetsRoot, prefix: "" },
   { root: repositoryPaths.embedAssetsRoot, prefix: "" },
   { root: repositoryPaths.landingAssetsRoot, prefix: "landing" },
 ]) {
@@ -58,10 +62,10 @@ for (const name of requiredFiles) {
   if (!files.has(name)) throw new Error(`Required generated asset is missing: ${name}`);
 }
 
-await rm(repositoryPaths.assetsRoot, { recursive: true, force: true });
-await mkdir(repositoryPaths.assetsRoot, { recursive: true });
+await rm(assetsRoot, { recursive: true, force: true });
+await mkdir(assetsRoot, { recursive: true });
 for (const [name, source] of files) {
-  const destination = join(repositoryPaths.assetsRoot, name);
+  const destination = join(assetsRoot, name);
   await mkdir(dirname(destination), { recursive: true });
   await copyFile(source, destination);
 }

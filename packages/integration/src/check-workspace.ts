@@ -54,6 +54,11 @@ const definitions: Definition[] = [
     "./tooling/token": { browser: null, node: "./src/token.ts" },
     "./tooling/mailer": { browser: null, node: "./src/mailer.ts" },
     "./tooling/paytr": { browser: null, node: "./src/paytr.ts" },
+    "./tooling/development-bootstrap": { browser: null, node: "./src/development/bootstrap.ts" },
+    "./tooling/development-providers": { browser: null, node: "./src/development/providers.ts" },
+    "./tooling/sade-store": { browser: null, node: "./src/development/sade-store.ts" },
+    "./tooling/sade-store.html": { browser: null, node: "./src/development/sade-store.html" },
+    "./tooling/worker": { browser: null, node: "./src/worker.ts" },
   } },
   { name: "@sepetkit/contracts", directory: "packages/contracts", dependencies: [], exports: {
     "./commerce": "./src/commerce-contracts.ts",
@@ -121,7 +126,7 @@ function collect(owner: Owner, directory: string, files: File[]): void {
     if (entry.isSymbolicLink()) {
       report(path, 1, "source symlinks are not allowed; keep inspected source inside its owner");
     } else if (entry.isDirectory()) {
-      if (!["node_modules", "dist", ".turbo", ".git"].includes(entry.name)) collect(owner, path, files);
+      if (!["node_modules", "dist", "dist-dev", ".turbo", ".git"].includes(entry.name)) collect(owner, path, files);
     } else if (entry.isFile() && (codeExtension.test(entry.name) || extname(path) === ".css")) {
       files.push({ path, owner, context: context(owner, path) });
     }
