@@ -82,6 +82,8 @@ Demo `.dev.vars` okumaz; gerçek PayTR veya Resend çağrısı yapmaz. Node/tsx 
 
 Veri ve üretilen yerel anahtarlar Git dışında kalan `.wrangler/local-demo/` içinde yeniden başlatmalar arasında korunur; mevcut `.wrangler/state/` verisi değiştirilmez. Aynı veri dizini aynı origin/port ile kullanılmalıdır. `LOCAL_DEMO_PORT` ilk başlatmada farklı port seçebilir. `bun run dev:check` ayrı, geçici veriyle oturum, origin/yetki sınırı, yayın, ödeme, e-posta ve yeniden başlatma kabulünü çalıştırır.
 
+Development mode also supports custom HTTP/HTTPS hosts and reverse proxies such as ngrok. The login demo card is enabled by Vite development mode and the demo host's runtime capability, not a loopback browser hostname. The host uses `X-Forwarded-Host` / `X-Forwarded-Proto`, with browser Origin/Referer fallback, to return the public origin. After same-origin browser metadata checks, it normalizes private API Origin/Referer and the upstream URL to the internal `AUTH_ORIGIN`, so Better Auth accepts proxied demo login without widening production trusted origins. Capability checks, cross-site denial and disabled live payments remain in place. The listener stays on `127.0.0.1`; a public tunnel exposes the seeded demo and simulated inbox, so do not tunnel sensitive local data.
+
 ### Gerçek sağlayıcılı, manuel yerel geliştirme
 
 Simüle edilmiş sağlayıcılar yerine gerçek sağlayıcılar ve manuel onay akışları için `bun run dev:strict` kullanın. Bu komut yerel D1 migration'larını uygular, frontend'i derler ve Wrangler Worker'ını `http://127.0.0.1:8787` üzerinde başlatır. Aynı porttaki demo sürecini önce durdurun.

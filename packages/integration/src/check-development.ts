@@ -40,20 +40,28 @@ async function signIn(capability: string) {
 }
 async function signInWithOtp(development: z.infer<typeof runtimeSchema>) {
   cookie = "";
-  assert.equal((await request("/api/account")).status, 401, "Reading local runtime never authenticates the browser");
+  const origin = new URL(development.appOrigin);
+  const browserHeaders = { Origin: origin.origin, Referer: `${origin.origin}/login`, "Sec-Fetch-Site": "same-origin", "X-Forwarded-Host": origin.host, "X-Forwarded-Proto": origin.protocol.slice(0, -1) };
+  const browserRequest = (path: string, options: RequestInit = {}) => request(path, { ...options, headers: { ...browserHeaders, ...options.headers } });
+  const browserJson = async (path: string, options: RequestInit = {}) => {
+    const response = await browserRequest(path, options);
+    assert.equal(response.status, 200, `${path} succeeds for browser origin ${origin.origin}`);
+    return response.json();
+  };
+  assert.equal((await browserRequest("/api/account")).status, 401, "Reading local runtime never authenticates the browser");
   const headers = { "X-Development-Capability": development.capability };
-  assert.equal((await request("/api/dev/demo-code", { method: "POST", headers, body: "{}" })).status, 404, "No challenge means no demo OTP");
-  await json("/api/account/otp/request", { method: "POST", body: JSON.stringify({ email: development.demoEmail }) });
-  const delivered = z.strictObject({ otp: z.string().regex(/^\d{6}$/u) }).parse(await json("/api/dev/demo-code", { method: "POST", headers, body: "{}" }));
-  assert((await (await request("/dev/inbox")).text()).includes(development.demoEmail), "Normal OTP request reaches only the simulated mail provider");
-  const verified = await request("/api/account/otp/verify", { method: "POST", body: JSON.stringify({ email: development.demoEmail, otp: delivered.otp }) });
+  assert.equal((await browserRequest("/api/dev/demo-code", { method: "POST", headers, body: "{}" })).status, 404, "No challenge means no demo OTP");
+  await browserJson("/api/account/otp/request", { method: "POST", body: JSON.stringify({ email: development.demoEmail }) });
+  const delivered = z.strictObject({ otp: z.string().regex(/^\d{6}$/u) }).parse(await browserJson("/api/dev/demo-code", { method: "POST", headers, body: "{}" }));
+  assert((await (await browserRequest("/dev/inbox")).text()).includes(development.demoEmail), "Normal OTP request reaches only the simulated mail provider");
+  const verified = await browserRequest("/api/account/otp/verify", { method: "POST", body: JSON.stringify({ email: development.demoEmail, otp: delivered.otp }) });
   assert.equal(verified.status, 200, "Existing demo owner signs in without new-account name onboarding");
   cookie = verified.headers.getSetCookie().map(value => value.split(";")[0]).join("; ");
   assert(cookie.includes("better-auth.session_token="), "Normal OTP verification issues a Better Auth session");
-  const session = z.object({ user: z.object({ id: z.literal(DEMO_USER_ID), email: z.literal("melike@sepetkit.com") }) }).parse(await json("/api/auth/get-session"));
+  const session = z.object({ user: z.object({ id: z.literal(DEMO_USER_ID), email: z.literal("melike@sepetkit.com") }) }).parse(await browserJson("/api/auth/get-session"));
   assert.equal(session.user.id, DEMO_USER_ID);
-  assert.equal((await request("/api/dev/demo-code", { method: "POST", headers, body: "{}" })).status, 404, "Consumed OTP mail is never disclosed");
-  assert.equal((await request("/api/account/otp/verify", { method: "POST", body: JSON.stringify({ email: development.demoEmail, otp: delivered.otp }) })).status, 400, "Consumed demo OTP cannot be replayed");
+  assert.equal((await browserRequest("/api/dev/demo-code", { method: "POST", headers, body: "{}" })).status, 404, "Consumed OTP mail is never disclosed");
+  assert.equal((await browserRequest("/api/account/otp/verify", { method: "POST", body: JSON.stringify({ email: development.demoEmail, otp: delivered.otp }) })).status, 400, "Consumed demo OTP cannot be replayed");
 }
 
 async function persistedDatabase(action: (db: DevelopmentDatabase) => Promise<void>) {
@@ -330,8 +338,8 @@ try {
   const denied = await request("/api/dev/session", { method: "POST", body: "{}" });
   assert.equal(denied.status, 403, "Missing capability cannot issue a session");
   assert.equal(denied.headers.get("Set-Cookie"), null);
-  const crossSite = await request("/api/dev/session", { method: "POST", headers: { Origin: "https://remote.example", "X-Development-Capability": development.capability }, body: "{}" });
-  assert.equal(crossSite.status, 403, "A valid capability does not override Origin");
+  const crossSite = await request("/api/dev/session", { method: "POST", headers: { Origin: "https://remote.example", "Sec-Fetch-Site": "cross-site", "X-Development-Capability": development.capability }, body: "{}" });
+  assert.equal(crossSite.status, 403, "A valid capability does not override cross-site browser metadata");
   const spoofedHost = Promise.withResolvers<number>();
   const wireRequest = rawHttpRequest(new URL("/api/dev/runtime", host.origin), { headers: { Host: "remote.example" } }, response => {
     response.resume();
@@ -340,15 +348,15 @@ try {
   });
   wireRequest.on("error", spoofedHost.reject);
   wireRequest.end();
-  assert.equal(await spoofedHost.promise, 403, "Host spoofing cannot obtain local authority");
-  assert.equal((await request("/api/dev/runtime", { headers: { Origin: "https://remote.example" } })).status, 403);
+  assert.equal(await spoofedHost.promise, 200, "Development supports a custom browser host");
+  assert.equal((await request("/api/dev/runtime", { headers: { Origin: "https://remote.example", "X-Forwarded-Host": new URL(host.origin).host, "X-Forwarded-Proto": "http" } })).status, 403);
   const preflight = await request("/api/dev/session", { method: "OPTIONS", headers: { Origin: "https://remote.example", "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "X-Development-Capability" } });
   assert.equal(preflight.headers.get("Access-Control-Allow-Origin"), null);
   assert.equal((await fetch(new URL("/api/dev/demo-code", host.origin), { method: "POST", headers: { "Content-Type": "application/json", "X-Development-Capability": development.capability }, body: "{}" })).status, 403, "A capability without Origin cannot retrieve demo OTP");
   const deniedCodeRequests: RequestInit[] = [
     { body: "{}", headers: {} },
     { body: "{}", headers: { "X-Development-Capability": "wrong-capability" } },
-    { body: "{}", headers: { Origin: "https://remote.example", "X-Development-Capability": development.capability } },
+    { body: "{}", headers: { Origin: "https://remote.example", "X-Forwarded-Host": new URL(host.origin).host, "X-Forwarded-Proto": "http", "X-Development-Capability": development.capability } },
     { body: "{}", headers: { "Sec-Fetch-Site": "cross-site", "X-Development-Capability": development.capability } },
     { body: "{}", headers: { Referer: "https://remote.example/login", "X-Development-Capability": development.capability } },
     { body: "{}", headers: { "Content-Type": "text/plain", "X-Development-Capability": development.capability } },
@@ -364,7 +372,10 @@ try {
   }
   assert.equal((await request("/api/dev/demo-code?email=other%40example.com", { method: "POST", headers: { "X-Development-Capability": development.capability }, body: "{}" })).status, 400, "Query parameters cannot choose an OTP identity");
   assert.equal((await request("/api/dev/demo-code")).status, 404, "Demo code retrieval is POST-only");
-  await signInWithOtp(development);
+  const tunnelOrigin = "https://underfoot-niece-affirm.ngrok-free.dev";
+  const tunnelRuntime = runtimeSchema.parse(await json("/api/dev/runtime", { headers: { "X-Forwarded-Host": new URL(tunnelOrigin).host, "X-Forwarded-Proto": "https", Origin: tunnelOrigin } }));
+  assert.equal(tunnelRuntime.appOrigin, tunnelOrigin, "Proxied runtime uses the browser's HTTPS origin");
+  await signInWithOtp(tunnelRuntime);
   const account = accountSchema.parse(await json("/api/account"));
   assert.equal(account.user.emailVerified, true);
   const stores = storesSchema.parse(await json("/api/merchants"));

@@ -86,6 +86,15 @@ function sameSecret(actual: string | null, expected: string): boolean {
   const expectedBytes = Buffer.from(expected);
   return actualBytes.length === expectedBytes.length && timingSafeEqual(actualBytes, expectedBytes);
 }
+function developmentOrigin(request: NativeRequest): string {
+  const host = request.headers.get("X-Forwarded-Host");
+  const protocol = request.headers.get("X-Forwarded-Proto") ?? "https";
+  const source = host ? `${protocol}://${host}` :
+    request.headers.get("Origin") ?? request.headers.get("Referer") ?? request.url;
+  const url = new URL(source);
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new TypeError("Invalid development origin");
+  return url.origin;
+}
 function html(body: string): Response {
   return new Response(`<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SepetKit yerel demo</title><style>body{margin:0;padding:2rem;font:16px system-ui;background:#f2f0ea;color:#17221c}main{max-width:900px;margin:auto}article{padding:1rem 0;border-top:1px solid #ccc}pre{white-space:pre-wrap;overflow-wrap:anywhere}button,a{margin-right:1rem}button{padding:.7rem 1rem}small{display:block;color:#576057}</style></head><body><main>${body}</main></body></html>`, { headers: { "Content-Type": "text/html; charset=utf-8", "Referrer-Policy": "same-origin", "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'self'" } });
 }
@@ -136,7 +145,6 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
   const address = server.address();
   if (!address || typeof address === "string") { server.close(); throw new Error("Local demo did not bind a TCP listener"); }
   const origin = `http://127.0.0.1:${address.port}`;
-  const authority = new URL(origin).host;
   const stateDirectory = resolve(options.stateDirectory ?? repositoryPaths.demoStateDirectory);
   const lockPath = join(stateDirectory, "host.lock");
   let ownsLock = false;
@@ -171,7 +179,7 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
         server: {
           middlewareMode: true,
           hmr: { server },
-          allowedHosts: ["127.0.0.1"],
+          allowedHosts: true,
           fs: {
             allow: [repositoryPaths.webRoot, repositoryPaths.contractsRoot, repositoryPaths.nodeModulesRoot],
             deny: [
@@ -188,7 +196,7 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
         server: {
           middlewareMode: true,
           hmr: { server, path: "__hmr" },
-          allowedHosts: ["127.0.0.1"],
+          allowedHosts: true,
           fs: {
             allow: [repositoryPaths.landingRoot, repositoryPaths.nodeModulesRoot],
             deny: [
@@ -256,7 +264,8 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
     serveRequest = async request => {
       try {
         const url = new URL(request.url);
-        if (url.origin !== origin || url.username || url.password || request.headers.get("Host") !== authority) return safeResponse(new Response("Invalid local authority", { status: 403 }));
+        const publicOrigin = developmentOrigin(request);
+        if (url.username || url.password) return safeResponse(new Response("Invalid local authority", { status: 403 }));
         if (frontend && EMBED_ASSET_PATHS.has(url.pathname) && (request.method === "GET" || request.method === "HEAD")) {
           const assetPath = join(repositoryPaths.assetsRoot, url.pathname.slice(1));
           if (request.method === "HEAD") await stat(assetPath);
@@ -269,10 +278,10 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
           const incomingOrigin = request.headers.get("Origin");
           const site = request.headers.get("Sec-Fetch-Site");
           const referer = request.headers.get("Referer");
-          if (incomingOrigin !== null && incomingOrigin !== origin || site !== null && !["same-origin", "none"].includes(site) || referer !== null && new URL(referer).origin !== origin) return safeResponse(new Response("Cross-site development request denied", { status: 403 }));
+          if (incomingOrigin !== null && incomingOrigin !== publicOrigin || site !== null && !["same-origin", "none"].includes(site) || referer !== null && new URL(referer).origin !== publicOrigin) return safeResponse(new Response("Cross-site development request denied", { status: 403 }));
           if (url.pathname !== "/dev/store" && url.search) return safeResponse(new Response("Development queries are not accepted", { status: 400 }));
           if (url.pathname.startsWith("/api/dev/") && request.method === "POST") {
-            if (incomingOrigin !== origin || !sameSecret(request.headers.get("X-Development-Capability"), capability) || request.headers.get("Content-Type")?.split(";")[0].trim() !== "application/json") return safeResponse(new Response("Development mutation denied", { status: 403 }));
+            if (incomingOrigin !== publicOrigin || !sameSecret(request.headers.get("X-Development-Capability"), capability) || request.headers.get("Content-Type")?.split(";")[0].trim() !== "application/json") return safeResponse(new Response("Development mutation denied", { status: 403 }));
             const content = await request.text();
             if (content.length > 4096) return safeResponse(new Response("Development input too large", { status: 413 }));
             const body = object(JSON.parse(content));
@@ -283,7 +292,10 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
             }
             if (url.pathname === "/api/dev/session") {
               if (Object.keys(body).length) return safeResponse(new Response("Session does not accept identity input", { status: 400 }));
-              const response = await issueDevelopmentSession(db, origin, keys.authSecret, new Headers(Object.fromEntries(request.headers)));
+              const headers = new Headers(Object.fromEntries(request.headers));
+              headers.set("Origin", origin);
+              headers.delete("Referer");
+              const response = await issueDevelopmentSession(db, origin, keys.authSecret, headers);
               if (!response.ok) return safeResponse(response);
               const cookie = response.headers.getSetCookie().map(value => value.split(";")[0]).join("; ");
               const session = await worker.fetch(new URL("/api/auth/get-session", origin).href, { headers: { Cookie: cookie, Origin: origin } });
@@ -299,11 +311,11 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
               for (const [id, frame] of frames) if (frame.expiresAt <= Date.now()) frames.delete(id);
               const id = randomBytes(32).toString("base64url");
               frames.set(id, { providerToken: match[1], nonce: randomBytes(32).toString("base64url"), expiresAt: Date.now() + 30 * 60_000 });
-              return safeResponse(Response.json({ frameUrl: `${origin}/dev/payment/${id}` }));
+              return safeResponse(Response.json({ frameUrl: `${publicOrigin}/dev/payment/${id}` }));
             }
             return safeResponse(new Response("Not found", { status: 404 }));
           }
-          if (url.pathname === "/api/dev/runtime" && request.method === "GET") return safeResponse(Response.json(runtimeContract));
+          if (url.pathname === "/api/dev/runtime" && request.method === "GET") return safeResponse(Response.json({ ...runtimeContract, appOrigin: publicOrigin }));
           const frameMatch = /^\/dev\/payment\/([A-Za-z0-9_-]{16,128})$/.exec(url.pathname);
           if (frameMatch) {
             const frame = frames.get(frameMatch[1]);
@@ -311,7 +323,7 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
             const payment = await localProviders.activePayment(frame.providerToken);
             if (!payment) return safeResponse(new Response("Local payment is no longer pending", { status: 409 }));
             if (request.method === "GET") return safeResponse(html(`<h1>Simulated test payment</h1><p>Yalnızca yerel demo. Kart bilgisi alınmaz; PayTR ile bağlantı kurulmaz.</p><form method="post" action="${url.pathname}"><input type="hidden" name="nonce" value="${frame.nonce}"><button name="outcome" value="success">Ödemeyi başarılı tamamla</button><button name="outcome" value="failed">Ödemeyi reddet</button></form>`));
-            if (request.method !== "POST" || incomingOrigin !== origin || request.headers.get("Content-Type")?.split(";")[0].trim() !== "application/x-www-form-urlencoded") return safeResponse(new Response("Local payment mutation denied", { status: 403 }));
+            if (request.method !== "POST" || incomingOrigin !== publicOrigin || request.headers.get("Content-Type")?.split(";")[0].trim() !== "application/x-www-form-urlencoded") return safeResponse(new Response("Local payment mutation denied", { status: 403 }));
             const encoded = await request.text();
             if (encoded.length > 2048) return safeResponse(new Response("Invalid payment form", { status: 400 }));
             const form = new URLSearchParams(encoded);
@@ -341,8 +353,18 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
         const headers = Object.fromEntries(request.headers);
         headers["cf-connecting-ip"] = "127.0.0.1";
         delete headers["x-development-capability"];
+        if (/^\/api\/(?:account|merchants|auth)(?:\/|$)/.test(url.pathname)) {
+          const site = request.headers.get("Sec-Fetch-Site");
+          if (site !== null && !["same-origin", "none"].includes(site) ||
+            headers.origin !== undefined && headers.origin !== publicOrigin ||
+            headers.referer !== undefined && new URL(headers.referer).origin !== publicOrigin) {
+            return safeResponse(new Response("Cross-site development request denied", { status: 403 }));
+          }
+          if (headers.origin !== undefined) headers.origin = origin;
+          if (headers.referer !== undefined) headers.referer = `${origin}/`;
+        }
         if (url.pathname === "/api/embed/read" && request.method === "GET" && !headers.origin && request.headers.get("Sec-Fetch-Site") === "same-origin") headers.origin = origin;
-        return safeResponse(await worker.fetch(request.url, { method: request.method, headers, body: request.body, duplex: "half", redirect: "manual" }), true);
+        return safeResponse(await worker.fetch(new URL(`${url.pathname}${url.search}`, origin).href, { method: request.method, headers, body: request.body, duplex: "half", redirect: "manual" }), true);
       } catch (error) {
         if (error instanceof SyntaxError || error instanceof TypeError) return safeResponse(new Response("Invalid local request", { status: 400 }));
         console.error("Local demo request failed");

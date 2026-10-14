@@ -6,14 +6,14 @@ const runtime = {
   capability: "a".repeat(43), demoEmail: "melike@sepetkit.com", storeUrl: "/dev/store", inboxUrl: "/dev/inbox", autoConfirm: true,
 };
 
-test("development capability requires the exact canonical HTTP loopback origin", () => {
-  for (const origin of ["http://127.0.0.1:8787", "http://localhost:8797", "http://[::1]:8787"]) {
+test("development capability supports canonical web origins while remaining bound to the current origin", () => {
+  for (const origin of ["http://127.0.0.1:8787", "http://localhost:8797", "http://[::1]:8787", "https://underfoot-niece-affirm.ngrok-free.dev", "http://custom-dev.example:8787"]) {
     const parsed = parseLocalDevelopment({ ...runtime, appOrigin: origin }, origin);
     expect(parsed?.appOrigin).toBe(origin);
     expect(parsed?.demoEmail).toBe("melike@sepetkit.com");
     expect(Object.isFrozen(parsed)).toBe(true);
   }
-  for (const origin of ["https://localhost:8787", "http://127.0.0.2:8787", "http://localhost.attacker.test", "http://127.0.0.1:8787/", "null", "file://"]) {
+  for (const origin of ["http://127.0.0.1:8787/", "https://user:password@dev.example", "null", "file://"]) {
     expect(parseLocalDevelopment({ ...runtime, appOrigin: origin }, origin)).toBeNull();
   }
   expect(parseLocalDevelopment(runtime, "http://localhost:8787")).toBeNull();

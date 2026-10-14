@@ -11,16 +11,15 @@ export type LocalDevelopment = Readonly<{
 
 let runtime: LocalDevelopment | null = null;
 
-function loopbackOrigin(origin: string): boolean {
+function developmentOrigin(origin: string): boolean {
   try {
     const url = new URL(origin);
-    return url.origin === origin && url.protocol === "http:" && !url.username && !url.password &&
-      ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+    return url.origin === origin && ["http:", "https:"].includes(url.protocol) && !url.username && !url.password;
   } catch { return false; }
 }
 
 export function parseLocalDevelopment(input: unknown, appOrigin: string): LocalDevelopment | null {
-  if (!loopbackOrigin(appOrigin) || !input || typeof input !== "object" || Array.isArray(input)) return null;
+  if (!developmentOrigin(appOrigin) || !input || typeof input !== "object" || Array.isArray(input)) return null;
   const required = ["kind", "version", "appOrigin", "capability", "demoEmail", "storeUrl", "inboxUrl", "autoConfirm"];
   if (Object.keys(input).length !== required.length || required.some(key => !Object.hasOwn(input, key))) return null;
   if (!("kind" in input) || input.kind !== "local-demo" || !("version" in input) || input.version !== 1 ||
@@ -37,7 +36,7 @@ export function parseLocalDevelopment(input: unknown, appOrigin: string): LocalD
 export function localDevelopment(): LocalDevelopment | null { return runtime; }
 
 export async function initializeDevelopment(): Promise<void> {
-  if (!loopbackOrigin(location.origin)) return;
+  if (!import.meta.env.DEV) return;
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 3000);
   try {
