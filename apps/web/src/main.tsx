@@ -4,14 +4,16 @@ import type { Account } from "./account-page";
 import { createRoot } from "react-dom/client";
 import { Modal, Tooltip } from "@heroui/react";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { ArrowDown01Icon, Cancel01Icon, CreditCardIcon, Globe02Icon, Home01Icon, Menu01Icon, PackageIcon, Settings01Icon, ShoppingBag01Icon, SidebarLeftIcon, UserCircleIcon } from "@hugeicons/core-free-icons";
+import { Cancel01Icon, CreditCardIcon, Globe02Icon, Home01Icon, Menu01Icon, PackageIcon, Settings01Icon, ShoppingBag01Icon, SidebarLeftIcon, UserCircleIcon } from "@hugeicons/core-free-icons";
 import { authClient } from "./auth-client";
 import type { MerchantResponse, MerchantsResponse, OnboardingFinishResponse } from "@sepetkit/contracts/merchant";
 import { Button } from "./components/ui/button";
 import { StatusBadge } from "./ui/StatusBadge";
-import { HookSidebar } from "./ui/HookSidebar";
+import { StoreSwitcher } from "./ui/StoreSwitcher";
 import { UserMenu } from "./ui/UserMenu";
-import { Choice, Confirmation, ErrorNotice, Loading, clearDirtyChanges, errorText, hasPendingChanges, storePath, usePendingChanges, useRemote } from "./ui/application";
+import { Confirmation, ErrorNotice, Loading, clearDirtyChanges, errorText, hasPendingChanges, storePath, usePendingChanges, useRemote } from "./ui/application";
+import type { PaymentSettingsResponse } from "@sepetkit/contracts/commerce";
+import type { OrdersFilter } from "./orders-page";
 import { createEditorRelay, type RelayState } from "./editor-relay";
 import { EditorPage } from "./editor-page";
 import { initializeDevelopment, localDevelopment } from "./development";
@@ -29,10 +31,14 @@ const SiteSettings = lazy(() => import('./settings-page').then(module => ({ defa
 const CheckoutPage = lazy(() => import('./checkout-page').then(module => ({ default: module.CheckoutPage })));
 
 type Panel = 'dashboard' | 'store' | 'editor' | 'orders' | 'general' | 'site' | 'payments' | 'account' | 'create';
-type WorkspaceIntent = { kind: 'navigate'; panel: Panel; merchantId: string; fromPanel: Panel; fromMerchantId: string } | { kind: 'logout' };
-const navigation: readonly { panel: Panel; label: string }[] = [{ panel: 'dashboard', label: 'Genel bakış' }, { panel: 'store', label: 'Ürünler' }, { panel: 'editor', label: 'Siteyi düzenle' }, { panel: 'orders', label: 'Siparişler' }, { panel: 'general', label: 'Genel ayarlar' }, { panel: 'site', label: 'Site bağlantısı' }, { panel: 'payments', label: 'Ödeme ayarları' }, { panel: 'account', label: 'Hesabım' }];
+type WorkspaceIntent = { kind: 'navigate'; panel: Panel; merchantId: string; fromPanel: Panel; fromMerchantId: string; ordersFilter: OrdersFilter } | { kind: 'logout' };
+const navigation: readonly { panel: Panel; label: string }[] = [{ panel: 'dashboard', label: 'Genel bakış' }, { panel: 'store', label: 'Ürünler' }, { panel: 'editor', label: 'Siteyi düzenle' }, { panel: 'orders', label: 'Siparişler' }, { panel: 'general', label: 'Mağaza ayarları' }, { panel: 'site', label: 'Bağlantı ve yayın' }, { panel: 'payments', label: 'Ödemeler' }, { panel: 'account', label: 'Hesabım' }];
 const navigationIcons = { dashboard: Home01Icon, store: PackageIcon, editor: Globe02Icon, orders: ShoppingBag01Icon, general: Settings01Icon, site: Globe02Icon, payments: CreditCardIcon, account: UserCircleIcon, create: PackageIcon } satisfies Record<Panel, typeof Home01Icon>;
-const settingsNavigation = ['general', 'editor', 'site', 'payments'].flatMap(panel => navigation.filter(item => item.panel === panel));
+const siteNavigation = navigation.filter(item => ['editor', 'site', 'payments'].includes(item.panel));
+function readOrdersFilter(): OrdersFilter {
+  const value = new URLSearchParams(location.search).get('orderStatus');
+  return value === 'pending' || value === 'paid' || value === 'failed' || value === 'expired' || value === 'awaiting_fulfillment' ? value : '';
+}
 const primaryNavigation = navigation.filter(item => ['dashboard', 'store', 'orders'].includes(item.panel));
 class ApplicationBoundary extends Component<PropsWithChildren, { failed: boolean }> {
   state = { failed: false };
@@ -45,8 +51,8 @@ function Workspace({ username, email, avatarSrc, refreshSession }: { username: s
   const [editingSetupStore, setEditingSetupStore] = useState(false);
   const [selected, setSelected] = useState(() => new URLSearchParams(location.search).get('merchant') ?? '');
   const [panel, setPanel] = useState<Panel>(() => navigation.find(item => item.panel === new URLSearchParams(location.search).get('panel'))?.panel ?? 'dashboard');
-  const [settingsOpen, setSettingsOpen] = useState(() => settingsNavigation.some(item => item.panel === new URLSearchParams(location.search).get('panel')));
-  useEffect(() => { if (settingsNavigation.some(item => item.panel === panel)) setSettingsOpen(true); }, [panel]);
+  const [ordersFilter, setOrdersFilter] = useState<OrdersFilter>(readOrdersFilter);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [drawer, setDrawer] = useState(false); const [pending, setPending] = useState(false); const [loggingOut, setLoggingOut] = useState(false); const [error, setError] = useState('');
   const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem(`sepet-sidebar:${username}`) === 'collapsed'; } catch { return false; } });
   useEffect(() => { try { localStorage.setItem(`sepet-sidebar:${username}`, collapsed ? 'collapsed' : 'expanded'); } catch {} }, [collapsed, username]);
@@ -86,20 +92,22 @@ function Workspace({ username, email, avatarSrc, refreshSession }: { username: s
   const merchant = stores.kind === 'ready' ? stores.data.merchants.find(item => item.id === selected) ?? null : null;
   const detail = useRemote<MerchantResponse>(merchant ? storePath(merchant.id) : null, reload);
   const activeMerchant = detail.kind === 'ready' ? detail.data.merchant : merchant;
-  useEffect(() => { const params = new URLSearchParams(); if (selected) params.set('merchant', selected); params.set('panel', panel); history.replaceState(null, '', `/?${params}`); }, [selected, panel]);
-  function navigate(next: string, id = selected) {
+  const [paymentReload, setPaymentReload] = useState(0);
+  const payments = useRemote<PaymentSettingsResponse>(merchant ? storePath(merchant.id, '/payments') : null, reload + paymentReload);
+  useEffect(() => { const params = new URLSearchParams(); if (selected) params.set('merchant', selected); params.set('panel', panel); if (panel === 'orders' && ordersFilter) params.set('orderStatus', ordersFilter); history.replaceState(null, '', `/?${params}`); }, [selected, panel, ordersFilter]);
+  function navigate(next: string, id = selected, filter: OrdersFilter = '') {
     const target = navigation.find(item => item.panel === next)?.panel ?? (next === 'create' ? 'create' : 'dashboard');
-    if (pending || busy.current || hasPendingChanges() || queuedIntent.current !== null || (target === panel && id === selected && target !== 'editor')) return;
+    if (pending || loggingOut || busy.current || hasPendingChanges() || queuedIntent.current !== null || (target === panel && id === selected && target !== 'editor' && (target !== 'orders' || filter === ordersFilter))) return;
     if (target === 'editor' && (editorState.kind === 'connecting' || editorState.kind === 'publishing' || editorState.kind === 'publication-requested')) return;
     if (document.documentElement.dataset.unsaved === 'true') {
       if (localDevelopment()) clearDirtyChanges();
       else {
-        const nextIntent: WorkspaceIntent = { kind: 'navigate', panel: target, merchantId: id, fromPanel: panel, fromMerchantId: selected };
+        const nextIntent: WorkspaceIntent = { kind: 'navigate', panel: target, merchantId: id, fromPanel: panel, fromMerchantId: selected, ordersFilter: filter };
         queuedIntent.current = nextIntent; setIntent(nextIntent); return;
       }
     }
     if (target === 'editor' && activeMerchant?.id === id) { setPublished(null); relay.open({ merchant: activeMerchant }); }
-    setSelected(id); setPanel(target); setDrawer(false); document.getElementById('merchant-workspace')?.focus();
+    setSelected(id); setPanel(target); setOrdersFilter(filter); setDrawer(false); setHelpOpen(false); document.getElementById('merchant-workspace')?.focus();
   }
   function closeIntent() { if (busy.current || pending || hasPendingChanges()) return; queuedIntent.current = null; setIntent(null); }
   function confirmIntent() {
@@ -110,7 +118,7 @@ function Workspace({ username, email, avatarSrc, refreshSession }: { username: s
       setError('Mağaza bilgileri değişti. Girdileriniz korundu; gitmek istediğiniz ekranı yeniden seçin.'); closeIntent(); return;
     }
     if (current.panel === 'editor' && activeMerchant?.id === current.merchantId) { setPublished(null); relay.open({ merchant: activeMerchant }); }
-    queuedIntent.current = null; setIntent(null); setSelected(current.merchantId); setPanel(current.panel); setDrawer(false); document.getElementById('merchant-workspace')?.focus();
+    queuedIntent.current = null; setIntent(null); setSelected(current.merchantId); setPanel(current.panel); setOrdersFilter(current.ordersFilter); setDrawer(false); setHelpOpen(false); document.getElementById('merchant-workspace')?.focus();
   }
   function saved(data: MerchantResponse) { if (!data.merchant) return; setSelected(data.merchant.id); setPanel('site'); setReload(value => value + 1); }
   function onboardingSaved(data: MerchantResponse) {
@@ -163,47 +171,37 @@ function Workspace({ username, email, avatarSrc, refreshSession }: { username: s
       {publicationConfirmation}
     </main>;
   }
+  const switcherProps = { stores: stores.data.merchants, selected, disabled: navigationDisabled || intent !== null, onSelect: (id: string) => navigate('dashboard', id), onCreate: () => navigate('create') };
+  const sidebarLink = (item: typeof navigation[number]) => <Tooltip key={item.panel}><Button variant="ghost" className="merchant-sidebar-link" aria-label={item.label} aria-current={panel === item.panel ? 'page' : undefined} disabled={navigationDisabled || intent !== null || !merchant} onClick={() => { if (item.panel === panel && item.panel !== 'editor') setDrawer(false); else navigate(item.panel); }}><HugeiconsIcon icon={navigationIcons[item.panel]} size={18} strokeWidth={1.5} aria-hidden="true" /><span className="merchant-sidebar-label">{item.label}</span></Button><Tooltip.Content placement="right">{item.label}</Tooltip.Content></Tooltip>;
+  const paymentLabel = payments.kind === 'loading' ? 'Ödeme durumu yükleniyor' : payments.kind === 'error' ? 'Ödeme durumu bilinmiyor' : !payments.data.checkoutEnabled ? 'Ödemeler kapalı' : !payments.data.configured || !payments.data.readiness ? `${payments.data.mode === 'test' ? 'Test' : 'Canlı'} · Kurulum eksik` : payments.data.mode === 'test' ? 'Test' : 'Canlı';
   const sidebar = (mobile = false) => <div className="merchant-sidebar-content">
-    <a className="merchant-brand merchant-sidebar-brand" href="/" aria-label="SepetKit ana sayfa" onClick={event => { event.preventDefault(); navigate('dashboard'); }}>
-      <img className="merchant-logo" src="/logo.png" alt="" width={2172} height={724} /><img className="merchant-logo-mark" src="/logo_sm.png" alt="" width={1280} height={1280} />
-    </a>
-    <nav className="merchant-sidebar-navigation" aria-label="Ana menü">
-      <div className="merchant-sidebar-group">
-        {primaryNavigation.map(item => <Tooltip key={item.panel}>
-          <Button variant="ghost" className="merchant-sidebar-link" aria-label={item.label} aria-current={panel === item.panel ? 'page' : undefined} disabled={navigationDisabled || !merchant} onClick={() => { if (item.panel === panel) setDrawer(false); else navigate(item.panel); }}>
-            <HugeiconsIcon icon={navigationIcons[item.panel]} size={18} strokeWidth={1.5} aria-hidden="true" /><span className="merchant-sidebar-label">{item.label}</span>
-          </Button><Tooltip.Content placement="right">{item.label}</Tooltip.Content>
-        </Tooltip>)}
-        <Tooltip>
-          <Button variant="ghost" className="merchant-sidebar-link merchant-sidebar-settings" aria-label="Ayarlar" aria-expanded={settingsOpen && (mobile || !collapsed)} aria-controls={mobile ? 'merchant-mobile-settings' : 'merchant-settings'} data-active={settingsNavigation.some(item => item.panel === panel)} onClick={() => { if (!mobile && collapsed) { setCollapsed(false); setSettingsOpen(true); } else setSettingsOpen(value => !value); }}>
-            <HugeiconsIcon icon={Settings01Icon} size={18} strokeWidth={1.5} aria-hidden="true" /><span className="merchant-sidebar-label">Ayarlar</span><HugeiconsIcon className="merchant-sidebar-settings-chevron" icon={ArrowDown01Icon} size={14} aria-hidden="true" />
-          </Button><Tooltip.Content placement="right">Ayarlar</Tooltip.Content>
-        </Tooltip>
-        <div id={mobile ? 'merchant-mobile-settings' : 'merchant-settings'} className="merchant-sidebar-submenu" hidden={!settingsOpen || (!mobile && collapsed)}>
-          {settingsOpen && (mobile || !collapsed) && <HookSidebar label="Ayarlar alt menüsü" items={settingsNavigation.map(item => ({ label: item.label, disabled: navigationDisabled || !merchant }))} value={settingsNavigation.findIndex(item => item.panel === panel)} onChange={index => { const item = settingsNavigation[index]; if (!item) return; if (item.panel === panel && item.panel !== 'editor') setDrawer(false); else navigate(item.panel); }} />}
-        </div>
-      </div>
-    </nav>
+    <a className="merchant-brand merchant-sidebar-brand" href="/" aria-label="SepetKit ana sayfa" onClick={event => { event.preventDefault(); navigate('dashboard'); }}><img className="merchant-logo" src="/logo.png" alt="" width={2172} height={724} /><img className="merchant-logo-mark" src="/logo_sm.png" alt="" width={1280} height={1280} /></a>
+    {!mobile && <div className="merchant-sidebar-store"><StoreSwitcher {...switcherProps} compact={collapsed} /></div>}
+    <nav className="merchant-sidebar-navigation" aria-label="Ana menü"><div className="merchant-sidebar-group">{primaryNavigation.map(sidebarLink)}</div><div className="merchant-sidebar-group"><p className="merchant-sidebar-group-label">Site ve satış</p>{siteNavigation.map(sidebarLink)}</div></nav>
+    <div className="merchant-sidebar-footer">{navigation.filter(item => item.panel === 'general').map(sidebarLink)}<Tooltip><Button variant="ghost" className="merchant-sidebar-link" aria-label="Yardım ve kurulum" disabled={navigationDisabled || intent !== null} onClick={() => { setDrawer(false); setHelpOpen(true); }}><HugeiconsIcon icon={Globe02Icon} size={18} aria-hidden="true" /><span className="merchant-sidebar-label">Yardım ve kurulum</span></Button><Tooltip.Content placement="right">Yardım ve kurulum</Tooltip.Content></Tooltip></div>
   </div>;
+  const help = <Modal isOpen={helpOpen} onOpenChange={setHelpOpen}><Modal.Backdrop><Modal.Container placement="center"><Modal.Dialog className="ui-dialog dashboard-help-dialog"><Modal.CloseTrigger aria-label="Yardımı kapat"><HugeiconsIcon icon={Cancel01Icon} size={20} aria-hidden="true" /></Modal.CloseTrigger><Modal.Heading>Yardım ve kurulum</Modal.Heading><p>SepetKit mevcut sitenize bağlanır. Sitenizin tasarımını veya sayfalarını yeniden oluşturmaz; satın alma düğmelerini ürünlerinizle eşlersiniz.</p><ol><li>Ürünler ekranında satacağınız ürünleri ve fiyatlarını hazırlayın.</li><li>Bağlantı ve yayın ekranındaki yerleştirme kodunu sitenize ekleyip bağlantıyı doğrulayın.</li><li>Siteyi düzenle ile mevcut sitenizi açın ve satın alma düğmelerini ürünlerle eşleyip kaydedin.</li><li>Bağlantı ve yayın ekranında kaydedilmiş taslağı yayınlayın. Ödemeler ekranında PayTR bilgilerini ve callback adresini ayarlayıp Test modunda deneyin; hazır olduğunuzda Canlı modunu seçin.</li></ol><div className="merchant-actions">{navigation.filter(item => ['store', 'editor', 'site', 'payments'].includes(item.panel)).map(item => <Button key={item.panel} variant="outline" disabled={navigationDisabled || intent !== null || !merchant} onClick={() => { setHelpOpen(false); navigate(item.panel); }}>{item.label}</Button>)}</div></Modal.Dialog></Modal.Container></Modal.Backdrop></Modal>;
   return <div className="merchant-shell"><a className="ui-skip-link" href="#merchant-workspace">İçeriğe geç</a><div className="merchant-layout" data-collapsed={collapsed}><aside className="merchant-sidebar merchant-sidebar--desktop" id="merchant-desktop-navigation">{sidebar()}</aside><main id="merchant-workspace" tabIndex={-1} className="merchant-content merchant-content--management">
     <header className="merchant-workspace-bar">
       <Tooltip><Button className="merchant-sidebar-toggle" variant="ghost" aria-label={collapsed ? 'Menüyü genişlet' : 'Menüyü daralt'} aria-expanded={!collapsed} aria-controls="merchant-desktop-navigation" onClick={() => setCollapsed(value => !value)}><HugeiconsIcon icon={SidebarLeftIcon} size={20} aria-hidden="true" /></Button><Tooltip.Content>{collapsed ? 'Menüyü genişlet' : 'Menüyü daralt'} [</Tooltip.Content></Tooltip>
       <Button className="merchant-sidebar-launcher" variant="ghost" disabled={intent !== null || loggingOut} onClick={() => setDrawer(true)} aria-label="Ana menüyü aç"><HugeiconsIcon icon={Menu01Icon} size={20} aria-hidden="true" /></Button>
-      <div className="dashboard-store-context"><Choice label="Mağaza" value={selected} disabled={navigationDisabled} options={stores.data.merchants.map(store => ({ id: store.id, label: store.name }))} onChange={id => navigate('dashboard', id)} />{activeMerchant && <StatusBadge verified={activeMerchant.status === 'live'} label={activeMerchant.status === 'live' ? 'Yayında' : 'Taslak'} />}<Button variant="ghost" disabled={navigationDisabled} onClick={() => navigate('create')}>Yeni mağaza</Button></div>
+      <div className="dashboard-store-context"><StoreSwitcher {...switcherProps} compact={false} /></div>
+      <div className="dashboard-workspace-status">{activeMerchant && <><StatusBadge verified={activeMerchant.status === 'live'} label={activeMerchant.status === 'live' ? activeMerchant.draftRevision > activeMerchant.liveRevision ? 'Yayında · Değişiklikler bekliyor' : 'Yayında' : 'Taslak'} /><span className="dashboard-payment-status" role="status">{paymentLabel}</span></>}</div>
+      {activeMerchant && <a className="dashboard-site-link" href={activeMerchant.websiteUrl} target="_blank" rel="noopener noreferrer" aria-label="Siteni gör (yeni sekmede)"><HugeiconsIcon icon={Globe02Icon} size={18} aria-hidden="true" /><span>Siteni gör</span></a>}
       <div className="merchant-workspace-user"><UserMenu name={username} email={email} avatarSrc={avatarSrc} disabled={navigationDisabled} theme={theme} onThemeChange={setTheme} onSettings={() => navigate('account')} onSignOut={requestLogout} /></div>
     </header>
     <div className="merchant-workspace"><header className="dashboard-page-header"><h1>{navigation.find(item => item.panel === panel)?.label ?? 'Yeni mağaza'}</h1></header><ErrorNotice message={error} /><Suspense fallback={<Loading />}><fieldset key={`${selected}:${panel}`} className="contents" disabled={intent !== null || loggingOut}>
     {panel === 'create' && <MerchantSettings merchant={null} onSaved={saved} disabled={loggingOut || intent !== null} onPendingChange={setPending} />}
     {panel === 'account' && <AccountPage refreshSession={refreshSession} />}
     {panel !== 'create' && panel !== 'account' && (detail.kind === 'loading' ? <Loading /> : detail.kind === 'error' ? <><ErrorNotice message={detail.message} /><Button onClick={() => setReload(value => value + 1)}>Mağazayı yeniden yükle</Button></> : activeMerchant && <>
-      {panel === 'dashboard' && <Overview merchantId={selected} onNavigate={navigate} />}
+      {panel === 'dashboard' && <Overview merchant={activeMerchant} payments={payments} onNavigate={navigate} onOpenOrders={filter => navigate('orders', selected, filter)} />}
       {panel === 'store' && <ProductCatalog merchant={activeMerchant} disabled={loggingOut || intent !== null} onPendingChange={setPending} onSaved={() => setReload(value => value + 1)} />}
-      {panel === 'orders' && <OrdersPage merchantId={selected} timeZone={activeMerchant.timeZone} />}
-      {panel === 'payments' && <PaymentPage merchantId={selected} />}
+      {panel === 'orders' && <OrdersPage key={`${selected}:${ordersFilter}`} merchantId={selected} timeZone={activeMerchant.timeZone} initialFilter={ordersFilter} />}
+      {panel === 'payments' && <PaymentPage merchantId={selected} onSaved={() => setPaymentReload(value => value + 1)} />}
       {panel === 'general' && <MerchantSettings key={activeMerchant.siteRevision} merchant={activeMerchant} onSaved={saved} disabled={loggingOut || intent !== null} onPendingChange={setPending} />}
       {panel === 'site' && <SiteSettings data={detail.data} onRefresh={() => setReload(value => value + 1)} />}
     </>)}
-  </fieldset></Suspense>{activeMerchant && <EditorPage merchant={activeMerchant} relay={relay} state={editorState} published={published} hidden={panel !== 'editor'} disabled={intent !== null || loggingOut || pending || hasPending} />}</div></main></div><Modal isOpen={drawer} onOpenChange={value => { if (intent === null && !loggingOut) setDrawer(value); }}><Modal.Backdrop isDismissable={intent === null && !loggingOut} isKeyboardDismissDisabled={intent !== null || loggingOut}><Modal.Container placement="center" className="ui-drawer-container"><Modal.Dialog className="merchant-sidebar merchant-sidebar--drawer"><Modal.Heading className="sr-only">Ana menü</Modal.Heading><Tooltip><Modal.CloseTrigger aria-label="Menüyü kapat" isDisabled={intent !== null || loggingOut}><HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" size={20} /></Modal.CloseTrigger><Tooltip.Content>Menüyü kapat</Tooltip.Content></Tooltip>{sidebar(true)}</Modal.Dialog></Modal.Container></Modal.Backdrop></Modal>{intentConfirmation}{publicationConfirmation}</div>;
+  </fieldset></Suspense>{activeMerchant && <EditorPage merchant={activeMerchant} relay={relay} state={editorState} published={published} hidden={panel !== 'editor'} disabled={intent !== null || loggingOut || pending || hasPending} />}</div></main></div><Modal isOpen={drawer} onOpenChange={value => { if (intent === null && !loggingOut) setDrawer(value); }}><Modal.Backdrop isDismissable={intent === null && !loggingOut} isKeyboardDismissDisabled={intent !== null || loggingOut}><Modal.Container placement="center" className="ui-drawer-container"><Modal.Dialog className="merchant-sidebar merchant-sidebar--drawer"><Modal.Heading className="sr-only">Ana menü</Modal.Heading><Tooltip><Modal.CloseTrigger aria-label="Menüyü kapat" isDisabled={intent !== null || loggingOut}><HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" size={20} /></Modal.CloseTrigger><Tooltip.Content>Menüyü kapat</Tooltip.Content></Tooltip>{sidebar(true)}</Modal.Dialog></Modal.Container></Modal.Backdrop></Modal>{help}{intentConfirmation}{publicationConfirmation}</div>;
 }
 function EmailAttachmentGate({ refreshSession }: { refreshSession: () => unknown }) {
   const hasPending = usePendingChanges();

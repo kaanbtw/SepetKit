@@ -683,6 +683,21 @@ export async function runCommerceAcceptance(options: CommerceAcceptanceOptions):
   const fulfilledOverview = await expectJson(await request(`/api/merchants/${store.id}/overview`, "GET", undefined, ownerCookie), 200, "Revenue overview after live fulfillment");
   same(fulfilledOverview.revenue, overview.revenue, "Manual live fulfillment never changes authenticated goods revenue");
 
+  const queuePage = async (cursor = "") => expectJson(await request(`/api/merchants/${store.id}/orders?${new URLSearchParams({ status: "awaiting_fulfillment", limit: "1", cursor })}`, "GET", undefined, ownerCookie), 200, "Live paid unfulfilled work queue");
+  const firstQueuePage = await queuePage();
+  assert(Array.isArray(firstQueuePage.items) && firstQueuePage.items.length === 1, "Queue filters before pagination, retaining a full first page despite newer pending, paid-test and fulfilled orders");
+  const firstQueueOrder = object(firstQueuePage.items[0]);
+  const queueCursor = text(firstQueuePage.nextCursor, "Queue has a second matching order");
+  const secondQueuePage = await queuePage(queueCursor);
+  assert(Array.isArray(secondQueuePage.items) && secondQueuePage.items.length === 1 && secondQueuePage.nextCursor === null, "Queue cursor returns exactly the remaining matching order without false extra pages");
+  const secondQueueOrder = object(secondQueuePage.items[0]);
+  same([firstQueueOrder.orderPublicId, secondQueueOrder.orderPublicId].sort(), [ambiguous.orderPublicId, race.orderPublicId].sort(), "Queue excludes pending payments, paid tests and fulfilled live payments across all pages");
+  for (const order of [firstQueueOrder, secondQueueOrder]) assert(order.paymentStatus === "paid" && order.isTest === false && order.fulfillmentStatus === "unfulfilled", "Every returned queue order satisfies all three independent conditions");
+  const otherQueue = await expectJson(await request(`/api/merchants/${otherStore.id}/orders?status=awaiting_fulfillment&limit=1`, "GET", undefined, secondCookie), 200, "Second merchant work queue");
+  same(otherQueue.items, [], "Queue remains scoped to its merchant even when another merchant has matching paid orders");
+  const testQueue = await expectJson(await request(`/api/merchants/${store.id}/orders?status=awaiting_fulfillment&mode=test`, "GET", undefined, ownerCookie), 200, "Test-mode intersection with live queue");
+  same(testQueue.items, [], "Explicit test mode cannot broaden the live-only fulfillment queue");
+
   const restrictedStore = await createStore(ownerCookie, "Restricted Store A", "restricted-a.sepetkit.example.com", [1700]);
   const restrictedOtherStore = await createStore(secondCookie, "Restricted Store B", "restricted-b.sepetkit.example.com", [2900]);
   const restrictedSettings = await saveSettings(restrictedStore, credentialsA, "live");

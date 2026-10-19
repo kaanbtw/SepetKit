@@ -285,11 +285,12 @@ async function listOrders(url: URL, env: CommerceEnv, merchantId: string) {
   const query = url.searchParams.get("q")?.trim() ?? "";
   const status = url.searchParams.get("status") ?? "";
   const mode = url.searchParams.get("mode") ?? "";
-  if (!Number.isInteger(limit) || limit < 1 || limit > 100 || query.length > 120 || (status && !["pending", "paid", "failed", "expired", "fulfilled", "unfulfilled"].includes(status)) || (mode && mode !== "test" && mode !== "live")) throw new CommerceError(400, "invalid_order_filter");
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100 || query.length > 120 || (status && !["pending", "paid", "failed", "expired", "fulfilled", "unfulfilled", "awaiting_fulfillment"].includes(status)) || (mode && mode !== "test" && mode !== "live")) throw new CommerceError(400, "invalid_order_filter");
   let where = "merchant_id=?";
   const args: (string | number)[] = [merchantId];
   if (query) { where += " AND (customer_name LIKE ? ESCAPE '\\' OR customer_email LIKE ? ESCAPE '\\' OR public_id LIKE ? ESCAPE '\\')"; const term = `%${query.replace(/[\\%_]/g, "\\$&")}%`; args.push(term, term, term); }
-  if (status) { where += status === "fulfilled" || status === "unfulfilled" ? " AND fulfillment_status=?" : " AND payment_status=?"; args.push(status); }
+  if (status === "awaiting_fulfillment") where += " AND payment_status='paid' AND is_test=0 AND fulfillment_status='unfulfilled'";
+  else if (status) { where += status === "fulfilled" || status === "unfulfilled" ? " AND fulfillment_status=?" : " AND payment_status=?"; args.push(status); }
   if (mode) { where += " AND is_test=?"; args.push(mode === "test" ? 1 : 0); }
   const from = url.searchParams.has("from") ? Number(url.searchParams.get("from")) : null;
   const to = url.searchParams.has("to") ? Number(url.searchParams.get("to")) : null;

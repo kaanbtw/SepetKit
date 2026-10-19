@@ -19,7 +19,7 @@ const readinessLabels: Record<PaymentReadinessReason, string> = {
   publication_required: 'Güncel site için ürün ve düğme eşlemeleri yayınlanmalı.',
   live_payments_disabled: 'Bu geliştirme ortamında canlı ödeme kapalı. Kayıtlı modu Test olarak değiştirip kaydedin.',
 };
-export function PaymentPage({ merchantId }: { merchantId: string }) {
+export function PaymentPage({ merchantId, onSaved }: { merchantId: string; onSaved?: () => void }) {
   const development = localDevelopment();
   const [reload, setReload] = useState(0); const state = useRemote<PaymentSettingsResponse>(storePath(merchantId, '/payments'), reload);
   const [mode, setMode] = useState<'test' | 'live'>('test'); const [enabled, setEnabled] = useState(false); const [replace, setReplace] = useState(false); const [providerId, setProviderId] = useState(''); const [key, setKey] = useState(''); const [salt, setSalt] = useState(''); const [pending, setPending] = useState(false); const [error, setError] = useState(''); const [notice, setNotice] = useState(''); const [confirm, setConfirm] = useState(false);
@@ -32,7 +32,7 @@ export function PaymentPage({ merchantId }: { merchantId: string }) {
   const dirty = state.kind === 'ready' && (mode !== state.data.mode || enabled !== state.data.checkoutEnabled || Boolean(providerId || key || salt)); useDirty(dirty || (testing && !checkout && Boolean(frozenTest.current)), pending);
   async function save() {
     if (pending || state.kind !== 'ready') return; setPending(true); setError('');
-    try { await api<PaymentSettingsResponse>(storePath(merchantId, '/payments'), { method: 'PUT', body: JSON.stringify({ mode, checkoutEnabled: enabled, ...(replace ? { merchantId: providerId.trim(), merchantKey: key.trim(), merchantSalt: salt.trim() } : {}) }) }); setKey(''); setSalt(''); setProviderId(''); setReplace(false); setConfirm(false); setNotice('Ödeme ayarları kaydedildi. Gizli anahtarlar tekrar gösterilmez.'); setReload(value => value + 1); }
+    try { await api<PaymentSettingsResponse>(storePath(merchantId, '/payments'), { method: 'PUT', body: JSON.stringify({ mode, checkoutEnabled: enabled, ...(replace ? { merchantId: providerId.trim(), merchantKey: key.trim(), merchantSalt: salt.trim() } : {}) }) }); setKey(''); setSalt(''); setProviderId(''); setReplace(false); setConfirm(false); setNotice('Ödeme ayarları kaydedildi. Gizli anahtarlar tekrar gösterilmez.'); setReload(value => value + 1); onSaved?.(); }
     catch (error) { setError(errorText(error)); } finally { setPending(false); }
   }
   function submit(event: FormEvent) { event.preventDefault(); if (mode === 'live' && enabled) setConfirm(true); else void save(); }
