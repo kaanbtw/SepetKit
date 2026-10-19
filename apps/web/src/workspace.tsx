@@ -21,6 +21,8 @@ import type { RelayState } from "./editor-relay";
 import { createLazyEditorRelay } from "./lazy-editor-relay";
 import { localDevelopment } from "./development";
 import { clearWorkspace } from "./workspace-request";
+import { useCommerceResource } from "./commerce-resource";
+import { parseOverviewResponse } from "./commerce-response";
 import brandLogo from "./assets/brand-logo.webp";
 import brandMark from "./assets/brand-mark.webp";
 
@@ -121,6 +123,7 @@ export function Workspace({ username, email, avatarSrc, refreshSession, stores, 
   const activeMerchant = detail.kind === 'ready' ? detail.data.merchant : merchant;
   const [paymentReload, setPaymentReload] = useState(0);
   const payments = useRemote<PaymentSettingsResponse>(merchant ? storePath(merchant.id, '/payments') : null, reload + paymentReload);
+  const overview = useCommerceResource(merchant ? storePath(merchant.id, "/overview") : null, parseOverviewResponse, reload);
   useEffect(() => { const params = new URLSearchParams(); if (selected) params.set('merchant', selected); params.set('panel', panel); if (panel === 'orders' && ordersFilter) params.set('orderStatus', ordersFilter); history.replaceState(null, '', `/?${params}`); }, [selected, panel, ordersFilter]);
   const prefetch = useRemotePrefetch();
   function warmPanel(target: Panel) { void preloadWorkspace(target)?.catch(() => {}); }
@@ -218,7 +221,8 @@ export function Workspace({ username, email, avatarSrc, refreshSession, stores, 
   }
   const switcherProps = { stores: stores.data.merchants, selected, disabled: navigationDisabled || intent !== null, onSelect: (id: string) => navigate('dashboard', id), onCreate: () => navigate('create') };
   const sidebarLink = (item: typeof navigation[number]) => <Tooltip key={item.panel}><Button variant="ghost" className="merchant-sidebar-link" aria-label={item.label} aria-current={panel === item.panel ? 'page' : undefined} disabled={navigationDisabled || intent !== null || !merchant} onPointerEnter={() => warmPanel(item.panel)} onFocus={() => warmPanel(item.panel)} onPointerDown={event => { if (event.pointerType === 'touch') warmPanel(item.panel); }} onClick={() => { if (item.panel === panel) setDrawer(false); else navigate(item.panel); }}><HugeiconsIcon icon={navigationIcons[item.panel]} size={18} strokeWidth={1.5} aria-hidden="true" /><span className="merchant-sidebar-label">{item.label}</span></Button><Tooltip.Content placement="right">{item.label}</Tooltip.Content></Tooltip>;
-  const paymentLabel = payments.kind === 'loading' ? 'Ödeme durumu yükleniyor' : payments.kind === 'error' ? 'Ödeme durumu bilinmiyor' : !payments.data.checkoutEnabled ? 'Ödemeler kapalı' : !payments.data.configured || !payments.data.readiness ? `${payments.data.mode === 'test' ? 'Test' : 'Canlı'} · Kurulum eksik` : payments.data.mode === 'test' ? 'Test' : 'Canlı';
+  const paymentModeLabel = overview.kind === 'ready' && overview.data.demoMode ? 'Demo' : payments.kind === 'ready' && payments.data.mode === 'live' ? 'Canlı' : 'Test';
+  const paymentLabel = payments.kind === 'loading' ? 'Ödeme durumu yükleniyor' : payments.kind === 'error' ? 'Ödeme durumu bilinmiyor' : !payments.data.checkoutEnabled ? 'Ödemeler kapalı' : !payments.data.configured || !payments.data.readiness ? `${paymentModeLabel} · Kurulum eksik` : paymentModeLabel;
   const sidebar = (mobile = false) => <div className="merchant-sidebar-content">
     <a className="merchant-brand merchant-sidebar-brand" href="/" aria-label="SepetKit ana sayfa" onPointerEnter={() => warmPanel('dashboard')} onFocus={() => warmPanel('dashboard')} onPointerDown={event => { if (event.pointerType === 'touch') warmPanel('dashboard'); }} onClick={event => { event.preventDefault(); navigate('dashboard'); }}><img className="merchant-logo" src={brandLogo} alt="" width={600} height={200} /><img className="merchant-logo-mark" src={brandMark} alt="" width={128} height={128} /></a>
     <nav className="merchant-sidebar-navigation" aria-label="Ana menü"><div className="merchant-sidebar-group">{primaryNavigation.map(sidebarLink)}</div><div className="merchant-sidebar-group"><p className="merchant-sidebar-group-label">Site ve satış</p>{siteNavigation.map(sidebarLink)}</div></nav>

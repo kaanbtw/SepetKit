@@ -1,6 +1,7 @@
 import type { WorkspaceResponse } from "@sepetkit/contracts/workspace";
 import type { MerchantView } from "@sepetkit/contracts/merchant";
-import type { OrderSummary, OverviewResponse, PaymentSettingsResponse } from "@sepetkit/contracts/commerce";
+import type { PaymentSettingsResponse } from "@sepetkit/contracts/commerce";
+import { parseOverviewResponse } from "./commerce-response";
 
 function invalid(): never { throw new Error("Oturum yanıtı doğrulanamadı. Lütfen tekrar deneyin."); }
 function record(value: unknown): Record<string, unknown> {
@@ -27,24 +28,6 @@ function merchant(input: unknown): MerchantView {
     lastSeenAt: nullable(value.lastSeenAt, numeric), lastSeenScriptVersion: nullable(value.lastSeenScriptVersion, numeric), verifiedAt: nullable(value.verifiedAt, numeric),
     status: choice(value.status, ["draft", "live"]), publishedAt: nullable(value.publishedAt, numeric),
     siteRevision: numeric(value.siteRevision), draftRevision: numeric(value.draftRevision), liveRevision: numeric(value.liveRevision),
-  };
-}
-function order(input: unknown): OrderSummary {
-  const value = record(input);
-  return {
-    id: text(value.id), orderPublicId: text(value.orderPublicId), customerName: text(value.customerName), customerEmail: text(value.customerEmail),
-    amountMinor: numeric(value.amountMinor), currency: currency(value.currency), isTest: flag(value.isTest),
-    paymentStatus: choice(value.paymentStatus, ["pending", "paid", "failed", "expired"]), fulfillmentStatus: choice(value.fulfillmentStatus, ["unfulfilled", "fulfilled"]),
-    createdAt: numeric(value.createdAt), paidAt: nullable(value.paidAt, numeric), fulfilledAt: nullable(value.fulfilledAt, numeric),
-  };
-}
-function overview(input: unknown): OverviewResponse {
-  const value = record(input);
-  return {
-    revenue: list(value.revenue, input => { const item = record(input); return { currency: currency(item.currency), amountMinor: numeric(item.amountMinor) }; }),
-    paidOrders: numeric(value.paidOrders), pendingOrders: numeric(value.pendingOrders), failedOrders: numeric(value.failedOrders), unfulfilledOrders: numeric(value.unfulfilledOrders),
-    products: numeric(value.products), liveProducts: numeric(value.liveProducts), bindings: numeric(value.bindings), recentOrders: list(value.recentOrders, order),
-    checklist: list(value.checklist, input => { const item = record(input); return { id: text(item.id), label: text(item.label), complete: flag(item.complete) }; }),
   };
 }
 function payments(input: unknown): PaymentSettingsResponse {
@@ -75,6 +58,6 @@ export function parseWorkspaceResponse(input: unknown): WorkspaceResponse {
     },
     account: { user: { id: text(accountUser.id), name: text(accountUser.name), email: text(accountUser.email), emailVerified: flag(accountUser.emailVerified), requiresEmailAttachment: flag(accountUser.requiresEmailAttachment) } },
     stores: { merchants: list(stores.merchants, merchant), onboardingCompletedAt: nullable(stores.onboardingCompletedAt, numeric) },
-    initial: initial === null ? null : { merchantId: text(initial.merchantId), overview: overview(initial.overview), payments: payments(initial.payments) },
+    initial: initial === null ? null : { merchantId: text(initial.merchantId), overview: parseOverviewResponse(initial.overview), payments: payments(initial.payments) },
   };
 }

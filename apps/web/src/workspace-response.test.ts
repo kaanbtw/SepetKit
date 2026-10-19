@@ -14,6 +14,7 @@ const authenticated = {
   initial: {
     merchantId: "store",
     overview: {
+      demoMode: false,
       revenue: [{ currency: "TRY", amountMinor: 100 }], paidOrders: 1, pendingOrders: 0, failedOrders: 0, unfulfilledOrders: 1,
       products: 1, liveProducts: 1, bindings: 1,
       recentOrders: [{ id: "order", orderPublicId: "public-order", customerName: "Buyer", customerEmail: "buyer@example.test", amountMinor: 100, currency: "TRY", isTest: false, paymentStatus: "paid", fulfillmentStatus: "unfulfilled", createdAt: 1, paidAt: 1, fulfilledAt: null }],
@@ -35,6 +36,8 @@ test("workspace boundary rejects malformed private data before cache seeding", (
     { ...authenticated, session: { ...authenticated.session, session: { id: undefined } } },
     { ...authenticated, account: { user: { ...authenticated.account.user, emailVerified: "true" } } },
     { ...authenticated, stores: { ...authenticated.stores, merchants: [{ ...authenticated.stores.merchants[0], liveRevision: Infinity }] } },
+    { ...authenticated, initial: { ...authenticated.initial, overview: { ...authenticated.initial.overview, demoMode: undefined } } },
+    { ...authenticated, initial: { ...authenticated.initial, overview: { ...authenticated.initial.overview, demoMode: "true" } } },
     { ...authenticated, initial: { ...authenticated.initial, overview: { ...authenticated.initial.overview, recentOrders: [{ ...authenticated.initial.overview.recentOrders[0], paymentStatus: "settled" }] } } },
     { ...authenticated, initial: { ...authenticated.initial, payments: { ...authenticated.initial.payments, readinessReasons: ["unknown"] } } },
     { ...authenticated, initial: undefined },

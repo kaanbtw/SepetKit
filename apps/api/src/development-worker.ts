@@ -4,7 +4,7 @@ import { createCommerceHandlers } from "./commerce";
 import { createPaytrPaymentProvider } from "./payment-provider";
 import { escapeHtml, sendEmail } from "./mailer";
 import { signToken, verifyToken } from "./token";
-import { bootstrapDevelopment, DEMO_EMAIL, initializeDevelopmentBootstrap, object, text } from "./development/bootstrap";
+import { bootstrapDevelopment, DEMO_EMAIL, DEMO_USER_ID, initializeDevelopmentBootstrap, object, text } from "./development/bootstrap";
 import { DevelopmentProviders } from "./development/providers";
 import { randomCapability, sameSecret } from "./development/crypto";
 import { SADE_SOURCE_URL } from "./development/sade-store";
@@ -58,7 +58,7 @@ function compose(env: HostedDevelopmentEnv) {
   let providers: Promise<DevelopmentProviders> | undefined;
   const getProviders = () => providers ??= createProviders(env);
   const transport = async (request: Request) => (await getProviders()).handle(request);
-  const injectedEnv: WorkerEnv = { ...env, PROVIDER_TRANSPORT: transport };
+  const injectedEnv: WorkerEnv = { ...env, DEMO_ACCOUNT_ID: DEMO_USER_ID, PROVIDER_TRANSPORT: transport };
   const commerce = createCommerceHandlers({ provider: createPaytrPaymentProvider(transport), sendEmail });
   return { getProviders, injectedEnv, commerce, worker: createWorker(commerce) };
 }

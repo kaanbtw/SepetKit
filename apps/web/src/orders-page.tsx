@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { CreditCardIcon, PackageIcon, ShoppingBag01Icon, UserCircleIcon } from "@hugeicons/core-free-icons";
-import type { EmailDeliveryStatus, OrderDetail, OrderNotification, OrdersResponse } from "@sepetkit/contracts/commerce";
+import type { EmailDeliveryStatus, OrderDetail, OrderNotification } from "@sepetkit/contracts/commerce";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Choice, Confirmation, money } from "./ui/application";
 import { ErrorNotice, Loading } from "./ui/loading";
-import { api, errorText, storePath, useRemote } from "./ui/remote";
+import { api, errorText, storePath } from "./ui/remote";
+import { useCommerceResource } from "./commerce-resource";
+import { parseOrderDetail, parseOrdersResponse } from "./commerce-response";
 import { formatDateTime, localDayBoundary } from "@sepetkit/contracts/date-time";
 import { initialOrdersMode, ordersPath } from "./panel-requests";
 import type { OrdersFilter } from "./panel-requests";
@@ -29,12 +31,12 @@ const notificationLabels = {
   sent: "Sağlayıcı kabul etti; teslimat henüz doğrulanmadı",
   held: "Otomatik gönderim durduruldu",
 };
-function OrderNotifications({ items, timeZone }: { items: readonly OrderNotification[]; timeZone: string }) {
+function OrderNotifications({ items, timeZone, demoMode }: { items: readonly OrderNotification[]; timeZone: string; demoMode: boolean }) {
   return (
     <details className="dashboard-order-disclosure">
       <summary>E-posta bildirimleri <span>{items.length}</span></summary>
       <div className="dashboard-order-disclosure-body">
-        <p className="dashboard-order-note">Sağlayıcının kabulü gelen kutusuna teslimat anlamına gelmez. Test siparişlerinin iletileri TEST olarak işaretlenir.</p>
+        <p className="dashboard-order-note">Sağlayıcının kabulü gelen kutusuna teslimat anlamına gelmez.{!demoMode && " Test siparişlerinin iletileri TEST olarak işaretlenir."}</p>
         {items.length === 0 ? <p className="dashboard-order-note">Bildirimler yalnızca doğrulanmış ödeme sonrasında oluşturulur.</p> : (
           <ul className="dashboard-order-history">
             {items.map(item => (
@@ -66,6 +68,7 @@ export function OrdersPage({ merchantId, timeZone, initialFilter = '' }: { merch
   const [query, setQuery] = useState(''); const [search, setSearch] = useState(''); const [status, setStatus] = useState<string>(initialFilter); const [mode, setMode] = useState<string>(() => initialOrdersMode(initialFilter)); const [cursor, setCursor] = useState(''); const [history, setHistory] = useState<string[]>([]); const [reload, setReload] = useState(0); const [selected, setSelected] = useState(''); const [confirm, setConfirm] = useState(false); const [pending, setPending] = useState(false); const [error, setError] = useState('');
   useEffect(() => { setStatus(initialFilter); if (initialFilter === 'paid' || initialFilter === 'awaiting_fulfillment') setMode('live'); setCursor(''); setHistory([]); setSelected(''); setConfirm(false); }, [initialFilter, merchantId]);
   const [from, setFrom] = useState(""); const [to, setTo] = useState("");
+  const [demoMerchant, setDemoMerchant] = useState<string | null>(null);
   useEffect(() => { const timer = window.setTimeout(() => { setSearch(query); setCursor(''); setHistory([]); }, 300); return () => window.clearTimeout(timer); }, [query]);
   const dateRange = useMemo(() => {
     try {
@@ -74,10 +77,12 @@ export function OrdersPage({ merchantId, timeZone, initialFilter = '' }: { merch
     } catch { return { from: "", to: "", error: "Geçerli bir tarih aralığı seçin; başlangıç günü bitişten sonra olamaz." }; }
   }, [from, to, timeZone]);
   const dateError = dateRange.error;
-  const state = useRemote<OrdersResponse>(dateError ? null : ordersPath(merchantId, { search, status, mode, cursor, from: dateRange.from, to: dateRange.to }), reload);
-  const detail = useRemote<OrderDetail>(selected ? storePath(merchantId, `/orders/${encodeURIComponent(selected)}`) : null, reload);
+  const state = useCommerceResource(dateError ? null : ordersPath(merchantId, { search, status, mode: demoMerchant === merchantId ? "" : mode, cursor, from: dateRange.from, to: dateRange.to }), parseOrdersResponse, reload);
+  const detail = useCommerceResource(selected ? storePath(merchantId, `/orders/${encodeURIComponent(selected)}`) : null, parseOrderDetail, reload);
+  useEffect(() => { if (state.kind === "ready") setDemoMerchant(state.data.demoMode ? merchantId : null); }, [state, merchantId]);
+  const liveOnly = state.kind === "ready" && !state.data.demoMode;
   const selectionLocked = confirm || pending;
-  const canFulfill = detail.kind === "ready" && detail.data.id === selected && !detail.data.isTest && detail.data.paymentStatus === "paid" && detail.data.fulfillmentStatus !== "fulfilled";
+  const canFulfill = detail.kind === "ready" && detail.data.id === selected && (!detail.data.isTest || detail.data.demoMode) && detail.data.paymentStatus === "paid" && detail.data.fulfillmentStatus !== "fulfilled";
   function openOrder(id: string) {
     if (selectionLocked) return;
     setSelected(id);
@@ -105,12 +110,12 @@ export function OrdersPage({ merchantId, timeZone, initialFilter = '' }: { merch
     }
   }
   return <section className="merchant-panel dashboard-page"><div className="merchant-section-heading"><p>Ödemeyi sağlayıcı doğrular; tamamlama ürünün teslimini veya hizmetin bitişini belirtir. Tarihler: {timeZone}.</p></div>
-    {status === 'awaiting_fulfillment' && <div className="dashboard-orders-queue"><p>Yalnızca ödenmiş, canlı ve henüz tamamlanmamış siparişler gösterilir.</p><Button variant="outline" onClick={() => { setStatus(''); setCursor(''); setHistory([]); }}>İş kuyruğunu kapat</Button></div>}
-    <div className="ui-toolbar"><Input aria-label="Sipariş adı, e-posta veya numarası ara" type="search" value={query} onChange={event => setQuery(event.target.value)} /><Choice label="Sipariş durumu" value={status} options={[{ id: '', label: 'Tüm durumlar' }, { id: 'awaiting_fulfillment', label: 'Tamamlanmayı bekleyen canlı ödemeler' }, ...Object.entries(paymentLabels).map(([id, label]) => ({ id, label })), { id: 'fulfilled', label: 'Tamamlandı' }, { id: 'unfulfilled', label: 'Tamamlanmadı · tüm ödemeler' }]} onChange={value => { setStatus(value); setCursor(''); setHistory([]); }} /><Choice label="Ödeme modu" value={mode} options={[{ id: '', label: 'Tümü' }, { id: 'live', label: 'Canlı' }, { id: 'test', label: 'Test' }]} onChange={value => { setMode(value); setCursor(''); setHistory([]); }} />
+    {status === 'awaiting_fulfillment' && <div className="dashboard-orders-queue"><p>{liveOnly ? "Yalnızca ödenmiş, canlı ve henüz tamamlanmamış siparişler gösterilir." : "Yalnızca ödenmiş ve henüz tamamlanmamış siparişler gösterilir."}</p><Button variant="outline" onClick={() => { setStatus(''); setCursor(''); setHistory([]); }}>İş kuyruğunu kapat</Button></div>}
+    <div className="ui-toolbar"><Input aria-label="Sipariş adı, e-posta veya numarası ara" type="search" value={query} onChange={event => setQuery(event.target.value)} /><Choice label="Sipariş durumu" value={status} options={[{ id: '', label: 'Tüm durumlar' }, { id: 'awaiting_fulfillment', label: liveOnly ? 'Tamamlanmayı bekleyen canlı ödemeler' : 'Tamamlanmayı bekleyen ödemeler' }, ...Object.entries(paymentLabels).map(([id, label]) => ({ id, label })), { id: 'fulfilled', label: 'Tamamlandı' }, { id: 'unfulfilled', label: 'Tamamlanmadı · tüm ödemeler' }]} onChange={value => { setStatus(value); setCursor(''); setHistory([]); }} />{liveOnly && <Choice label="Ödeme modu" value={mode} options={[{ id: '', label: 'Tümü' }, { id: 'live', label: 'Canlı' }, { id: 'test', label: 'Test' }]} onChange={value => { setMode(value); setCursor(''); setHistory([]); }} />}
       <label>Başlangıç günü<Input type="date" aria-label="Başlangıç günü" min="1970-01-01" value={from} onChange={event => { setFrom(event.target.value); setCursor(''); setHistory([]); }} /></label>
       <label>Bitiş günü<Input type="date" aria-label="Bitiş günü" min="1970-01-01" value={to} onChange={event => { setTo(event.target.value); setCursor(''); setHistory([]); }} /></label>
       <Button variant="outline" onClick={() => setReload(value => value + 1)}>Yenile</Button></div><ErrorNotice message={dateError} />
-    {dateError ? null : state.kind === 'loading' ? <Loading /> : state.kind === 'error' ? <ErrorNotice message={state.message} /> : <><div className="ui-table-wrap"><table className="ui-table"><thead><tr><th>Sipariş</th><th>Müşteri</th><th>Tutar</th><th>Ödeme</th><th>Tamamlama</th><th>Detay</th></tr></thead><tbody>{state.data.items.map(order => <tr key={order.id}><th scope="row">{order.orderPublicId}<small>{formatDateTime(order.createdAt, timeZone)}</small></th><td>{order.customerName}<small>{order.customerEmail}</small></td><td>{money(order.amountMinor, order.currency)}{order.isTest && <small className="ui-test-badge">TEST</small>}</td><td>{paymentLabels[order.paymentStatus]}</td><td>{order.fulfillmentStatus === 'fulfilled' ? 'Tamamlandı' : 'Bekliyor'}</td><td><Button variant="ghost" disabled={selectionLocked} aria-label={`${order.orderPublicId} siparişini aç`} onClick={() => openOrder(order.id)}>Aç</Button></td></tr>)}</tbody></table></div>{state.data.items.length === 0 && <p className="ui-empty">{status === 'awaiting_fulfillment' ? 'Tamamlanmayı bekleyen canlı sipariş yok.' : status || mode || search || from || to ? 'Bu filtrelerle sipariş bulunamadı.' : 'Henüz sipariş yok. İlk test siparişinizi Ödemeler ekranından başlatabilirsiniz.'}</p>}<nav className="merchant-actions" aria-label="Sipariş sayfaları"><Button disabled={history.length === 0} variant="outline" onClick={() => { setCursor(history.at(-1) ?? ''); setHistory(value => value.slice(0, -1)); }}>Önceki</Button><span>Sayfa {history.length + 1}</span><Button disabled={!state.data.nextCursor} variant="outline" onClick={() => { if (state.data.nextCursor) { setHistory(value => [...value, cursor]); setCursor(state.data.nextCursor); } }}>Sonraki</Button></nav></>}
+    {dateError ? null : state.kind === 'loading' ? <Loading /> : state.kind === 'error' ? <ErrorNotice message={state.message} /> : <><div className="ui-table-wrap"><table className="ui-table"><thead><tr><th>Sipariş</th><th>Müşteri</th><th>Tutar</th><th>Ödeme</th><th>Tamamlama</th><th>Detay</th></tr></thead><tbody>{state.data.items.map(order => <tr key={order.id}><th scope="row">{order.orderPublicId}<small>{formatDateTime(order.createdAt, timeZone)}</small></th><td>{order.customerName}<small>{order.customerEmail}</small></td><td>{money(order.amountMinor, order.currency)}{order.isTest && !state.data.demoMode && <small className="ui-test-badge">TEST</small>}</td><td>{paymentLabels[order.paymentStatus]}</td><td>{order.fulfillmentStatus === 'fulfilled' ? 'Tamamlandı' : 'Bekliyor'}</td><td><Button variant="ghost" disabled={selectionLocked} aria-label={`${order.orderPublicId} siparişini aç`} onClick={() => openOrder(order.id)}>Aç</Button></td></tr>)}</tbody></table></div>{state.data.items.length === 0 && <p className="ui-empty">{status === 'awaiting_fulfillment' ? state.data.demoMode ? 'Tamamlanmayı bekleyen sipariş yok.' : 'Tamamlanmayı bekleyen canlı sipariş yok.' : status || (!state.data.demoMode && mode) || search || from || to ? 'Bu filtrelerle sipariş bulunamadı.' : state.data.demoMode ? 'Henüz sipariş yok.' : 'Henüz sipariş yok. İlk test siparişinizi Ödemeler ekranından başlatabilirsiniz.'}</p>}<nav className="merchant-actions" aria-label="Sipariş sayfaları"><Button disabled={history.length === 0} variant="outline" onClick={() => { setCursor(history.at(-1) ?? ''); setHistory(value => value.slice(0, -1)); }}>Önceki</Button><span>Sayfa {history.length + 1}</span><Button disabled={!state.data.nextCursor} variant="outline" onClick={() => { if (state.data.nextCursor) { setHistory(value => [...value, cursor]); setCursor(state.data.nextCursor); } }}>Sonraki</Button></nav></>}
     <SurfaceDialog
       open={Boolean(selected)}
       onClose={closeOrder}
@@ -121,7 +126,7 @@ export function OrdersPage({ merchantId, timeZone, initialFilter = '' }: { merch
       className="dashboard-order-drawer"
       busy={selectionLocked}
       footer={detail.kind === "ready" ? <div className="dashboard-order-fulfillment">
-        <p>{detail.data.isTest ? "Test siparişleri tamamlandı işaretlenemez." : detail.data.fulfillmentStatus === "fulfilled" ? "Bu sipariş tamamlandı." : detail.data.paymentStatus !== "paid" ? "Tamamlama için doğrulanmış gerçek ödeme gerekir." : "Ürün teslim edildiğinde veya hizmet tamamlandığında işaretleyin."}</p>
+        <p>{detail.data.isTest && !detail.data.demoMode ? "Test siparişleri tamamlandı işaretlenemez." : detail.data.fulfillmentStatus === "fulfilled" ? "Bu sipariş tamamlandı." : detail.data.paymentStatus !== "paid" ? detail.data.demoMode ? "Tamamlama için doğrulanmış ödeme gerekir." : "Tamamlama için doğrulanmış gerçek ödeme gerekir." : "Ürün teslim edildiğinde veya hizmet tamamlandığında işaretleyin."}</p>
         <Button disabled={selectionLocked || !canFulfill} onClick={() => { if (canFulfill && !selectionLocked) { setError(""); setConfirm(true); } }}>
           <HugeiconsIcon icon={PackageIcon} size={18} aria-hidden="true" />
           {pending ? "İşleniyor…" : "Tamamlandı işaretle"}
@@ -135,7 +140,7 @@ export function OrdersPage({ merchantId, timeZone, initialFilter = '' }: { merch
       </div> : <div className="dashboard-order-content">
         <section className="dashboard-order-identity" aria-label="Sipariş özeti">
           <div className="dashboard-order-badges">
-            {detail.data.isTest && <span className="dashboard-order-status">TEST SİPARİŞİ</span>}
+            {detail.data.isTest && !detail.data.demoMode && <span className="dashboard-order-status">TEST SİPARİŞİ</span>}
             <span className="dashboard-order-status">{paymentLabels[detail.data.paymentStatus]}</span>
             <span className="dashboard-order-status">{detail.data.fulfillmentStatus === "fulfilled" ? "Tamamlandı" : "Tamamlama bekliyor"}</span>
           </div>
@@ -196,7 +201,7 @@ export function OrdersPage({ merchantId, timeZone, initialFilter = '' }: { merch
             </ol>}
           </div>
         </details>
-        <OrderNotifications items={detail.data.notifications} timeZone={timeZone} />
+        <OrderNotifications items={detail.data.notifications} timeZone={timeZone} demoMode={detail.data.demoMode} />
       </div>}
       <Confirmation open={confirm} title="Sipariş tamamlansın mı?" onClose={() => { if (!pending) { setConfirm(false); setError(""); } }} onConfirm={() => void fulfill()} busy={pending} autoConfirm={false} confirmLabel="Tamamlandı işaretle">
         {detail.kind === "ready" && <p className="dashboard-order-confirm-id">{detail.data.orderPublicId}</p>}

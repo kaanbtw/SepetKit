@@ -162,7 +162,7 @@ async function checkSadeCutover() {
   let providers: DevelopmentProviders | undefined;
   const fixture = new Miniflare({ ...convertV4MiniflareOptions({
     modules: true, scriptPath: workerPath, compatibilityDate: "2026-09-29", compatibilityFlags: ["nodejs_compat"], port: 0, host: "127.0.0.1", d1Databases: ["DB"],
-    bindings: { AUTH_ORIGIN: origin, APP_ENV: "local", LOCAL_TEST_ACCOUNT: "1", ALLOW_LIVE_PAYMENTS: "0", BETTER_AUTH_SECRET: secret, RESEND_API_KEY: resendKey, RESEND_FROM_EMAIL: "demo@sepetkit.example", RESEND_FROM_NAME: "SepetKit Local Demo", PAYMENT_CREDENTIALS_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"), PAYMENT_CREDENTIALS_KEY_VERSION: "sade-acceptance", PAYMENT_CREDENTIALS_PREVIOUS_KEYS: "{}" },
+    bindings: { AUTH_ORIGIN: origin, APP_ENV: "local", LOCAL_TEST_ACCOUNT: "1", ALLOW_LIVE_PAYMENTS: "0", DEMO_ACCOUNT_ID: DEMO_USER_ID, BETTER_AUTH_SECRET: secret, RESEND_API_KEY: resendKey, RESEND_FROM_EMAIL: "demo@sepetkit.example", RESEND_FROM_NAME: "SepetKit Local Demo", PAYMENT_CREDENTIALS_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"), PAYMENT_CREDENTIALS_KEY_VERSION: "sade-acceptance", PAYMENT_CREDENTIALS_PREVIOUS_KEYS: "{}" },
     ratelimits: { EMBED_RATE_LIMIT: { namespace_id: "1", simple: { limit: 300, period: 60 } }, CHECKOUT_RATE_LIMIT: { namespace_id: "2", simple: { limit: 10, period: 60 } }, ORDER_STATUS_RATE_LIMIT: { namespace_id: "3", simple: { limit: 60, period: 60 } }, AUTH_RATE_LIMIT: { namespace_id: "4", simple: { limit: 50, period: 60 } } },
     outboundService: async request => {
       if (!providers) throw new Error("Sade fixture provider is not initialized");
@@ -445,9 +445,30 @@ try {
   const paid = checkoutSchema.omit({ orderAccessToken: true, statusUrl: true }).parse(await json(pending.statusUrl, { headers: { Authorization: `Bearer ${pending.orderAccessToken}` } }));
   assert.equal(paid.status, "paid");
   assert.equal(paid.paymentUrl, null);
-  const list = z.object({ items: z.array(z.object({ id: z.string(), orderPublicId: z.string(), paymentStatus: z.string() })) }).parse(await json(`/api/merchants/${store.id}/orders`));
+  assert.equal(paid.isTest, true, "Public paid status retains the simulated provider marker");
+  const list = z.object({ demoMode: z.literal(true), items: z.array(z.object({ id: z.string(), orderPublicId: z.string(), paymentStatus: z.string(), isTest: z.literal(true) })) }).parse(await json(`/api/merchants/${store.id}/orders`));
   const order = list.items.find(value => value.orderPublicId === pending.orderPublicId);
   assert(order && order.paymentStatus === "paid");
+  const overview = z.object({ demoMode: z.literal(true), paidOrders: z.number(), unfulfilledOrders: z.number(), revenue: z.array(z.object({ currency: z.string(), amountMinor: z.number() })) }).parse(await json(`/api/merchants/${store.id}/overview`));
+  assert.equal(overview.paidOrders, 1);
+  assert.equal(overview.unfulfilledOrders, 1);
+  assert.deepEqual(overview.revenue, [{ currency: "TRY", amountMinor: pending.amountMinor }]);
+  const sales = z.object({ demoMode: z.literal(true), days: z.array(z.object({ paidOrders: z.number(), revenue: z.array(z.object({ currency: z.string(), amountMinor: z.number() })) })) }).parse(await json(`/api/merchants/${store.id}/overview/sales`));
+  assert.equal(sales.days.reduce((sum, day) => sum + day.paidOrders, 0), 1);
+  assert.deepEqual(sales.days.flatMap(day => day.revenue), [{ currency: "TRY", amountMinor: pending.amountMinor }]);
+  const queueSchema = z.object({ demoMode: z.literal(true), items: z.array(z.object({ id: z.string(), isTest: z.literal(true), paymentStatus: z.literal("paid") })) });
+  const queue = queueSchema.parse(await json(`/api/merchants/${store.id}/orders?status=awaiting_fulfillment&mode=live`));
+  assert.deepEqual(queue.items.map(value => value.id), [order.id], "Simulated paid order participates in the normal work queue without mode filtering");
+  const fulfillmentSchema = z.object({ order: z.object({ id: z.string(), demoMode: z.literal(true), isTest: z.literal(true), fulfillmentStatus: z.literal("fulfilled"), fulfilledAt: z.number() }) });
+  const fulfilled = fulfillmentSchema.parse(await json(`/api/merchants/${store.id}/orders/${order.id}/fulfill`, { method: "POST", body: "{}" }));
+  assert.equal(fulfilled.order.id, order.id);
+  assert.deepEqual(fulfillmentSchema.parse(await json(`/api/merchants/${store.id}/orders/${order.id}/fulfill`, { method: "POST", body: "{}" })), fulfilled, "Duplicate completion preserves its timestamp");
+  assert.deepEqual(queueSchema.parse(await json(`/api/merchants/${store.id}/orders?status=awaiting_fulfillment`)).items, []);
+  assert.equal(z.object({ demoMode: z.literal(true), unfulfilledOrders: z.number(), paidOrders: z.number() }).parse(await json(`/api/merchants/${store.id}/overview`)).unfulfilledOrders, 0);
+  await persistedDatabase(async db => {
+    assert.equal((await db.prepare("SELECT COUNT(*) AS count FROM commerce_audit WHERE order_id=? AND action='order_fulfilled'").bind(order.id).first<{ count: number }>())?.count, 1, "Duplicate completion creates only one audit entry");
+    assert.equal((await db.prepare("SELECT is_test AS isTest FROM commerce_order WHERE id=?").bind(order.id).first<{ isTest: number }>())?.isTest, 1, "Fulfillment never rewrites provider payment provenance");
+  });
   let notifications: { kind: string; status: string }[] = [];
   for (let attempt = 0; attempt < 100; attempt++) {
     const orderDetails = z.object({ notifications: z.array(z.object({ kind: z.string(), status: z.string() })) }).parse(await json(`/api/merchants/${store.id}/orders/${order.id}`));

@@ -115,7 +115,7 @@ try {
     session: z.object({ user: z.object({ id: z.literal(DEMO_USER_ID) }), session: z.object({ id: z.string() }) }),
     account: z.object({ user: z.object({ emailVerified: z.literal(true), requiresEmailAttachment: z.literal(false) }) }),
     stores: z.object({ merchants: z.array(z.object({ id: z.string() })), onboardingCompletedAt: z.number() }),
-    initial: z.object({ merchantId: z.string(), overview: z.object({ products: z.literal(4), liveProducts: z.literal(4) }), payments: z.object({ mode: z.literal("test"), livePaymentsAllowed: z.literal(false) }) }),
+    initial: z.object({ merchantId: z.string(), overview: z.object({ demoMode: z.literal(true), products: z.literal(4), liveProducts: z.literal(4) }), payments: z.object({ mode: z.literal("test"), livePaymentsAllowed: z.literal(false) }) }),
   }).parse(await json(`/api/workspace?merchant=${seeded.merchantId}`));
   assert.equal(workspace.initial.merchantId, seeded.merchantId);
   assert.deepEqual(workspace.stores.merchants.map(store => store.id), [seeded.merchantId]);
@@ -152,11 +152,20 @@ try {
   z.object({ user: z.object({ name: z.literal("Preserved Hosted Demo") }) }).parse(await json("/api/account"));
   assert.deepEqual(z.object({ merchants: z.array(z.object({ id: z.string(), status: z.literal("live"), siteRevision: z.number(), liveRevision: z.number(), verifiedAt: z.number() })), onboardingCompletedAt: z.number() }).parse(await json("/api/merchants")), stores);
   assert.equal((await request(frame.path, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ nonce: frame.nonce, outcome: "success" }).toString() })).status, 200);
-  assert.equal(z.object({ status: z.literal("paid") }).parse(await json(pending.statusUrl, { headers: { Authorization: `Bearer ${pending.orderAccessToken}` } })).status, "paid");
+  assert.equal(z.object({ status: z.literal("paid"), isTest: z.literal(true) }).parse(await json(pending.statusUrl, { headers: { Authorization: `Bearer ${pending.orderAccessToken}` } })).status, "paid");
   assert.equal((await request(frame.path, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ nonce: frame.nonce, outcome: "failed" }).toString() })).status, 404, "Consumed frame cannot replay");
   const inbox = await (await request("/dev/inbox")).text();
   assert(inbox.includes(checkoutBody.customer.email) && inbox.includes(DEMO_EMAIL));
   const persistedDb = await runtime.getD1Database("DB");
+  const queue = z.object({ demoMode: z.literal(true), items: z.array(z.object({ id: z.string(), orderPublicId: z.string(), isTest: z.literal(true) })) }).parse(await json(`/api/merchants/${seeded.merchantId}/orders?status=awaiting_fulfillment`));
+  assert.equal(queue.items.length, 1);
+  const paidOrder = queue.items[0]; assert(paidOrder);
+  assert.equal(paidOrder.orderPublicId, pending.orderPublicId);
+  z.object({ demoMode: z.literal(true), paidOrders: z.literal(1), unfulfilledOrders: z.literal(1), revenue: z.array(z.object({ currency: z.literal("TRY"), amountMinor: z.literal(pending.amountMinor) })).length(1) }).parse(await json(`/api/merchants/${seeded.merchantId}/overview`));
+  const fulfilledSchema = z.object({ order: z.object({ demoMode: z.literal(true), isTest: z.literal(true), fulfillmentStatus: z.literal("fulfilled"), fulfilledAt: z.number() }) });
+  const fulfilled = fulfilledSchema.parse(await json(`/api/merchants/${seeded.merchantId}/orders/${paidOrder.id}/fulfill`, { method: "POST", body: "{}" }));
+  assert.deepEqual(fulfilledSchema.parse(await json(`/api/merchants/${seeded.merchantId}/orders/${paidOrder.id}/fulfill`, { method: "POST", body: "{}" })), fulfilled);
+  assert.equal((await persistedDb.prepare("SELECT COUNT(*) AS count FROM commerce_audit WHERE order_id=? AND action='order_fulfilled'").bind(paidOrder.id).first<{ count: number }>())?.count, 1);
   const notifications = (await persistedDb.prepare("SELECT kind,status FROM notification_outbox ORDER BY kind").all<{ kind: string; status: string }>()).results;
   assert.deepEqual(notifications.map(item => `${item.kind}:${item.status}`), ["customer_paid:sent", "merchant_paid:sent"], "Real outbox receipts use injected mail transport");
   const failed = checkoutSchema.parse(await json("/api/public/checkout", { method: "POST", body: JSON.stringify({ ...checkoutBody, idempotencyKey: crypto.randomUUID() }) }));

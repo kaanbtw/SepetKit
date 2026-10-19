@@ -43,20 +43,23 @@ export type OrderNotification = Readonly<{
   sentAt: number | null;
 }>;
 export type OrderDetail = OrderSummary & Readonly<{
+  demoMode: boolean;
   storeName: string; customer: CheckoutCustomer; consentAt: number; publicationRevision: number; siteRevision: number;
   items: readonly OrderItem[]; attempts: readonly {
     attemptNumber: number; merchantOid: string; status: string; createdAt: number; releasedAt: number | null; settledAt: number | null;
   }[];
   notifications: readonly OrderNotification[];
 }>;
-export type OrdersResponse = Readonly<{ items: readonly OrderSummary[]; nextCursor: string | null }>;
+export type OrdersResponse = Readonly<{ demoMode: boolean; items: readonly OrderSummary[]; nextCursor: string | null }>;
 export type OverviewResponse = Readonly<{
+  demoMode: boolean;
   revenue: readonly { currency: CommerceCurrency; amountMinor: number }[];
   paidOrders: number; pendingOrders: number; failedOrders: number; unfulfilledOrders: number;
   products: number; liveProducts: number; bindings: number; recentOrders: readonly OrderSummary[];
   checklist: readonly { id: string; label: string; complete: boolean }[];
 }>;
 export type SalesOverviewResponse = Readonly<{
+  demoMode: boolean;
   timeZone: string;
   from: string;
   through: string;

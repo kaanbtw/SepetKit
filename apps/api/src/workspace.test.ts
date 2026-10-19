@@ -271,6 +271,87 @@ function insertSale(sqlite: Database, input: { id: string; paidAt: number | null
     .run(input.id, `public-${input.id}`, input.merchantId ?? secondStore, `nonce-${input.id}`, input.amountMinor ?? 100, input.currency ?? "TRY", input.isTest ?? 0, input.paymentStatus ?? "paid", input.paidEventId === undefined ? `event-${input.id}` : input.paidEventId, input.createdAt ?? 1, input.paidAt);
 }
 
+describe("trusted demo commerce", () => {
+  test("applies the same account and runtime eligibility to snapshots, chart, queue and fulfillment", async () => {
+    for (const policy of [
+      { APP_ENV: "local", ALLOW_LIVE_PAYMENTS: "0", DEMO_ACCOUNT_ID: "owner", eligible: true },
+      { APP_ENV: "staging", ALLOW_LIVE_PAYMENTS: "0", DEMO_ACCOUNT_ID: "owner", eligible: true },
+      { APP_ENV: "local", ALLOW_LIVE_PAYMENTS: "0", DEMO_ACCOUNT_ID: "other", eligible: false },
+      { APP_ENV: "local", ALLOW_LIVE_PAYMENTS: "0", DEMO_ACCOUNT_ID: undefined, eligible: false },
+      { APP_ENV: "local", ALLOW_LIVE_PAYMENTS: undefined, DEMO_ACCOUNT_ID: "owner", eligible: false },
+      { APP_ENV: "local", ALLOW_LIVE_PAYMENTS: "1", DEMO_ACCOUNT_ID: "owner", eligible: false },
+      { APP_ENV: "production", ALLOW_LIVE_PAYMENTS: "0", DEMO_ACCOUNT_ID: "owner", eligible: false },
+      { APP_ENV: "production", ALLOW_LIVE_PAYMENTS: "1", DEMO_ACCOUNT_ID: "owner", eligible: false },
+    ]) {
+      const f = await fixture();
+      f.sqlite.exec("UPDATE session SET expires_at=4102444800000");
+      const clock = spyOn(Date, "now").mockReturnValue(Date.parse("2026-10-19T12:00:00Z"));
+      try {
+        Object.assign(f.env, policy);
+        const paidAt = Date.now();
+        insertSale(f.sqlite, { id: "demo-paid", paidAt, isTest: 1, amountMinor: 750 });
+        insertSale(f.sqlite, { id: "foreign-demo", merchantId: foreignStore, paidAt, isTest: 1, amountMinor: 99999 });
+        insertSale(f.sqlite, { id: "demo-pending", paidAt: null, isTest: 1, paymentStatus: "pending" });
+        const request = (resource: string, method = "GET") => handleCommerceRequest(new Request(`${f.env.AUTH_ORIGIN}/api/merchants/${secondStore}/${resource}`, { method, headers: { Cookie: f.cookie, Origin: f.env.AUTH_ORIGIN } }), f.env, { waitUntil() {} });
+        const snapshot = await authenticated(await f.workspace(`?merchant=${secondStore}`));
+        expect(snapshot.initial?.overview).toMatchObject({
+          demoMode: policy.eligible, paidOrders: policy.eligible ? 2 : 1,
+          unfulfilledOrders: policy.eligible ? 2 : 1, pendingOrders: 1,
+          revenue: [{ currency: "TRY", amountMinor: policy.eligible ? 1950 : 1200 }],
+        });
+        expect(await (await request("overview"))?.json()).toEqual(snapshot.initial?.overview);
+        const sales: SalesOverviewResponse = await (await request("overview/sales"))!.json();
+        expect(sales.demoMode).toBe(policy.eligible);
+        expect(sales.days.reduce((sum, day) => sum + day.paidOrders, 0)).toBe(policy.eligible ? 1 : 0);
+        expect(sales.days.flatMap(day => day.revenue)).toEqual(policy.eligible ? [{ currency: "TRY", amountMinor: 750 }] : []);
+        const queue = await (await request("orders?status=awaiting_fulfillment"))?.json();
+        expect(queue.demoMode).toBe(policy.eligible);
+        expect(queue.items.map((order: { id: string }) => order.id).sort()).toEqual(policy.eligible ? ["demo-paid", "paid-order"] : ["paid-order"]);
+        const liveMode = await (await request("orders?mode=live"))?.json();
+        expect(liveMode.items.some((order: { id: string }) => order.id === "demo-paid")).toBe(policy.eligible);
+        const detail = await (await request("orders/demo-paid"))?.json();
+        expect(detail).toMatchObject({ demoMode: policy.eligible, isTest: true, paymentStatus: "paid" });
+        expect((await request("orders/demo-pending/fulfill", "POST"))?.status).toBe(409);
+        const fulfilled = await request("orders/demo-paid/fulfill", "POST");
+        expect(fulfilled?.status).toBe(policy.eligible ? 200 : 409);
+        if (policy.eligible) {
+          const body = await fulfilled?.json();
+          expect(body.order).toMatchObject({ demoMode: true, isTest: true, fulfillmentStatus: "fulfilled" });
+          const duplicate = await request("orders/demo-paid/fulfill", "POST");
+          expect(duplicate?.status).toBe(200);
+          expect(await duplicate?.json()).toEqual(body);
+          const remaining = await (await request("orders?status=awaiting_fulfillment"))?.json();
+          expect(remaining.items.map((order: { id: string }) => order.id)).toEqual(["paid-order"]);
+          const after = await authenticated(await f.workspace(`?merchant=${secondStore}`));
+          expect(after.initial?.overview).toMatchObject({ paidOrders: 2, unfulfilledOrders: 1, revenue: [{ currency: "TRY", amountMinor: 1950 }] });
+        }
+        expect(f.sqlite.query("SELECT is_test,fulfillment_status FROM commerce_order WHERE id='demo-paid'").get()).toEqual({ is_test: 1, fulfillment_status: policy.eligible ? "fulfilled" : "unfulfilled" });
+        expect(f.sqlite.query("SELECT COUNT(*) AS count FROM commerce_audit WHERE action='order_fulfilled'").get()).toEqual({ count: policy.eligible ? 1 : 0 });
+      } finally { clock.mockRestore(); f.sqlite.close(); }
+    }
+  });
+
+  test("rechecks owner, membership, and session inside demo fulfillment's atomic batch", async () => {
+    for (const revoke of [
+      "DELETE FROM session",
+      `DELETE FROM merchant_membership WHERE merchant_id='${secondStore}'`,
+      `UPDATE merchant SET owner_user_id='other' WHERE id='${secondStore}'`,
+    ]) {
+      const f = await fixture();
+      try {
+        Object.assign(f.env, { DEMO_ACCOUNT_ID: "owner", ALLOW_LIVE_PAYMENTS: "0" });
+        insertSale(f.sqlite, { id: "demo-guarded", paidAt: 3, isTest: 1 });
+        f.hooks.beforeBatch = () => { f.sqlite.exec(revoke); };
+        const response = await handleCommerceRequest(new Request(`${f.env.AUTH_ORIGIN}/api/merchants/${secondStore}/orders/demo-guarded/fulfill`, { method: "POST", headers: { Cookie: f.cookie, Origin: f.env.AUTH_ORIGIN } }), f.env, { waitUntil() {} });
+        expect(response?.status).toBe(409);
+        expect(await response?.json()).toEqual({ error: "authority_changed" });
+        expect(f.sqlite.query("SELECT fulfillment_status,is_test FROM commerce_order WHERE id='demo-guarded'").get()).toEqual({ fulfillment_status: "unfulfilled", is_test: 1 });
+        expect(f.sqlite.query("SELECT COUNT(*) AS count FROM commerce_audit").get()).toEqual({ count: 0 });
+      } finally { f.sqlite.close(); }
+    }
+  });
+});
+
 describe("merchant daily sales overview", () => {
   test("returns a dense merchant-local range with verified live sales separated by currency and paid date", async () => {
     const f = await fixture();

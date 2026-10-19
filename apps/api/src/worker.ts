@@ -19,6 +19,7 @@ export interface WorkerEnv extends MailEnv {
   BETTER_AUTH_SECRET: string;
   APP_ENV: "local" | "staging" | "production";
   ALLOW_LIVE_PAYMENTS?: string;
+  DEMO_ACCOUNT_ID?: string;
   RESEND_API_KEY: string;
   RESEND_FROM_EMAIL: string;
   RESEND_FROM_NAME: string;

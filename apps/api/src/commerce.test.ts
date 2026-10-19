@@ -37,6 +37,7 @@ async function fixture(provider?: PaymentProvider) {
   const commerce = migration.find(sql => sql.includes("CREATE TABLE payment_credential_version") || sql.includes('CREATE TABLE `payment_credential_version`'));
   if (!commerce) throw new Error("Commerce migration missing");
   sqlite.exec(commerce);
+  sqlite.exec(await Bun.file(new URL("0010_email_delivery.sql", migrationsRoot)).text());
   sqlite.exec("INSERT INTO user(id,email,email_verified,name,created_at,updated_at) VALUES('owner','owner@example.com',1,'Store Owner',1,1); INSERT INTO merchant_membership VALUES('store-a','owner','owner'); INSERT INTO merchant_membership VALUES('store-b','owner','owner'); INSERT INTO merchant VALUES('store-a','owner','Store','https://merchant.example','live',1,1,2,1); INSERT INTO merchant VALUES('store-b','owner','Other','https://other.example','live',1,1,2,1); INSERT INTO catalog_state VALUES('store-a','live','Store','TRY'); INSERT INTO catalog_state VALUES('store-b','live','Other','TRY'); INSERT INTO catalog_product VALUES('store-a','live','product-a','Published product',12345,'','active');");
   sqlite.exec(await Bun.file(new URL("0013_merchant_settings.sql", migrationsRoot)).text());
   const envelope = await encryptCredentials(master, "store-a", "1", credentials);
@@ -95,6 +96,7 @@ describe("merchant dashboard overview", () => {
       expect(response?.status).toBe(200);
       const overview = await response?.json();
       expect(overview).toMatchObject({
+        demoMode: false,
         revenue: [{ currency: "TRY", amountMinor: 24690 }],
         paidOrders: 1, pendingOrders: 1, failedOrders: 1, unfulfilledOrders: 1,
         products: 2, liveProducts: 1, bindings: 1,
@@ -123,6 +125,31 @@ describe("merchant dashboard overview", () => {
       });
       f.sqlite.exec("DELETE FROM merchant_membership WHERE merchant_id='store-a'");
       expect((await f.ownerRequest("overview", "GET"))?.status).toBe(404);
+    } finally { f.sqlite.close(); }
+  });
+
+  test("counts and completes a real simulated payment without changing its payment mode", async () => {
+    const f = await fixture();
+    try {
+      Object.assign(f.env, { DEMO_ACCOUNT_ID: "owner", ALLOW_LIVE_PAYMENTS: "0" });
+      f.sqlite.exec("CREATE TABLE catalog_binding(merchant_id TEXT,channel TEXT)");
+      const checkout = await (await f.checkout()).json();
+      expect(checkout.isTest).toBe(true);
+      expect((await f.callback("success"))?.status).toBe(200);
+      expect(await (await f.ownerRequest("overview", "GET"))?.json()).toMatchObject({
+        demoMode: true, paidOrders: 1, unfulfilledOrders: 1, revenue: [{ currency: "TRY", amountMinor: 24690 }],
+      });
+      const queue = await (await f.ownerRequest("orders?status=awaiting_fulfillment&mode=live", "GET"))?.json();
+      expect(queue).toMatchObject({ demoMode: true, items: [{ orderPublicId: checkout.orderPublicId, isTest: true, paymentStatus: "paid" }] });
+      const orderId = queue.items[0].id;
+      const fulfilled = await f.ownerRequest(`orders/${orderId}/fulfill`, "POST");
+      expect(fulfilled?.status).toBe(200);
+      const body = await fulfilled?.json();
+      expect(body.order).toMatchObject({ demoMode: true, isTest: true, fulfillmentStatus: "fulfilled" });
+      expect(await (await f.ownerRequest(`orders/${orderId}/fulfill`, "POST"))?.json()).toEqual(body);
+      expect(f.sqlite.query("SELECT COUNT(*) AS count FROM commerce_audit WHERE action='order_fulfilled'").get()).toEqual({ count: 1 });
+      expect(f.sqlite.query("SELECT is_test,payment_status FROM commerce_order").get()).toEqual({ is_test: 1, payment_status: "paid" });
+      expect(f.sqlite.query("SELECT mode FROM payment_setting").get()).toEqual({ mode: "test" });
     } finally { f.sqlite.close(); }
   });
 });

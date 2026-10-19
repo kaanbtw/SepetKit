@@ -26,7 +26,7 @@ export async function handleWorkspaceRequest(request: Request, env: WorkspaceEnv
   const authority = { userId: session.user.id, sessionId: session.session.id };
   const [userRows, merchantRows, storeRows, countRows, revenueRows, catalogRows, recentRows] = await env.DB.batch([
     ...merchantReadStatements(env.DB, authority),
-    ...commerceSnapshotStatements(env.DB, workspaceMerchantQuery(authority, requestedMerchantId)),
+    ...commerceSnapshotStatements(env, workspaceMerchantQuery(authority, requestedMerchantId)),
   ]) as [...MerchantReadResults, ...CommerceSnapshotResults];
   const user = userRows.results[0];
   const stores = merchantsResponse([userRows, merchantRows]);
