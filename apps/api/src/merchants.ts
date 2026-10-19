@@ -1,9 +1,9 @@
 import type { D1Database, D1Result } from "@cloudflare/workers-types";
 import { createAuth } from "./auth";
 import { inputJson,json,ownerGuard,sessionGuard,revision,sqlNow,type Authority,type MerchantEnv,type MerchantContext,type SessionAuthority,type OwnedMerchantQuery } from "./contracts";
-import { catalogDocument,draftSummary,guardedBatch,handleProducts,pathname,publishCatalog } from "./catalog";
+import { catalogDocument,clearDraftMappings,draftSummary,guardedBatch,handleProducts,pathname,publishCatalog } from "./catalog";
 import { appearanceSnapshot,editorColumns,handleEditorRequest,livePublication,type AppearanceRow,type LiveDocumentRow } from "./editor";
-import { isUuid,type StoreDocument,type DraftSummary } from "@sepetkit/contracts/editor-document";
+import { isUuid,type StoreDocument } from "@sepetkit/contracts/editor-document";
 import { EMBED_SCRIPT_VERSION, type MerchantView, type MerchantsResponse, type OnboardingFinishResponse } from "@sepetkit/contracts/merchant";
 import { signToken,verifyToken } from "./token";
 import { normalizeTimeZone } from "@sepetkit/contracts/date-time";
@@ -50,7 +50,7 @@ export function workspaceMerchantQuery(auth:SessionAuthority,requestedMerchantId
   bindings:[auth.userId,auth.sessionId,auth.userId,requestedMerchantId]
  };
 }
-async function response(row:MerchantRow,env:MerchantEnv,status=200,summary?:DraftSummary){return json({merchant:merchantView(row),embedCode:`<script src="${new URL(`/embed.js?v=${EMBED_SCRIPT_VERSION}`,env.AUTH_ORIGIN).href}" data-sepet-merchant="${row.id}" data-sepet-token="${await signToken(`sepet-embed-v1:${row.id}:${row.siteOrigin}`,env.BETTER_AUTH_SECRET)}" defer></script>`,draftSummary:summary??await draftSummary(env.DB,row.id)},status);}
+async function response(row:MerchantRow,env:MerchantEnv,status=200){return json({merchant:merchantView(row),embedCode:`<script src="${new URL(`/embed.js?v=${EMBED_SCRIPT_VERSION}`,env.AUTH_ORIGIN).href}" data-sepet-merchant="${row.id}" data-sepet-token="${await signToken(`sepet-embed-v1:${row.id}:${row.siteOrigin}`,env.BETTER_AUTH_SECRET)}" defer></script>`,draftSummary:await draftSummary(env.DB,row.id)},status);}
 async function publicConfiguration(request:Request,env:MerchantEnv,seen:boolean):Promise<Response>{
  const origin=request.headers.get('origin'),url=new URL(request.url),conditional=request.headers.get('if-none-match');
  if(!origin)return json({error:'forbidden'},403);
@@ -129,19 +129,16 @@ export async function handleMerchantRequest(request:Request,env:MerchantEnv,_ctx
  }
  if(!isUuid(merchantId))return json({error:'not_found'},404);const a:Authority={merchantId,userId:session.user.id,sessionId:session.session.id};
  if(!action&&request.method==='GET'){
- const row=await env.DB.prepare(`SELECT ${columns},
- (SELECT count(*) FROM catalog_product WHERE merchant_id=merchant.id AND channel='draft' AND status!='archived') AS productCount,
- (SELECT count(*) FROM catalog_binding WHERE merchant_id=merchant.id AND channel='draft') AS bindingCount
- FROM merchant WHERE id=? AND ${ownerGuard}`).bind(merchantId,a.userId,a.sessionId).first<MerchantRow&Pick<DraftSummary,'productCount'|'bindingCount'>>();
+ const row=await env.DB.prepare(`SELECT ${columns} FROM merchant WHERE id=? AND ${ownerGuard}`).bind(merchantId,a.userId,a.sessionId).first<MerchantRow>();
  if(!row)return json({error:'merchant_forbidden'},403);
- return response(row,env,200,{draftRevision:row.draftRevision,productCount:row.productCount,bindingCount:row.bindingCount,hasSavedMapping:row.bindingCount>0});
+ return response(row,env);
  }
  const row=await env.DB.prepare(`SELECT ${columns} FROM merchant WHERE id=? AND ${ownerGuard}`).bind(merchantId,a.userId,a.sessionId).first<MerchantRow>();if(!row)return json({error:'merchant_forbidden'},403);
  if(action==='products'||action.startsWith('products/'))return await handleProducts(request,env.DB,a,action==='products'?undefined:action.slice(9));
  if(action==='editor-session')return await handleEditorRequest(request,env,merchantId,'session');if(action.startsWith('editor/'))return await handleEditorRequest(request,env,merchantId,action.slice(7));
  if(!action&&request.method==='PATCH'){
  const b=await inputJson(request,8192),d=merchantDetails({...row,...b},env),expected=revision(b.expectedDraftRevision);const changedSite=d.siteOrigin!==row.siteOrigin;
- const saved=await guardedBatch(env.DB,a,expected,g=>[env.DB.prepare(`UPDATE merchant SET name=?,website_url=?,currency=?,time_zone=?,privacy_url=?,terms_url=?,refund_policy_url=?,site_revision=site_revision+?,site_origin=?,last_seen_at=CASE WHEN ? THEN NULL ELSE last_seen_at END,last_seen_script_version=CASE WHEN ? THEN NULL ELSE last_seen_script_version END,verified_at=CASE WHEN ? THEN NULL ELSE verified_at END,status=CASE WHEN ? THEN 'draft' ELSE status END,published_at=CASE WHEN ? THEN NULL ELSE published_at END WHERE id=? AND EXISTS(SELECT 1 FROM catalog_write_gate WHERE id=?)`).bind(d.name,d.websiteUrl,d.currency,d.timeZone,d.privacyUrl,d.termsUrl,d.refundPolicyUrl,changedSite?1:0,d.siteOrigin,changedSite?1:0,changedSite?1:0,changedSite?1:0,changedSite?1:0,changedSite?1:0,merchantId,g),env.DB.prepare("UPDATE catalog_state SET store_name=?,currency=? WHERE merchant_id=? AND channel='draft' AND EXISTS(SELECT 1 FROM catalog_write_gate WHERE id=?)").bind(d.name,d.currency,merchantId,g),...(changedSite?[env.DB.prepare("DELETE FROM catalog_binding WHERE merchant_id=? AND channel='draft' AND EXISTS(SELECT 1 FROM catalog_write_gate WHERE id=?)").bind(merchantId,g)]:[])]);if(!saved)return json({error:'stale_draft'},409);
+ const saved=await guardedBatch(env.DB,a,expected,g=>[env.DB.prepare(`UPDATE merchant SET name=?,website_url=?,currency=?,time_zone=?,privacy_url=?,terms_url=?,refund_policy_url=?,site_revision=site_revision+?,site_origin=?,last_seen_at=CASE WHEN ? THEN NULL ELSE last_seen_at END,last_seen_script_version=CASE WHEN ? THEN NULL ELSE last_seen_script_version END,verified_at=CASE WHEN ? THEN NULL ELSE verified_at END,status=CASE WHEN ? THEN 'draft' ELSE status END,published_at=CASE WHEN ? THEN NULL ELSE published_at END WHERE id=? AND EXISTS(SELECT 1 FROM catalog_write_gate WHERE id=?)`).bind(d.name,d.websiteUrl,d.currency,d.timeZone,d.privacyUrl,d.termsUrl,d.refundPolicyUrl,changedSite?1:0,d.siteOrigin,changedSite?1:0,changedSite?1:0,changedSite?1:0,changedSite?1:0,changedSite?1:0,merchantId,g),env.DB.prepare("UPDATE catalog_state SET store_name=?,currency=? WHERE merchant_id=? AND channel='draft' AND EXISTS(SELECT 1 FROM catalog_write_gate WHERE id=?)").bind(d.name,d.currency,merchantId,g),...(changedSite?clearDraftMappings(env.DB,merchantId,g):[])]);if(!saved)return json({error:'stale_draft'},409);
  const updated=await env.DB.prepare(`SELECT ${columns} FROM merchant WHERE id=? AND ${ownerGuard}`).bind(merchantId,a.userId,a.sessionId).first<MerchantRow>();return updated?response(updated,env):json({error:'merchant_forbidden'},403);
  }
  if(request.method==='GET'&&action==='publications'){const publications=await env.DB.prepare('SELECT revision,site_revision AS siteRevision,published_at AS publishedAt FROM catalog_publication WHERE merchant_id=? ORDER BY published_at DESC,revision DESC LIMIT 3').bind(merchantId).all();return json({publications:publications.results});}

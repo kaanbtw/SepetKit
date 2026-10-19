@@ -73,7 +73,10 @@
     const targets = new Set();
     for (const binding of value.bindings) {
       if (!object(binding)) return false;
-      if (binding.kind !== "existing" || !keys(binding, ["kind", "id", "productId", "target"]) || !uuid.test(binding.id) || bindings.has(binding.id) || !products.has(binding.productId) || !targetValid(binding.target)) return false;
+      if (!uuid.test(binding.id) || bindings.has(binding.id) || !targetValid(binding.target)) return false;
+      if (binding.kind === "existing") {
+        if (!keys(binding, ["kind", "id", "productId", "target"]) || !products.has(binding.productId)) return false;
+      } else if (binding.kind !== "cart" || !keys(binding, ["kind", "id", "target"])) return false;
       const target = binding.target;
       const identity = JSON.stringify([target.pathname, target.selector]);
       if (targets.has(identity)) return false;
@@ -148,7 +151,7 @@
     let nodes;
     try { nodes = document.querySelectorAll(target.selector); }
     catch { return { issue: "Geçersiz seçici" }; }
-    if (nodes.length !== 1) return { issue: nodes.length ? "Seçici birden fazla öğeyle eşleşiyor" : "Hedef bulunamadı" };
+    if (nodes.length !== 1) return { matches: [...nodes], issue: nodes.length ? "Seçici birden fazla öğeyle eşleşiyor" : "Hedef bulunamadı" };
     const node = nodes[0];
     if (isOwned(node) || node.getRootNode() !== document) return { issue: "SepetKit arayüzü veya gölge DOM seçilemez" };
     return { node };
@@ -162,16 +165,16 @@
       const target = binding.target;
       if (target.pathname !== location.pathname) return { binding, away: true };
       const result = resolve(target);
-      if (result.node && !eligible(result.node)) return { binding, issue: "Desteklenmeyen veya iç içe etkileşimli hedef" };
+      if (result.node && !eligible(result.node)) return { binding, ...result, issue: "Desteklenmeyen veya iç içe etkileşimli hedef" };
       return { binding, ...result };
     });
     for (let index = 0; index < resolved.length; index++) {
       const current = resolved[index];
-      if (!current.node) continue;
+      const currentNodes = current.node ? [current.node] : current.matches || [];
       for (let other = index + 1; other < resolved.length; other++) {
         const next = resolved[other];
-        if (!next.node) continue;
-        if (current.node === next.node || current.node.contains(next.node) || next.node.contains(current.node)) {
+        const nextNodes = next.node ? [next.node] : next.matches || [];
+        if (currentNodes.some(node => nextNodes.some(otherNode => node === otherNode || node.contains(otherNode) || otherNode.contains(node)))) {
           current.issue = next.issue = "Birden fazla eşleme aynı hedefle çakışıyor";
         }
       }
@@ -215,13 +218,13 @@
       if (!active() || disposed || event.defaultPrevented || pathname !== location.pathname) return;
       const node = event.composedPath().find(candidate => candidate instanceof HTMLElement && candidate.matches("button,a[href],input[type=button],input[type=submit]"));
       if (!node || !eligible(node)) return;
-      const candidates = doc.bindings.filter(item => item.target.pathname === location.pathname && (() => { try { return node.matches(item.target.selector); } catch { return false; } })());
-      if (candidates.length !== 1) return;
-      const binding = candidates[0];
-      if (resolve(binding.target).node !== node) { schedule(); return; }
+      const candidates = bindingTargets(doc).filter(entry => entry.node === node);
+      if (candidates.length !== 1 || candidates[0].issue) return;
+      const binding = candidates[0].binding;
       event.preventDefault();
       event.stopImmediatePropagation();
-      cart.addProduct(binding.productId);
+      if (binding.kind === "cart") cart.open(node);
+      else cart.addProduct(binding.productId);
     }, { capture: true, signal: listeners.signal });
     const observer = new MutationObserver((records) => {
       if (records.some(record => !isOwned(record.target))) schedule();
@@ -669,7 +672,7 @@
     const reload = button("Sunucu taslağını yeniden yükle", () => void reloadDraft().catch(showError));
     reload.hidden = true;
     controls.append(save, publish, reload);
-    body.append(element("h3", "Sepete ekleme eşlemeleri"), element("p", "Ürünleri kontrol panelinden yönetin; burada yalnızca mevcut site butonlarını eşleyin.", "small"), searchForm, selectLabel, button("Mevcut butonu seç", () => pick()), bindings, issues);
+    body.append(element("h3", "Buton eşlemeleri"), element("p", "Ürün eklemek veya sepeti açmak için sitenizdeki mevcut butonları eşleyin. Ürünleri kontrol panelinden yönetin.", "small"), searchForm, selectLabel, button("Ürün butonu seç", () => pick("existing")), button("Sepet butonu seç", () => pick("cart")), bindings, issues);
     const mappingHead = element("div", undefined, "panel-head");
     mappingHead.append(title, button("Daralt", () => setTool("none")));
     panel.id = "sepet-mapping-panel";
@@ -722,7 +725,7 @@
     }
     function preview() {
       draftDispose?.();
-      draftDispose = mountDocument(working, data.cartAppearance.appearance, "", () => !disposed && authorized(), (items) => { issues.textContent = items.length ? "Hedef uyarıları: " + items.join(" · ") : ""; }, 2147483646, undefined, (_cart, cartHost) => {
+      draftDispose = mountDocument(working, data.cartAppearance.appearance, "", () => !disposed && !cancelPick && authorized(), (items) => { issues.textContent = items.length ? "Hedef uyarıları: " + items.join(" · ") : ""; }, 2147483646, undefined, (_cart, cartHost) => {
         cartHost.style.setProperty("--sepet-editor-dock-offset", "88px");
       });
     }
@@ -737,9 +740,9 @@
       bindings.replaceChildren();
       for (const binding of working.bindings) {
         const target = binding.target;
-        const product = working.products.find((item) => item.id === binding.productId);
+        const product = binding.kind === "existing" ? working.products.find((item) => item.id === binding.productId) : null;
         const row = element("div", undefined, "entry");
-        row.append(element("strong", product.name), element("p", `Mevcut buton/link · ${target.pathname} · ${target.selector}`, "small"), button("Eşlemeyi kaldır", () => change(() => { working.bindings = working.bindings.filter((item) => item.id !== binding.id); })));
+        row.append(element("strong", binding.kind === "cart" ? "Sepeti aç" : product.name), element("p", `Mevcut buton/link · ${target.pathname} · ${target.selector}`, "small"), button("Başka buton seç", () => pick(binding.kind, binding)), button("Eşlemeyi kaldır", () => change(() => { working.bindings = working.bindings.filter((item) => item.id !== binding.id); })));
         bindings.append(row);
       }
     }
@@ -747,7 +750,7 @@
       if (disposed || publishing || reading || !authorized()) return;
       try {
         action();
-        const referenced = new Set(working.bindings.map(binding => binding.productId));
+        const referenced = new Set(working.bindings.filter(binding => binding.kind === "existing").map(binding => binding.productId));
         working.products = working.products.filter(product => referenced.has(product.id));
         message.textContent = ""; renderLists(); preview(); renderState();
       } catch (error) { showError(error); }
@@ -769,13 +772,12 @@
         renderLists();
       } finally { searching = false; renderState(); }
     }
-    function pick() {
-      if (publishing || reading || !authorized() || location.pathname !== editorPath) return;
+    function pick(kind, remap = null) {
+      if (publishing || reading || !authorized() || location.pathname !== editorPath || (remap && remap.target.pathname !== editorPath)) return;
       cancelPick?.();
-      if (!selectedProduct.value) { showError(new Error("Kontrol panelinde ürün oluşturun, sonra burada arayıp seçin.")); return; }
-      const productId = selectedProduct.value;
-      const product = [...working.products, ...catalogItems].find(item => item.id === productId);
-      if (!product) return;
+      const productId = kind === "existing" ? (remap ? remap.productId : selectedProduct.value) : null;
+      const product = kind === "existing" ? [...working.products, ...catalogItems].find(item => item.id === productId) : null;
+      if (kind === "existing" && !product) { showError(new Error("Kontrol panelinde ürün oluşturun, sonra burada arayıp seçin.")); return; }
       const abort = new AbortController();
       let candidate = document.activeElement;
       const highlight = element("div");
@@ -798,8 +800,9 @@
           if (!eligible(node)) throw new Error("Bu hedef desteklenmiyor. Mevcut ve etkin bir buton veya link seçin.");
           const selection = selectorFor(node);
           const target = { pathname: location.pathname, selector: selection.selector };
-          const binding = { kind: "existing", id: crypto.randomUUID(), productId, target };
-          const next = { ...working, products: working.products.some(item => item.id === productId) ? working.products : [...working.products, clone(product)], bindings: [...working.bindings, binding] };
+          const id = remap ? remap.id : crypto.randomUUID();
+          const binding = kind === "cart" ? { kind: "cart", id, target } : { kind: "existing", id, productId, target };
+          const next = { ...working, products: kind === "cart" || working.products.some(item => item.id === productId) ? working.products : [...working.products, clone(product)], bindings: remap ? working.bindings.map(item => item.id === id ? binding : item) : [...working.bindings, binding] };
           if (!documentValid(next)) throw new Error("Bu eşleme zaten mevcut veya belge sınırına ulaşıldı.");
           const issue = bindingTargets(next).find((item) => item.binding.id === binding.id)?.issue;
           if (issue) throw new Error(issue);

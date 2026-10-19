@@ -5,5 +5,4 @@ export function parseCartAppearance(input: unknown): CartAppearance;
 export function parseAppearanceSnapshot(input: unknown): AppearanceSnapshot;
 export function canonicalCartAppearance(appearance: CartAppearance): string;
 export function cartAppearanceStyle(appearance: CartAppearance): { variables: Readonly<Record<string, string>>; dockSide: "left" | "right"; primaryForeground: "#000000" | "#ffffff" };
-export function cartLauncherText(appearance: CartAppearance, quantity: number): string;
 export const CART_STYLE: string;

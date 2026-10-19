@@ -1,13 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
-import { parseProduct, parseProductQuery, parseBindings, guardedBatch, saveMapping, publishCatalog, handleProducts, catalogDocument } from "./catalog";
+import { parseProduct, parseProductQuery, parseBindings, guardedBatch, saveMapping, publishCatalog, handleProducts, catalogDocument, draftSummary, clearDraftMappings } from "./catalog";
+import { parseStoreDocument, type CartBinding, type StoreDocument } from "@sepetkit/contracts/editor-document";
+import { sqlNow } from "./contracts";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 const migrationsRoot = new URL("../../../drizzle/", import.meta.url);
 const id = "11111111-1111-4111-8111-111111111111";
 const liveOnlyId = "22222222-2222-4222-8222-222222222222";
 const draftBindingId = "33333333-3333-4333-8333-333333333333";
 const liveBindingId = "44444444-4444-4444-8444-444444444444";
+const cartBindingId = "55555555-5555-4555-8555-555555555555";
+const otherCartBindingId = "66666666-6666-4666-8666-666666666666";
+function cartBinding(pathname = "/a", bindingId = cartBindingId, selector = "#cart"): CartBinding {
+ return { kind: "cart", id: bindingId, target: { pathname, selector } };
+}
 function migratedFixture() {
  const db = new Database(":memory:"); db.exec("PRAGMA foreign_keys=ON");
  const migrations = readdirSync(migrationsRoot).filter(name => /^000[0-6].*\.sql$/.test(name)).sort();
@@ -88,4 +95,184 @@ describe("atomic catalog authority and publication",()=>{
    } finally { db.close(); }
  });
  test("ten thousand product pagination is stable and a changed revision conflicts",async()=>{const {db,env,authority}=activeFixture();const insert=db.query("INSERT INTO catalog_product VALUES('m','draft',?,?,1,NULL,'active','{}','{}',1,1)");db.transaction(()=>{for(let n=0;n<10000;n++)insert.run(`55555555-5555-4555-8555-${n.toString(16).padStart(12, '0')}`, `Product ${String(n).padStart(5,'0')}`);})();const first=await handleProducts(new Request('https://app.example.com/api/merchants/m/products?limit=100'),env,authority);const page=await first.json() as {items:unknown[];nextCursor:string};expect(page.items.length).toBe(100);expect(page.nextCursor).toBeTruthy();db.exec("UPDATE merchant SET draft_revision=draft_revision+1");const second=await handleProducts(new Request(`https://app.example.com/api/merchants/m/products?limit=100&cursor=${encodeURIComponent(page.nextCursor)}`),env,authority);expect(second.status).toBe(409);db.close();});
+});
+
+describe("cart and product mappings", () => {
+ test("cart-only documents validate, save, summarize and publish without products", async () => {
+   const { db, env, authority } = activeFixture();
+   try {
+     db.exec("DELETE FROM catalog_binding WHERE channel='draft';DELETE FROM catalog_product WHERE channel='draft'");
+     const cart = cartBinding();
+     const document: StoreDocument = { version: 1, storeName: "Empty shop", currency: "TRY", products: [], bindings: [cart] };
+     expect(parseStoreDocument(document)).toEqual(document);
+     expect(parseBindings([cart], "/a")).toEqual([cart]);
+     expect(await saveMapping(env, authority, 7, "/a", [cart])).toBe(true);
+     expect(await draftSummary(env, "m")).toEqual({ draftRevision: 8, productCount: 0, bindingCount: 1, hasSavedMapping: true });
+     expect((await catalogDocument(env, "m", "draft", "/a")).bindings).toEqual([cart]);
+     expect((await catalogDocument(env, "m", "draft", "/other")).bindings).toEqual([]);
+     expect(await publishCatalog(env, authority, 8, 2)).toBe(true);
+     expect((await catalogDocument(env, "m", "live", "/a")).bindings).toEqual([cart]);
+     expect((await catalogDocument(env, "m", "live", "/a")).products).toEqual([]);
+   } finally { db.close(); }
+ });
+
+ test("both parsers reject malformed variants and duplicate targets across kinds", () => {
+   const cart = cartBinding();
+   const product = { kind: "existing", id: draftBindingId, productId: id, target: cart.target };
+   const document = (bindings: unknown[]) => ({ version: 1, storeName: "Shop", currency: "TRY", products: [{ id, name: "Tea", priceMinor: 100 }], bindings });
+   const invalid = [
+     [{ ...cart, productId: id }],
+     [{ ...cart, productId: undefined }],
+     [{ ...cart, label: "Cart" }],
+     [{ ...cart, kind: "action" }],
+     [{ ...product, productId: undefined }],
+     [{ ...cart, target: { ...cart.target, extra: true } }],
+     [cart, product],
+     [cart, { ...cart, id: otherCartBindingId }],
+     [cart, { ...product, id: cart.id, target: { pathname: "/a", selector: "#buy" } }],
+   ];
+   for (const bindings of invalid) {
+     expect(() => parseBindings(bindings, "/a")).toThrow();
+     expect(() => parseStoreDocument(document(bindings))).toThrow();
+   }
+   expect(() => parseBindings([cartBinding("/b")], "/a")).toThrow();
+   expect(() => parseBindings(Array.from({ length: 501 }, (_, n) => cartBinding("/a", `77777777-7777-4777-8777-${n.toString(16).padStart(12, "0")}`, `#cart-${n}`)), "/a")).toThrow();
+ });
+
+ test("editing and removing one path retains other paths, unknown metadata and product metadata", async () => {
+   const { db, env, authority } = activeFixture();
+   try {
+     const cartA = cartBinding();
+     const cartB = cartBinding("/b", otherCartBindingId, "#cart-b");
+     const unknown = { locale: "tr", custom: { enabled: true, list: [1, "two"] } };
+     db.exec("UPDATE catalog_product SET status='active' WHERE channel='live'");
+     db.query("UPDATE catalog_state SET metadata_json=? WHERE channel='draft'").run(JSON.stringify({ ...unknown, cartBindings: [cartA, cartB] }));
+     db.query("INSERT INTO catalog_binding VALUES('m','draft',?,?,'/b','#buy-b',?)").run(liveBindingId, id, '{"tracking":"other-path"}');
+     const product = { kind: "existing" as const, id: draftBindingId, productId: id, target: { pathname: "/a", selector: "#new-buy" } };
+     const changed = { ...cartA, target: { pathname: "/a", selector: "#new-cart" } };
+     expect(await saveMapping(env, authority, 7, "/a", [product, changed])).toBe(true);
+     expect((await catalogDocument(env, "m", "draft", "/a")).bindings).toEqual([product, changed]);
+     expect((await catalogDocument(env, "m", "draft", "/b")).bindings).toEqual([
+       { kind: "existing", id: liveBindingId, productId: id, target: { pathname: "/b", selector: "#buy-b" } }, cartB,
+     ]);
+     expect(db.query("SELECT metadata_json FROM catalog_binding WHERE channel='draft' AND id=?").get(draftBindingId)).toEqual({ metadata_json: '{"tracking":"keep"}' });
+     expect(db.query("SELECT metadata_json FROM catalog_product WHERE channel='draft'").get()).toEqual({ metadata_json: '{"sku":"sku-a"}' });
+     expect(await saveMapping(env, authority, 8, "/a", [])).toBe(true);
+     expect((await catalogDocument(env, "m", "draft", "/a")).bindings).toEqual([]);
+     expect(db.query("SELECT metadata_json FROM catalog_state WHERE channel='draft'").get()).toEqual({ metadata_json: JSON.stringify({ ...unknown, cartBindings: [cartB] }) });
+     expect(db.query("SELECT metadata_json FROM catalog_binding WHERE channel='draft' AND pathname='/b'").get()).toEqual({ metadata_json: '{"tracking":"other-path"}' });
+     expect((await catalogDocument(env, "m", "live", "/a")).bindings.map(binding => binding.id)).toEqual([liveBindingId]);
+   } finally { db.close(); }
+ });
+
+ test("IDs cannot collide across product and cart stores or retained paths", async () => {
+   const { db, env, authority } = activeFixture();
+   try {
+     const product = { kind: "existing" as const, id: cartBindingId, productId: id, target: { pathname: "/b", selector: "#buy-b" } };
+     expect(await saveMapping(env, authority, 7, "/b", [cartBinding("/b", draftBindingId)])).toBe(false);
+     expect(await saveMapping(env, authority, 7, "/a", [cartBinding()])).toBe(true);
+     expect(await saveMapping(env, authority, 8, "/b", [product])).toBe(false);
+     expect(await saveMapping(env, authority, 8, "/b", [cartBinding("/b")])).toBe(false);
+     expect(await saveMapping(env, authority, 8, "/b", [cartBinding("/b", otherCartBindingId)])).toBe(true);
+     expect(await saveMapping(env, authority, 9, "/a", [{ ...product, id: otherCartBindingId, target: { pathname: "/a", selector: "#buy" } }])).toBe(false);
+     expect(await draftSummary(env, "m")).toMatchObject({ draftRevision: 9, bindingCount: 2 });
+     expect((await catalogDocument(env, "m", "draft", "/a")).bindings).toEqual([cartBinding()]);
+     expect((await catalogDocument(env, "m", "draft", "/b")).bindings).toEqual([cartBinding("/b", otherCartBindingId)]);
+   } finally { db.close(); }
+ });
+
+ test("the merchant capacity counts retained products and cart bindings together", async () => {
+   const { db, env, authority } = activeFixture();
+   try {
+     db.exec("DELETE FROM catalog_binding WHERE channel='draft'");
+     const insert = db.query("INSERT INTO catalog_binding VALUES('m','draft',?,?,?,'#buy','{}')");
+     db.transaction(() => {
+       for (let n = 0; n < 9500; n++) insert.run(`88888888-8888-4888-8888-${n.toString(16).padStart(12, "0")}`, id, `/retained/${n}`);
+     })();
+     const carts = Array.from({ length: 499 }, (_, n) => cartBinding("/b", `99999999-9999-4999-8999-${n.toString(16).padStart(12, "0")}`, `#cart-${n}`));
+     db.query("UPDATE catalog_state SET metadata_json=? WHERE channel='draft'").run(JSON.stringify({ cartBindings: carts }));
+     expect(await saveMapping(env, authority, 7, "/a", [cartBinding()])).toBe(true);
+     expect(await draftSummary(env, "m")).toMatchObject({ draftRevision: 8, bindingCount: 10000 });
+     expect(await saveMapping(env, authority, 8, "/c", [cartBinding("/c", otherCartBindingId)])).toBe(false);
+     expect(await draftSummary(env, "m")).toMatchObject({ draftRevision: 8, bindingCount: 10000 });
+     expect((await catalogDocument(env, "m", "draft", "/c")).bindings).toEqual([]);
+   } finally { db.close(); }
+ });
+
+ test("only an absent cart metadata key is treated as empty", async () => {
+   const { db, env, authority } = activeFixture();
+   try {
+     expect((await catalogDocument(env, "m", "draft", "/a")).bindings).toHaveLength(1);
+     const cart = cartBinding();
+     for (const malformed of [null, {}, "[]", [{ ...cart, productId: id }], [{ ...cart, kind: "existing", productId: id }], [cart, cart], [{ ...cart, target: { pathname: "/a", selector: "" } }]]) {
+       const metadata = JSON.stringify({ retained: true, cartBindings: malformed });
+       db.query("UPDATE catalog_state SET metadata_json=? WHERE channel='draft'").run(metadata);
+       await expect(catalogDocument(env, "m", "draft", "/a")).rejects.toThrow();
+       await expect(draftSummary(env, "m")).rejects.toThrow();
+       await expect(saveMapping(env, authority, 7, "/a", [])).rejects.toThrow();
+       expect(db.query("SELECT metadata_json FROM catalog_state WHERE channel='draft'").get()).toEqual({ metadata_json: metadata });
+       expect(db.query("SELECT draft_revision FROM merchant").get()).toEqual({ draft_revision: 7 });
+     }
+   } finally { db.close(); }
+ });
+
+ test("stale and denied authority cannot change cart or product mappings", async () => {
+   const { db, env, authority } = activeFixture();
+   try {
+     const metadata = JSON.stringify({ retained: true, cartBindings: [cartBinding()] });
+     db.query("UPDATE catalog_state SET metadata_json=? WHERE channel='draft'").run(metadata);
+     expect(await saveMapping(env, authority, 6, "/a", [])).toBe(false);
+     expect(await saveMapping(env, { ...authority, userId: "intruder" }, 7, "/a", [])).toBe(false);
+     const gate = `AND site_origin=? AND site_revision=? AND ?>${sqlNow}`;
+     expect(await saveMapping(env, authority, 7, "/a", [], gate, ["https://wrong.example.com", 2, Date.now() + 60000])).toBe(false);
+     expect(await saveMapping(env, authority, 7, "/a", [], gate, ["https://shop.example.com", 1, Date.now() + 60000])).toBe(false);
+     expect(await saveMapping(env, authority, 7, "/a", [], gate, ["https://shop.example.com", 2, 1])).toBe(false);
+     db.exec("UPDATE session SET expires_at=1");
+     expect(await saveMapping(env, authority, 7, "/a", [])).toBe(false);
+     db.exec("UPDATE session SET expires_at=9999999999999;DELETE FROM merchant_membership");
+     expect(await saveMapping(env, authority, 7, "/a", [])).toBe(false);
+     expect(db.query("SELECT metadata_json FROM catalog_state WHERE channel='draft'").get()).toEqual({ metadata_json: metadata });
+     expect(db.query("SELECT id,selector,metadata_json FROM catalog_binding WHERE channel='draft'").get()).toEqual({ id: draftBindingId, selector: "#buy", metadata_json: '{"tracking":"keep"}' });
+     expect(db.query("SELECT draft_revision FROM merchant").get()).toEqual({ draft_revision: 7 });
+   } finally { db.close(); }
+ });
+
+ test("publication and rollback restore cart and product data in the same revision", async () => {
+   const { db, env, authority } = activeFixture();
+   try {
+     const cart = cartBinding();
+     const product = { kind: "existing" as const, id: draftBindingId, productId: id, target: { pathname: "/a", selector: "#buy" } };
+     expect(await saveMapping(env, authority, 7, "/a", [product, cart])).toBe(true);
+     expect(await publishCatalog(env, authority, 8, 2)).toBe(true);
+     const published = await catalogDocument(env, "m", "live", "/a");
+     expect(published.bindings).toEqual([product, cart]);
+     const changed = await handleProducts(new Request(`https://app.example.com/api/merchants/m/products/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedDraftRevision: 8, product: { priceMinor: 250, metadata: { sku: "new" } } }) }), env, authority, id);
+     expect(changed.status).toBe(200);
+     expect(await saveMapping(env, authority, 9, "/a", [cartBinding("/a", otherCartBindingId, "#new-cart")])).toBe(true);
+     expect(await publishCatalog(env, authority, 10, 2)).toBe(true);
+     expect((await catalogDocument(env, "m", "live", "/a")).bindings).toEqual([cartBinding("/a", otherCartBindingId, "#new-cart")]);
+     expect(await publishCatalog(env, authority, 9, 2, 8)).toBe(false);
+     expect(await publishCatalog(env, authority, 10, 2, 8)).toBe(true);
+     expect(await catalogDocument(env, "m", "live", "/a")).toEqual(published);
+     expect(await catalogDocument(env, "m", "draft", "/a")).toEqual(published);
+     expect(await draftSummary(env, "m")).toMatchObject({ draftRevision: 11, bindingCount: 2 });
+     expect(db.query("SELECT price_minor,metadata_json FROM catalog_product WHERE channel='draft'").get()).toEqual({ price_minor: 100, metadata_json: '{"sku":"sku-a"}' });
+     expect(db.query("SELECT metadata_json FROM catalog_binding WHERE channel='draft'").get()).toEqual({ metadata_json: '{"tracking":"keep"}' });
+   } finally { db.close(); }
+ });
+
+ test("origin invalidation clears only draft mappings under the admission gate", async () => {
+   const { db, env, authority } = activeFixture();
+   try {
+     const metadata = JSON.stringify({ retained: { value: 1 }, cartBindings: [cartBinding()] });
+     db.query("UPDATE catalog_state SET metadata_json=?").run(metadata);
+     expect(await guardedBatch(env, authority, 6, gate => clearDraftMappings(env, "m", gate))).toBe(false);
+     expect(db.query("SELECT metadata_json FROM catalog_state WHERE channel='draft'").get()).toEqual({ metadata_json: metadata });
+     expect(await guardedBatch(env, authority, 7, gate => clearDraftMappings(env, "m", gate))).toBe(true);
+     expect((await catalogDocument(env, "m", "draft", "/a")).bindings).toEqual([]);
+     expect(db.query("SELECT metadata_json FROM catalog_state WHERE channel='draft'").get()).toEqual({ metadata_json: '{"retained":{"value":1}}' });
+     expect(db.query("SELECT metadata_json FROM catalog_state WHERE channel='live'").get()).toEqual({ metadata_json: metadata });
+     expect(db.query("SELECT count(*) AS n FROM catalog_publication").get()).toEqual({ n: 1 });
+   } finally { db.close(); }
+ });
 });

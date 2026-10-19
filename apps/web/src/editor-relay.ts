@@ -128,9 +128,10 @@ function parseMessage(input: unknown): Hello | Command {
     if (!Array.isArray(value.bindings) || value.bindings.length > 500) throw new Error("invalid_input");
     const bindings: Binding[] = value.bindings.map(item => {
       const b = object(item), t = object(b.target);
-      keys(b, ["kind", "id", "productId", "target"]); keys(t, ["pathname", "selector"]);
-      if (b.kind !== "existing" || t.pathname !== command.pathname || typeof t.selector !== "string" || !t.selector.trim() || t.selector.length > 512) throw new Error("invalid_input");
-      return { kind: "existing", id: uuid(b.id), productId: uuid(b.productId), target: { pathname: command.pathname, selector: t.selector } };
+      keys(b, b.kind === "cart" ? ["kind", "id", "target"] : ["kind", "id", "productId", "target"]); keys(t, ["pathname", "selector"]);
+      if ((b.kind !== "existing" && b.kind !== "cart") || t.pathname !== command.pathname || typeof t.selector !== "string" || !t.selector.trim() || t.selector.length > 512) throw new Error("invalid_input");
+      const target = { pathname: command.pathname, selector: t.selector };
+      return b.kind === "cart" ? { kind: "cart", id: uuid(b.id), target } : { kind: "existing", id: uuid(b.id), productId: uuid(b.productId), target };
     });
     return { ...command, action: "save", expectedDraftRevision: integer(value.expectedDraftRevision), bindings };
   }

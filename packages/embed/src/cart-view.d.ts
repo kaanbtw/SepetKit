@@ -2,7 +2,7 @@ import type { CartAppearance } from '@sepetkit/contracts/cart-appearance';
 export interface CartItem { productId: string; quantity: number }
 export interface CheckoutContext { merchantId: string; installationToken: string; siteRevision: number; publicationRevision: number }
 export interface CheckoutHandoff extends CheckoutContext { idempotencyKey: string; items: CartItem[]; returnUrl: string }
-export interface CartController { addProduct(id: string): void; getItems(): CartItem[]; confirmPaid(purchased: readonly CartItem[]): void; dispose(): void }
+export interface CartController { open(opener: HTMLElement): void; addProduct(id: string): void; getItems(): CartItem[]; confirmPaid(purchased: readonly CartItem[]): void; dispose(): void }
 export function parseStoredCart(raw: unknown, siteRevision?: number): CartItem[];
 export function checkoutHandoff(context: CheckoutContext, items: readonly CartItem[], idempotencyKey: string, returnUrl: string): CheckoutHandoff;
 export function subtractPurchased(items: readonly CartItem[], purchased: readonly CartItem[]): CartItem[];

@@ -3,6 +3,7 @@ import { createAuth } from "../auth";
 import type { PaytrCredentials } from "../paytr";
 import type { Binding } from "@sepetkit/contracts/editor-document";
 import { SADE_PRODUCTS } from "./sade-store.ts";
+import { catalogDocument } from "../catalog";
 
 export type DevelopmentDatabase = D1Database;
 export interface DevelopmentWorkerResponse {
@@ -108,13 +109,17 @@ export async function bootstrapDevelopment(options: { db: DevelopmentDatabase; r
     const retained = existing.filter(binding => binding.productStatus !== "archived" &&
       !(binding.selector === "#buy-button" && binding.productName === "Demo çay" ||
         binding.selector === "#add-point" && binding.productName === "Demo kahve"));
-    const bindings: Binding[] = retained.map(binding => ({ kind: "existing", id: binding.id, productId: binding.productId, target: { pathname: "/dev/store", selector: binding.selector } }));
+    const cartBindings = (await catalogDocument(db, merchantId, "draft", "/dev/store")).bindings.filter(binding => binding.kind === "cart");
+    const bindings: Binding[] = [
+      ...retained.map(binding => ({ kind: "existing" as const, id: binding.id, productId: binding.productId, target: { pathname: "/dev/store", selector: binding.selector } })),
+      ...cartBindings,
+    ];
     for (const product of products) {
-      const previous = retained.find(binding => binding.selector === product.selector);
+      const previous = bindings.find(binding => binding.target.selector === product.selector);
       if (previous) continue;
       bindings.push({ kind: "existing", id: crypto.randomUUID(), productId: product.id, target: { pathname: "/dev/store", selector: product.selector } });
     }
-    if (retained.length !== existing.length || bindings.length !== existing.length) {
+    if (retained.length !== existing.length || bindings.length !== existing.length + cartBindings.length) {
       const editor = await request(`${base}/editor-session`, "POST", { siteRevision: integer(merchant.siteRevision), channelId: crypto.randomUUID() });
       await request(`${base}/editor/save`, "POST", { token: text(editor.token), pathname: "/dev/store", expectedDraftRevision: integer(merchant.draftRevision), bindings });
       current = await read(); merchant = object(current.merchant);
