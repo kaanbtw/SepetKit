@@ -342,6 +342,12 @@ async function checkSadeCutover() {
 try {
   const development = runtimeSchema.parse(await json("/api/dev/runtime"));
   assert.equal(development.appOrigin, host.origin);
+  const aliasNavigation = await fetch(new URL("/?panel=editor", host.origin.replace("127.0.0.1", "localhost")), {
+    headers: { Accept: "text/html" },
+    redirect: "manual",
+  });
+  assert.equal(aliasNavigation.status, 302, "Localhost documents use the same origin as the demo merchant and editor");
+  assert.equal(aliasNavigation.headers.get("Location"), `${host.origin}/?panel=editor`, "Canonical navigation preserves the requested panel");
   const denied = await request("/api/dev/session", { method: "POST", body: "{}" });
   assert.equal(denied.status, 403, "Missing capability cannot issue a session");
   assert.equal(denied.headers.get("Set-Cookie"), null);

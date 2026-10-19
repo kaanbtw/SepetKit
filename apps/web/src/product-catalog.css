@@ -1,0 +1,12 @@
+.dashboard-product-identity { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.dashboard-product-thumbnail { display: grid; place-items: center; flex-shrink: 0; width: 42px; height: 42px; object-fit: cover; border-radius: 12px; background: var(--dashboard-muted-surface); color: var(--dashboard-secondary); }
+.dashboard-product-price { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dashboard-product-status { display: inline-flex; border: 1px solid var(--dashboard-border); background: var(--dashboard-muted-surface); border-radius: 8px; padding: 4px 8px; font-size: 12px; }
+.dashboard-product-status[data-status="inactive"], .dashboard-product-status[data-status="archived"] { color: var(--dashboard-secondary); }
+.dashboard-product-empty { display: grid; justify-items: center; gap: 12px; padding: 56px 24px; border: 1px dashed var(--dashboard-border); border-radius: 26px; text-align: center; }
+.dashboard-product-empty-icon { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 22px; background: var(--dashboard-muted-surface); color: var(--dashboard-secondary); }
+.dashboard-product-empty p { max-width: 45ch; margin: 0; color: var(--dashboard-secondary); font-size: 14px; line-height: 1.7; }
+.dashboard-product-feedback:empty { display: none; }
+.dashboard-product-feedback:not(:empty) { margin-bottom: 20px; }
+.dashboard-product-feedback p:empty { display: none; }
+.dashboard-product-pagination { font-size: 13px; color: var(--dashboard-secondary); }

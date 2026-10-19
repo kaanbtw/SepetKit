@@ -1,8 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { fileURLToPath } from "node:url";
 import type { D1Database } from "@cloudflare/workers-types";
 import type { WorkspaceResponse } from "@sepetkit/contracts/workspace";
+import type { CommerceCurrency, PaymentStatus, SalesOverviewResponse } from "@sepetkit/contracts/commerce";
 import { createAuth } from "./auth";
 import { handleWorkspaceRequest } from "./workspace";
 import { handleMerchantRequest } from "./merchants";
@@ -260,6 +261,114 @@ describe("uncached private dashboard reads", () => {
           expect(await response?.json()).toEqual({ error: resource === "products" ? "unauthenticated" : "sign_in_required" });
         } finally { f.sqlite.close(); }
       }
+    }
+  });
+});
+
+function insertSale(sqlite: Database, input: { id: string; paidAt: number | null; createdAt?: number; merchantId?: string; currency?: CommerceCurrency; amountMinor?: number; isTest?: number; paymentStatus?: PaymentStatus; paidEventId?: string | null }) {
+  sqlite.query(`INSERT INTO commerce_order(id,public_id,merchant_id,idempotency_key,fingerprint,access_key_version,store_name,merchant_email,customer_name,customer_email,customer_phone,customer_address,consent_at,amount_minor,currency,is_test,publication_revision,site_revision,payment_status,active_attempt_id,paid_event_id,created_at,expires_at,paid_at)
+    VALUES(?,?,?,?,'fingerprint','1','Second','owner@example.com','Ada Buyer','buyer@example.com','+905551234567','Test Street 1',1,?,?,?,1,1,?,'attempt',?,?,9999999999999,?)`)
+    .run(input.id, `public-${input.id}`, input.merchantId ?? secondStore, `nonce-${input.id}`, input.amountMinor ?? 100, input.currency ?? "TRY", input.isTest ?? 0, input.paymentStatus ?? "paid", input.paidEventId === undefined ? `event-${input.id}` : input.paidEventId, input.createdAt ?? 1, input.paidAt);
+}
+
+describe("merchant daily sales overview", () => {
+  test("returns a dense merchant-local range with verified live sales separated by currency and paid date", async () => {
+    const f = await fixture();
+    f.sqlite.exec("UPDATE session SET expires_at=4102444800000");
+    const clock = spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-10T22:00:00Z"));
+    try {
+      f.sqlite.query("UPDATE merchant SET time_zone='Europe/Istanbul' WHERE id=?").run(secondStore);
+      const paidAt = Date.parse("2026-11-09T21:00:00Z");
+      insertSale(f.sqlite, { id: "try-one", paidAt, amountMinor: 1200 });
+      insertSale(f.sqlite, { id: "try-two", paidAt, amountMinor: 300 });
+      insertSale(f.sqlite, { id: "usd", paidAt, currency: "USD", amountMinor: 450 });
+      insertSale(f.sqlite, { id: "eur", paidAt, currency: "EUR", amountMinor: 700 });
+      insertSale(f.sqlite, { id: "test", paidAt, isTest: 1 });
+      insertSale(f.sqlite, { id: "pending", paidAt, paymentStatus: "pending" });
+      insertSale(f.sqlite, { id: "failed", paidAt, paymentStatus: "failed" });
+      insertSale(f.sqlite, { id: "unverified", paidAt, paidEventId: null });
+      insertSale(f.sqlite, { id: "no-paid-time", paidAt: null });
+      insertSale(f.sqlite, { id: "created-today-paid-before-range", createdAt: paidAt, paidAt: Date.parse("2026-10-12T20:59:59.999Z") });
+      insertSale(f.sqlite, { id: "first-instant", paidAt: Date.parse("2026-10-12T21:00:00Z") });
+      insertSale(f.sqlite, { id: "after-range", paidAt: Date.parse("2026-11-11T21:00:00Z") });
+      insertSale(f.sqlite, { id: "foreign", merchantId: foreignStore, paidAt, amountMinor: 99999 });
+      const response = await handleCommerceRequest(new Request(`${f.env.AUTH_ORIGIN}/api/merchants/${secondStore}/overview/sales`, { headers: { Cookie: f.cookie } }), f.env, { waitUntil() {} });
+      expect(response?.status).toBe(200);
+      expect(response?.headers.get("cache-control")).toBe("no-store");
+      const body: SalesOverviewResponse = await response!.json();
+      expect(body).toMatchObject({ timeZone: "Europe/Istanbul", from: "2026-10-13", through: "2026-11-11" });
+      expect(body.days).toHaveLength(30);
+      expect(body.days.map(day => day.date)).toEqual(Array.from({ length: 30 }, (_, index) => new Date(Date.UTC(2026, 9, 13 + index)).toISOString().slice(0, 10)));
+      expect(body.days[0]).toEqual({ date: "2026-10-13", revenue: [{ currency: "TRY", amountMinor: 100 }], paidOrders: 1 });
+      expect(body.days.find(day => day.date === "2026-11-10")).toEqual({ date: "2026-11-10", revenue: [{ currency: "EUR", amountMinor: 700 }, { currency: "TRY", amountMinor: 1500 }, { currency: "USD", amountMinor: 450 }], paidOrders: 4 });
+      expect(body.days.filter(day => day.paidOrders === 0)).toHaveLength(28);
+      expect(body.days.filter(day => day.paidOrders === 0).every(day => day.revenue.length === 0)).toBe(true);
+      const empty = await handleCommerceRequest(new Request(`${f.env.AUTH_ORIGIN}/api/merchants/${firstStore}/overview/sales`, { headers: { Cookie: f.cookie } }), f.env, { waitUntil() {} });
+      const emptyBody: SalesOverviewResponse = await empty!.json();
+      expect(emptyBody.days).toHaveLength(30);
+      expect(emptyBody.days.every(day => day.paidOrders === 0 && day.revenue.length === 0)).toBe(true);
+      expect(JSON.stringify(body)).not.toContain("buyer@example.com");
+    } finally { clock.mockRestore(); f.sqlite.close(); }
+  });
+
+  test("uses exclusive next-local-midnight bounds through DST and fractional offsets", async () => {
+    for (const sample of [
+      { timeZone: "America/New_York", date: "2026-03-08", today: "2026-03-10T12:00:00Z", start: "2026-03-08T05:00:00Z", end: "2026-03-09T04:00:00Z" },
+      { timeZone: "America/New_York", date: "2026-11-01", today: "2026-11-03T12:00:00Z", start: "2026-11-01T04:00:00Z", end: "2026-11-02T05:00:00Z" },
+      { timeZone: "Asia/Kathmandu", date: "2026-10-04", today: "2026-10-06T12:00:00Z", start: "2026-10-03T18:15:00Z", end: "2026-10-04T18:15:00Z" },
+      { timeZone: "Asia/Tokyo", date: "2026-10-04", today: "2026-10-06T12:00:00Z", start: "2026-10-03T15:00:00Z", end: "2026-10-04T15:00:00Z" },
+    ]) {
+      const f = await fixture();
+      f.sqlite.exec("UPDATE session SET expires_at=4102444800000");
+      const clock = spyOn(Date, "now").mockReturnValue(Date.parse(sample.today));
+      try {
+        f.sqlite.query("UPDATE merchant SET time_zone=? WHERE id=?").run(sample.timeZone, secondStore);
+        insertSale(f.sqlite, { id: "before", paidAt: Date.parse(sample.start) - 1 });
+        insertSale(f.sqlite, { id: "start", paidAt: Date.parse(sample.start), amountMinor: 200 });
+        insertSale(f.sqlite, { id: "last", paidAt: Date.parse(sample.end) - 1, amountMinor: 300 });
+        insertSale(f.sqlite, { id: "next", paidAt: Date.parse(sample.end), amountMinor: 400 });
+        const response = await handleCommerceRequest(new Request(`${f.env.AUTH_ORIGIN}/api/merchants/${secondStore}/overview/sales`, { headers: { Cookie: f.cookie } }), f.env, { waitUntil() {} });
+        expect(response?.status).toBe(200);
+        const body: SalesOverviewResponse = await response!.json();
+        expect(body.timeZone).toBe(sample.timeZone);
+        expect(body.days.find(day => day.date === sample.date)).toEqual({ date: sample.date, revenue: [{ currency: "TRY", amountMinor: 500 }], paidOrders: 2 });
+        expect(body.days.reduce((sum, day) => sum + day.paidOrders, 0)).toBe(4);
+      } finally { clock.mockRestore(); f.sqlite.close(); }
+    }
+  });
+
+  test("rejects anonymous, foreign, missing, non-owner, revoked and expired access", async () => {
+    const f = await fixture();
+    try {
+      const anonymous = await handleCommerceRequest(new Request(`${f.env.AUTH_ORIGIN}/api/merchants/${secondStore}/overview/sales`), f.env, { waitUntil() {} });
+      expect(anonymous?.status).toBe(401);
+      for (const merchant of [foreignStore, missingStore]) {
+        const response = await handleCommerceRequest(new Request(`${f.env.AUTH_ORIGIN}/api/merchants/${merchant}/overview/sales`, { headers: { Cookie: f.cookie } }), f.env, { waitUntil() {} });
+        expect(response?.status).toBe(404);
+        expect(await response?.json()).toEqual({ error: "store_not_found" });
+      }
+      f.sqlite.query("DELETE FROM merchant_membership WHERE merchant_id=?").run(secondStore);
+      expect((await handleCommerceRequest(new Request(`${f.env.AUTH_ORIGIN}/api/merchants/${secondStore}/overview/sales`, { headers: { Cookie: f.cookie } }), f.env, { waitUntil() {} }))?.status).toBe(404);
+      f.sqlite.exec("UPDATE session SET expires_at=0");
+      expect((await handleCommerceRequest(new Request(`${f.env.AUTH_ORIGIN}/api/merchants/${secondStore}/overview/sales`, { headers: { Cookie: f.cookie } }), f.env, { waitUntil() {} }))?.status).toBe(401);
+      f.sqlite.exec("DELETE FROM session");
+      expect((await handleCommerceRequest(new Request(`${f.env.AUTH_ORIGIN}/api/merchants/${secondStore}/overview/sales`, { headers: { Cookie: f.cookie } }), f.env, { waitUntil() {} }))?.status).toBe(401);
+    } finally { f.sqlite.close(); }
+  });
+
+  test("rechecks session and membership inside the aggregation after selecting the store", async () => {
+    for (const revoke of ["DELETE FROM session", "UPDATE session SET expires_at=0", `DELETE FROM merchant_membership WHERE merchant_id='${secondStore}'`]) {
+      const f = await fixture();
+      try {
+        f.hooks.beforeRead = sql => {
+          if (!sql.includes("WITH selected AS")) return;
+          f.hooks.beforeRead = null;
+          f.sqlite.exec(revoke);
+        };
+        const response = await handleCommerceRequest(new Request(`${f.env.AUTH_ORIGIN}/api/merchants/${secondStore}/overview/sales`, { headers: { Cookie: f.cookie } }), f.env, { waitUntil() {} });
+        expect(response?.status).toBe(404);
+        expect(await response?.json()).toEqual({ error: "store_not_found" });
+      } finally { f.sqlite.close(); }
     }
   });
 });

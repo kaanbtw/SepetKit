@@ -108,6 +108,13 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
   let landingFrontend: ViteDevServer | undefined;
   const server = createServer(async (incoming, outgoing) => {
     const pathname = new URL(incoming.url ?? "/", "http://127.0.0.1").pathname;
+    if ((incoming.method === "GET" || incoming.method === "HEAD") &&
+      incoming.headers.host === localAliasHost &&
+      incoming.headers["x-forwarded-host"] === undefined &&
+      (incoming.headers["sec-fetch-dest"] === "document" || incoming.headers.accept?.includes("text/html"))) {
+      outgoing.writeHead(302, { Location: `${origin}${incoming.url ?? "/"}`, "Cache-Control": "no-store" }).end();
+      return;
+    }
     if (landingFrontend && (pathname === "/landing" || pathname.startsWith("/landing/"))) {
       if (pathname === "/landing") incoming.url = `/landing/${incoming.url?.slice("/landing".length) ?? ""}`;
       landingFrontend.middlewares(incoming, outgoing, () => outgoing.writeHead(404).end("Not found"));
@@ -146,6 +153,7 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
   const address = server.address();
   if (!address || typeof address === "string") { server.close(); throw new Error("Local demo did not bind a TCP listener"); }
   const origin = `http://127.0.0.1:${address.port}`;
+  const localAliasHost = `localhost:${address.port}`;
   const stateDirectory = resolve(options.stateDirectory ?? repositoryPaths.demoStateDirectory);
   const lockPath = join(stateDirectory, "host.lock");
   let ownsLock = false;

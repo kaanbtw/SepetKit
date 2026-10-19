@@ -1,0 +1,42 @@
+.dashboard-overview {
+  --background: var(--dashboard-bg);
+  --foreground: var(--dashboard-fg);
+  --surface: var(--dashboard-surface);
+  --surface-raised: var(--dashboard-raised);
+  --surface-muted: var(--dashboard-muted-surface);
+  --text-secondary: var(--dashboard-secondary);
+  --text-muted: var(--dashboard-muted);
+  --border: var(--dashboard-border);
+  --border-strong: var(--dashboard-border-strong);
+  --accent: var(--dashboard-fg);
+  --font-body: var(--dashboard-body);
+  --font-display: var(--dashboard-display);
+  --tracking-body: -.01em;
+  --tracking-display: -.03em;
+  --leading-body: 1.4;
+  --leading-display: 1.1;
+  --text-xs: .75rem;
+  --text-sm: .875rem;
+  --text-2xl: 1.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --radius-pill: 9999px;
+  --duration-instant: 120ms;
+  --duration-fast: 160ms;
+  --duration-standard: 240ms;
+  --duration-considered: 480ms;
+  --ease-standard: var(--dashboard-ease);
+  --ease-spring: var(--dashboard-ease);
+  --ease-in-out: cubic-bezier(.65, 0, .35, 1);
+  --shadow-floating: 0 12px 36px color-mix(in oklab, var(--dashboard-fg) 12%, transparent);
+  --series-1: var(--dashboard-fg);
+  --series-2: color-mix(in oklab, var(--dashboard-fg) 75%, var(--dashboard-surface));
+  --series-3: color-mix(in oklab, var(--dashboard-fg) 55%, var(--dashboard-surface));
+  --series-4: color-mix(in oklab, var(--dashboard-fg) 35%, var(--dashboard-surface));
+}
+
+.dashboard-overview figure :is(button, [role="slider"], [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--dashboard-fg);
+  outline-offset: 2px;
+}

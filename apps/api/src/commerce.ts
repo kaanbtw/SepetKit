@@ -1,7 +1,8 @@
 import type { D1Database, D1Result, ExecutionContext, RateLimit } from "@cloudflare/workers-types";
 import { createAuth } from "./auth";
 import { inputJson, json, ownerGuard, ownedMerchantQuery, record, sqlNow, type Authority, type OwnedMerchantQuery } from "./contracts";
-import type { BuyerOrderStatus, CheckoutContext, CheckoutCustomer, CheckoutRequest, CheckoutResponse, CommerceCurrency, FulfillmentStatus, OrderDetail, OrderItem, OrderNotification, OrderSummary, OverviewResponse, PaymentReadinessReason, PaymentSettingsResponse, PaymentStatus } from "@sepetkit/contracts/commerce";
+import type { BuyerOrderStatus, CheckoutContext, CheckoutCustomer, CheckoutRequest, CheckoutResponse, CommerceCurrency, FulfillmentStatus, OrderDetail, OrderItem, OrderNotification, OrderSummary, OverviewResponse, PaymentReadinessReason, PaymentSettingsResponse, PaymentStatus, SalesOverviewResponse } from "@sepetkit/contracts/commerce";
+import { localDayBoundary } from "@sepetkit/contracts/date-time";
 import { decryptCredentials, encryptCredentials, verifyPaytrCallback, type CredentialEnvelope } from "./paytr";
 import { paytrPaymentProvider, type PaymentProvider } from "./payment-provider";
 import { signToken, verifyToken } from "./token";
@@ -369,6 +370,47 @@ async function overview(env: CommerceEnv, auth: Authority): Promise<OverviewResp
   if (!snapshot) throw new CommerceError(404, "store_not_found");
   return snapshot.overview;
 }
+async function salesOverview(env: CommerceEnv, auth: Authority): Promise<SalesOverviewResponse> {
+  const selection = ownedMerchantQuery(auth);
+  const store = await env.DB.prepare(`SELECT time_zone AS timeZone FROM merchant WHERE merchant.id=(${selection.sql})`).bind(...selection.bindings).first<{ timeZone: string }>();
+  if (!store) throw new CommerceError(404, "store_not_found");
+  const parts = new Intl.DateTimeFormat("en", { timeZone: store.timeZone, calendar: "gregory", numberingSystem: "latn", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(Date.now());
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(value => value.type === type)?.value;
+  const through = `${part("year")}-${part("month")}-${part("day")}`;
+  const calendar = new Date(`${through}T00:00:00Z`);
+  calendar.setUTCDate(calendar.getUTCDate() - 29);
+  const from = calendar.toISOString().slice(0, 10);
+  const buckets: { date: string; start: number; end: number }[] = [];
+  let start = localDayBoundary(from, store.timeZone);
+  for (let index = 0; index < 30; index++) {
+    const date = calendar.toISOString().slice(0, 10);
+    const end = localDayBoundary(date, store.timeZone, true);
+    buckets.push({ date, start, end });
+    start = end;
+    calendar.setUTCDate(calendar.getUTCDate() + 1);
+  }
+  const rows = (await env.DB.prepare(`
+    WITH selected AS (${selection.sql}),
+      days AS (SELECT json_extract(value,'$.date') AS date,json_extract(value,'$.start') AS start,json_extract(value,'$.end') AS end FROM json_each(?))
+    SELECT days.date,o.currency,COALESCE(SUM(o.amount_minor),0) AS amountMinor,COUNT(o.id) AS paidOrders
+    FROM days CROSS JOIN selected
+    LEFT JOIN commerce_order o ON o.merchant_id=selected.id AND o.payment_status='paid'
+      AND o.is_test=0 AND o.paid_event_id IS NOT NULL AND o.paid_at>=days.start AND o.paid_at<days.end
+    GROUP BY days.date,o.currency ORDER BY days.date,o.currency
+  `).bind(...selection.bindings, JSON.stringify(buckets)).all<{ date: string; currency: CommerceCurrency | null; amountMinor: number; paidOrders: number }>()).results;
+  if (!rows.length) throw new CommerceError(404, "store_not_found");
+  const days: { date: string; revenue: { currency: CommerceCurrency; amountMinor: number }[]; paidOrders: number }[] = [];
+  for (const row of rows) {
+    let day = days.at(-1);
+    if (!day || day.date !== row.date) {
+      day = { date: row.date, revenue: [], paidOrders: 0 };
+      days.push(day);
+    }
+    day.paidOrders += row.paidOrders;
+    if (row.currency !== null) day.revenue.push({ currency: row.currency, amountMinor: row.amountMinor });
+  }
+  return { timeZone: store.timeZone, from, through, days };
+}
 async function cors(request: Request, env: CommerceEnv, response: Response): Promise<Response> {
   const origin = request.headers.get("Origin");
   if (!origin) return response;
@@ -383,7 +425,7 @@ async function cors(request: Request, env: CommerceEnv, response: Response): Pro
 export function createCommerceHandlers(dependencies: Dependencies): CommerceHandlers {
   async function handleCommerceRequest(request: Request, env: CommerceEnv, _ctx: Context): Promise<Response | null> {
     const url = new URL(request.url), path = url.pathname;
-    const privateRoute = /^\/api\/merchants\/([^/]+)\/(payments(?:\/test)?|orders(?:\/[^/]+(?:\/fulfill)?)?|overview)$/.exec(path);
+    const privateRoute = /^\/api\/merchants\/([^/]+)\/(payments(?:\/test)?|orders(?:\/[^/]+(?:\/fulfill)?)?|overview(?:\/sales)?)$/.exec(path);
     const publicOrder = /^\/api\/public\/orders\/([^/]+)\/(status|retry)$/.exec(path);
     const isPublic = path === "/api/public/checkout" || path === "/api/public/checkout/context" || Boolean(publicOrder);
     if (!privateRoute && !isPublic && path !== "/api/payments/paytr/callback") return null;
@@ -410,7 +452,7 @@ export function createCommerceHandlers(dependencies: Dependencies): CommerceHand
         const merchantId = decodeURIComponent(privateRoute[1]), resource = privateRoute[2];
         if (request.method !== "GET" && request.headers.get("Origin") !== new URL(env.AUTH_ORIGIN).origin) throw new CommerceError(403, "invalid_origin");
         const auth = await sessionAuthority(request, env, merchantId);
-        if (request.method !== "GET" || resource !== "payments" && resource !== "overview") {
+        if (request.method !== "GET" || resource !== "payments" && resource !== "overview" && resource !== "overview/sales") {
           const allowed = await env.DB.prepare(`SELECT merchant.id FROM merchant WHERE merchant.id=? AND ${ownerGuard}`).bind(merchantId, auth.userId, auth.sessionId).first();
           if (!allowed) throw new CommerceError(404, "store_not_found");
         }
@@ -423,6 +465,7 @@ export function createCommerceHandlers(dependencies: Dependencies): CommerceHand
           response = json(await checkoutDto(env, admitted.created ? await initiate(request, env, admitted.order, dependencies.provider) : admitted.order));
         } else if (resource === "orders" && request.method === "GET") response = json(await listOrders(url, env, merchantId));
         else if (resource === "overview" && request.method === "GET") response = json(await overview(env, auth));
+        else if (resource === "overview/sales" && request.method === "GET") response = json(await salesOverview(env, auth));
         else {
           const match = /^orders\/([^/]+)(\/fulfill)?$/.exec(resource);
           if (match && !match[2] && request.method === "GET") response = json(await detail(env, merchantId, decodeURIComponent(match[1])));

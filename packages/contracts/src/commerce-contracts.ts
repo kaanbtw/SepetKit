@@ -56,3 +56,13 @@ export type OverviewResponse = Readonly<{
   products: number; liveProducts: number; bindings: number; recentOrders: readonly OrderSummary[];
   checklist: readonly { id: string; label: string; complete: boolean }[];
 }>;
+export type SalesOverviewResponse = Readonly<{
+  timeZone: string;
+  from: string;
+  through: string;
+  days: readonly {
+    date: string;
+    revenue: readonly { currency: CommerceCurrency; amountMinor: number }[];
+    paidOrders: number;
+  }[];
+}>;
