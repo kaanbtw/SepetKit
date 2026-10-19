@@ -2,6 +2,7 @@ import type { D1Database, ExecutionContext, RateLimit } from "@cloudflare/worker
 import { hashPassword, verifyPassword } from "better-auth/crypto";
 import { createAuth, hashOtp, normalizeEmail, normalizeName, OTP_POLICY, type AccountAuth } from "./auth";
 import { sendEmail, escapeHtml, type MailEnv } from "./mailer";
+import type { WorkspaceAccount } from "@sepetkit/contracts/workspace";
 
 export interface AccountEnv extends MailEnv {
   DB: D1Database;
@@ -17,6 +18,9 @@ const routes: Record<string, string> = {
   "/api/account/legacy/request": "POST", "/api/account/legacy/verify": "POST",
 };
 export function accountRouteMethod(path: string): string | null { return routes[path] ?? null; }
+export function accountProfile(user: Pick<WorkspaceAccount["user"], "id" | "name" | "email" | "emailVerified">): WorkspaceAccount {
+  return { user: { id: user.id, name: user.name, email: user.email, emailVerified: user.emailVerified, requiresEmailAttachment: !normalizeEmail(user.email) || !user.emailVerified } };
+}
 
 export function validateLegacyEnrollment(value: unknown): { username: string; password: string; email: string; name: string } | null {
   if (!value || typeof value !== "object" || !("username" in value) || !("password" in value) || !("email" in value) || !("name" in value) ||
@@ -156,7 +160,7 @@ export async function handleAccountRequest(request: Request, env: AccountEnv, ex
     onDeliveryFailure: () => { deliveryFailed = true; },
   });
   const session = await auth.api.getSession({ headers: request.headers, query: { disableCookieCache: true } });
-  const profile = () => session ? { user: { id: session.user.id, name: session.user.name, email: session.user.email, emailVerified: session.user.emailVerified, requiresEmailAttachment: !normalizeEmail(session.user.email) || !session.user.emailVerified } } : null;
+  const profile = () => session ? accountProfile(session.user) : null;
   if (request.method === "GET") return session ? reply(profile()) : error("UNAUTHORIZED", 401);
   const body = await readBody(request);
   if (!body) return error("INVALID_REQUEST");

@@ -14,6 +14,14 @@ export type Authority = Readonly<{
   userId: string;
   sessionId: string;
 }>;
+export type SessionAuthority = Pick<Authority, "userId" | "sessionId">;
+export type OwnedMerchantQuery = Readonly<{ sql: string; bindings: readonly (string | null)[] }>;
+export function ownedMerchantQuery(auth: Authority): OwnedMerchantQuery {
+  return {
+    sql: `SELECT merchant.id FROM merchant WHERE merchant.id=? AND ${ownerGuard}`,
+    bindings: [auth.merchantId, auth.userId, auth.sessionId],
+  };
+}
 export const sqlNow = "CAST(unixepoch('subsecond') * 1000 AS INTEGER)";
 export const sessionGuard = `EXISTS (
   SELECT 1 FROM session s

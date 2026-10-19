@@ -138,6 +138,12 @@ try {
   }
 
   if (!serve) {
+  const publicHome = await runtime.dispatchFetch(origin, { redirect: "manual" });
+  assert.equal(publicHome.status, 302, "Visitors without cookies reach the landing page without downloading the dashboard");
+  assert.equal(publicHome.headers.get("Location"), "/landing/");
+  assert.equal(publicHome.headers.get("Cache-Control"), "no-store", "An anonymous redirect must never be cached for a signed-in visitor");
+  const workspaceLink = await runtime.dispatchFetch(new URL("/?panel=orders", origin), { redirect: "manual" });
+  assert.equal(workspaceLink.status, 200, "Workspace deep links retain their session-checking application route");
   const email = "merchant-smoke@sepetkit.example";
   const sent = await jsonRequest("/api/account/otp/request", "POST", { email: `  ${email.toUpperCase()}  ` });
   assert.equal(sent.status, 200, "Normalized email OTP request succeeds");
@@ -156,6 +162,9 @@ try {
   assert(identity.user && typeof identity.user === "object" && "email" in identity.user && "name" in identity.user);
   assert(identity.user.email === email, "Worker authenticates the persisted Better Auth session");
   assert(identity.user.name === "Ada Merchant", "Explicit Unicode-capable name survives session lookup");
+  const memberHome = await runtime.dispatchFetch(origin, { headers: { Cookie: cookies }, redirect: "manual" });
+  assert.equal(memberHome.status, 200, "A signed-in visitor keeps the dashboard entry instead of the anonymous redirect");
+  assert.equal(memberHome.headers.get("Location"), null);
   const replay = await jsonRequest("/api/account/otp/verify", "POST", { email, otp, name: "Ada Merchant" });
   assert.equal(replay.status, 400, "Consumed OTP cannot create another session");
   const csrf = await runtime.dispatchFetch(new URL("/api/account", origin), {

@@ -1,5 +1,5 @@
 import type { ExecutionContext, ScheduledController } from "@cloudflare/workers-types";
-import { createWorker, type WorkerEnv } from "./worker";
+import applicationWorker, { createWorker, type WorkerEnv } from "./worker";
 import { createCommerceHandlers } from "./commerce";
 import { createPaytrPaymentProvider } from "./payment-provider";
 import { escapeHtml, sendEmail } from "./mailer";
@@ -50,13 +50,17 @@ async function boundedText(request: Request, maximum: number): Promise<string | 
   } finally { reader.releaseLock(); }
   return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, size));
 }
-async function compose(env: HostedDevelopmentEnv) {
+async function createProviders(env: HostedDevelopmentEnv): Promise<DevelopmentProviders> {
   const credentials = { merchantId: "999999", merchantKey: `local_dummy_${await signToken("sepet-hosted-demo-paytr-key-v1", env.BETTER_AUTH_SECRET)}`, merchantSalt: `local_dummy_${await signToken("sepet-hosted-demo-paytr-salt-v1", env.BETTER_AUTH_SECRET)}` };
-  const providers = new DevelopmentProviders(env.DB, env.AUTH_ORIGIN, credentials, env.RESEND_API_KEY);
-  const transport = (request: Request) => providers.handle(request);
+  return new DevelopmentProviders(env.DB, env.AUTH_ORIGIN, credentials, env.RESEND_API_KEY);
+}
+function compose(env: HostedDevelopmentEnv) {
+  let providers: Promise<DevelopmentProviders> | undefined;
+  const getProviders = () => providers ??= createProviders(env);
+  const transport = async (request: Request) => (await getProviders()).handle(request);
   const injectedEnv: WorkerEnv = { ...env, PROVIDER_TRANSPORT: transport };
   const commerce = createCommerceHandlers({ provider: createPaytrPaymentProvider(transport), sendEmail });
-  return { providers, injectedEnv, commerce, worker: createWorker(commerce) };
+  return { getProviders, injectedEnv, commerce, worker: createWorker(commerce) };
 }
 
 export default {
@@ -64,10 +68,8 @@ export default {
     if (!validConfiguration(env)) return response("Hosted demo configuration denied", 503);
     const url = new URL(request.url);
     if (url.origin !== env.AUTH_ORIGIN || url.username || url.password) return response("Hosted demo authority denied", 403);
-    const application = await compose(env);
-    const { providers, injectedEnv, worker, commerce } = application;
     const developmentRoute = url.pathname.startsWith("/api/dev/") || url.pathname === "/dev" || url.pathname.startsWith("/dev/");
-    const privateRoute = /^\/api\/(?:account|auth|merchants)(?:\/|$)/.test(url.pathname);
+    const privateRoute = /^\/api\/(?:account|auth|merchants|workspace)(?:\/|$)/.test(url.pathname);
     try {
       if (developmentRoute || privateRoute) {
         const origin = request.headers.get("Origin");
@@ -75,6 +77,10 @@ export default {
         const referer = request.headers.get("Referer");
         if (origin !== null && origin !== env.AUTH_ORIGIN || site !== null && !["same-origin", "none"].includes(site) || referer !== null && new URL(referer).origin !== env.AUTH_ORIGIN) return response("Cross-site development request denied", 403);
       }
+      if (!developmentRoute && (!url.pathname.startsWith("/api/") || url.pathname === "/api/auth/get-session" && request.method === "GET")) {
+        return applicationWorker.fetch(request, env, ctx);
+      }
+      const { getProviders, injectedEnv, worker, commerce } = compose(env);
       if (!developmentRoute) {
         if (url.pathname === "/api/embed/read" && request.method === "GET" && !request.headers.has("Origin") && request.headers.get("Sec-Fetch-Site") === "same-origin") {
           const referer = request.headers.get("Referer");
@@ -100,6 +106,7 @@ export default {
         const admitted = await env.DB.prepare("INSERT OR IGNORE INTO development_bootstrap_lease(id,token,expires_at) VALUES(1,?,?)").bind(lease, now + 15 * 60_000).run();
         if (admitted.meta.changes !== 1) return response("Bootstrap lease occupied", 409);
         try {
+          const providers = await getProviders();
           await providers.initialize();
           await env.DB.exec("CREATE TABLE IF NOT EXISTS development_frame (id TEXT PRIMARY KEY,provider_token TEXT NOT NULL,nonce TEXT NOT NULL,expires_at INTEGER NOT NULL,claim TEXT)");
           const runtime = { fetch: (input: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => worker.fetch(new Request(input, init), injectedEnv, ctx) };
@@ -109,6 +116,7 @@ export default {
       }
       const capability = await signToken(`sepet-hosted-demo-browser-v1:${env.AUTH_ORIGIN}`, env.BETTER_AUTH_SECRET);
       if (url.pathname === "/api/dev/runtime" && request.method === "GET") return json({ kind: "local-demo", version: 1, appOrigin: env.AUTH_ORIGIN, capability, demoEmail: DEMO_EMAIL, storeUrl: "/dev/store", inboxUrl: "/dev/inbox", autoConfirm: true });
+      const providers = await getProviders();
       if (url.pathname.startsWith("/api/dev/") && request.method === "POST") {
         if (request.headers.get("Origin") !== env.AUTH_ORIGIN || !sameSecret(request.headers.get("X-Development-Capability"), capability) || request.headers.get("Content-Type")?.split(";")[0].trim() !== "application/json") return response("Development mutation denied", 403);
         const content = await boundedText(request, 4096);
@@ -179,7 +187,7 @@ export default {
   },
   async scheduled(controller: ScheduledController, env: HostedDevelopmentEnv, ctx: ExecutionContext): Promise<void> {
     if (!validConfiguration(env)) return;
-    const { worker, injectedEnv } = await compose(env);
+    const { worker, injectedEnv } = compose(env);
     await worker.scheduled(controller, injectedEnv, ctx);
     ctx.waitUntil(env.DB.prepare("DELETE FROM development_frame WHERE expires_at<=?").bind(Date.now()).run());
   },

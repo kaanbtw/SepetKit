@@ -14,6 +14,14 @@ Dashboard'ın görsel sistemi [Arc Button](https://uiarc.dev/components/button),
 
 Yönetim sayfalarının ortak `.merchant-workspace` kapsayıcısı, sidebar dışında kalan genişliğin tamamını kullanır; masaüstünde 48 px, 840 px ve altındaki ekranlarda 18 px yatay boşluk korunur. Başlıklar, tablolar, listeler ve kart grupları aynı içerik genişliğini paylaşır. Dar ekranlarda tablolar kendi kapsayıcılarında yatay kayar; form ve açıklama metinlerinin okunabilirlik sınırları korunur.
 
+Auth, checkout ve mağaza çalışma alanı ayrı yüklenir. Giriş formu oturum sorgusunu beklemeden görünür; kod gönderimi oturum kontrolü tamamlanana kadar engellenir. Küçük `/workspace-request.js`, React ve stilleri beklemeden tek `GET /api/workspace` isteğini başlatır. Bu yanıt taze oturumu, hesap ve sahip olunan mağazaları, seçili mağazanın genel bakışını ve ödeme durumunu getirir; özel veriler tek yetki-korumalı D1 batch üzerinden okunur. OTP doğrulaması sayfayı yeniden yüklemez; dashboard kodu giriş sırasında önceden indirilir. Editör kodu ancak açıldığında indirilir.
+
+Panel GET yanıtları yalnızca mevcut oturumun belleğinde 30 saniye yeniden kullanılabilir. Başarılı değişiklikler ilgili mağazanın kayıtlarını geçersiz kılar; açık yenileme yeniden ağ isteği yapar. Oturum kapandığında kayıtlar ve bekleyen okumalar temizlenir. API yanıtları CDN veya kalıcı tarayıcı deposunda önbelleklenmez. Hash içeren `/assets/*` ve `/landing/assets/*` dosyaları bir yıl immutable saklanır; HTML yeniden doğrulanır. Orijinal logolar korunur, arayüz aynı görsellerin küçük ve hash'li WebP sürümlerini kullanır.
+
+Yalnızca izole Cloudflare demo Worker'ı, mevcut D1'in ENAM bölgesine yakın `aws:us-east-1` placement kullanır. Hash'li JS/CSS/font dosyaları Worker'a uğramadan edge üzerinden sunulur; API, geliştirme ve uygulama giriş rotaları Worker kontrolünde kalır. Asset güvenlik başlıkları `_headers` ile korunur. Production yapılandırması değişmez.
+
+Cloudflare demo ölçümleri 150 ms gecikme, 200.000 bayt/sn indirme, 4 kat CPU yavaşlatma ve kapalı tarayıcı önbelleğiyle yapıldı. Son giriş karşılaştırmasında OTP doğrulama yanıtından dashboard metriklerinin görünmesine kadar süre 4,66 sn'den 0,65 sn'ye; demo giriş düğmesinden tüm akış 17,36 sn'den 2,10 sn'ye indi. Giriş aynı HTML belgesinde tamamlandı ve doğrulamadan sonra yalnızca `/api/workspace` istendi. Oturum açık tam sayfa yenilemesinde üç koşunun ortancası 3,17 sn'den 2,97 sn'ye indi; soğuk yüklemede JS indirme/çalıştırma maliyeti sürüyor. Önceki panel-geçiş ölçümünde genel bakış 38 ms, ürünler 81 ms sürdü. Bunlar tek istemcinin laboratuvar ölçümleridir; gerçek kullanıcı yüzdelikleri veya her bağlantı için garanti değildir.
+
 Current implementation status, verified evidence, and the remaining staging/provider acceptance steps are recorded in the English [AI handoff report](docs/ai-handoff.md).
 
 ## Ajan hafızası
@@ -74,7 +82,7 @@ bun run dev
 
 Eski yerel demo kurulumu ilk yeniden başlatmada Sade kataloğuna geçirilir. Eski ürünler, siparişler, profil, ödeme kimliği ve sepet görünümü korunur; geçerli sahip eşlemeleri yeni varsayılanlardan önce gelir. Arşivlenen ürünlerin geçersiz taslak eşlemeleri kaldırılır, ürün kayıtları ve canlı belge korunur. Önceden bekleyen taslak varsa otomatik yayın yapılmaz: ürün ve düğme eşlemelerini panelden yayınlayın. Geçiş tamamlandıktan sonraki yeniden başlatmalar yeniden tohumlama veya yayın yapmaz.
 
-Demo e-postası yazılırken **Giriş Yap** aktif görünür; ikinci bir istek başlatılmaz. E-posta tamamlandığında buton en az bir saniye, istek daha uzun sürerse yanıt gelene kadar spinner gösterir. Doğrulama ekranı yumuşak bir geçişle açılır ve altı kutulu OTP alanını doldurur. Azaltılmış hareket tercihinde geçiş animasyonu çalışmaz.
+Demo girişi e-postayı ve kodu normal OTP uçlarıyla doğrular. Yazım zamanlayıcısı veya zorunlu bir saniyelik spinner beklemesi yoktur; buton yalnızca gerçek işlem boyunca meşguldür. Azaltılmış hareket tercihinde doğrulama ekranının geçiş animasyonu çalışmaz.
 
 Dashboard UI, aynı portta Vite geliştirme middleware'i üzerinden kaynak dosyalardan sunulur. CSS değişiklikleri HMR ile, TS/TSX değişiklikleri uygun component sınırlarında React Fast Refresh ile uygulanır; giriş modülü gibi sınırların dışında tarayıcı otomatik yenilenir. UI düzenlerken yeniden build veya sunucu restart gerekmez. Demo API, oturum ve veritabanı aynı çalışan Worker üzerinde korunur. Worker/backend kodu veya demo host betikleri değiştiğinde `bun run dev` sürecini yeniden başlatın; `dev:strict` derlenmiş frontend kullanmaya devam eder.
 

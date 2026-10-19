@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import type { EmailDeliveryStatus, OrderDetail, OrderNotification, OrdersResponse, OverviewResponse, PaymentSettingsResponse } from "@sepetkit/contracts/commerce";
 import type { MerchantView } from "@sepetkit/contracts/merchant";
-import type { Remote } from "./ui/application";
+import type { Remote } from "./ui/remote";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
-import { api, Choice, Confirmation, ErrorNotice, Loading, errorText, money, storePath, useRemote } from "./ui/application";
+import { Choice, Confirmation, money } from "./ui/application";
+import { ErrorNotice, Loading } from "./ui/loading";
+import { api, errorText, storePath, useRemote } from "./ui/remote";
 import { formatDateTime, localDayBoundary } from "@sepetkit/contracts/date-time";
 
 const paymentLabels = { pending: 'Bekliyor', paid: 'Ödendi', failed: 'Başarısız', expired: 'Süresi doldu' };
@@ -50,9 +52,9 @@ export type OrdersFilter = '' | 'pending' | 'paid' | 'failed' | 'expired' | 'awa
 
 const checklistPanels: Readonly<Record<string, string>> = { site: "site", products: "store", bindings: "editor", publish: "site", payment: "payments" };
 
-export function Overview({ merchant, payments, onNavigate, onOpenOrders }: { merchant: MerchantView; payments: Remote<PaymentSettingsResponse>; onNavigate: (panel: string) => void; onOpenOrders: (filter: OrdersFilter) => void }) {
+export function Overview({ merchant, payments, revision, onNavigate, onOpenOrders }: { merchant: MerchantView; payments: Remote<PaymentSettingsResponse>; revision: number; onNavigate: (panel: string) => void; onOpenOrders: (filter: OrdersFilter) => void }) {
   const [reload, setReload] = useState(0);
-  const state = useRemote<OverviewResponse>(storePath(merchant.id, '/overview'), reload);
+  const state = useRemote<OverviewResponse>(storePath(merchant.id, '/overview'), reload + revision);
   const paymentSettings = payments.kind === "ready" ? payments.data : null;
   const testReady = paymentSettings?.configured && paymentSettings.readiness;
   const liveReady = testReady && paymentSettings?.mode === "live" && paymentSettings.livePaymentsAllowed;

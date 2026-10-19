@@ -1,7 +1,7 @@
 import type { EditorRelay, RelayState } from "./editor-relay";
 import type { MerchantView } from "@sepetkit/contracts/merchant";
 import { Button } from "./components/ui/button";
-import { ErrorNotice } from "./ui/application";
+import { ErrorNotice } from "./ui/loading";
 
 export function EditorPage({ merchant, relay, state, published, hidden, disabled }: { merchant: MerchantView; relay: EditorRelay; state: RelayState; published: number | null; hidden: boolean; disabled: boolean }) {
   const busy = disabled || state.kind === 'connecting' || state.kind === 'publishing' || state.kind === 'publication-requested';

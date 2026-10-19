@@ -6,7 +6,9 @@ import { Field, FieldLabel } from "./components/ui/field";
 import type { MerchantView } from "@sepetkit/contracts/merchant";
 import type { Product, DraftSummary } from "@sepetkit/contracts/editor-document";
 import type { ProductPage, ProductCommandResponse } from "@sepetkit/contracts/catalog";
-import { api, ApiError, Choice, Confirmation, ErrorNotice, Loading, errorText, money, storePath, useDirty, useRemote } from "./ui/application";
+import { Choice, Confirmation, money, useDirty } from "./ui/application";
+import { ErrorNotice, Loading } from "./ui/loading";
+import { api, ApiError, errorText, storePath, useRemote } from "./ui/remote";
 import { parseMoneyInput } from "./ui/checkout-handoff";
 
 type Action = { kind: "none" } | { kind: "edit"; product: Product | null; expectedDraftRevision: number } | { kind: "archive"; product: Product; expectedDraftRevision: number };

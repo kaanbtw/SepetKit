@@ -354,7 +354,7 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
         const headers = Object.fromEntries(request.headers);
         headers["cf-connecting-ip"] = "127.0.0.1";
         delete headers["x-development-capability"];
-        if (/^\/api\/(?:account|merchants|auth)(?:\/|$)/.test(url.pathname)) {
+        if (/^\/api\/(?:account|merchants|auth|workspace)(?:\/|$)/.test(url.pathname)) {
           const site = request.headers.get("Sec-Fetch-Site");
           if (site !== null && !["same-origin", "none"].includes(site) ||
             headers.origin !== undefined && headers.origin !== publicOrigin ||

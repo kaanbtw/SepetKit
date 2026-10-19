@@ -1,0 +1,193 @@
+import { describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { fileURLToPath } from "node:url";
+import type { D1Database } from "@cloudflare/workers-types";
+import type { WorkspaceResponse } from "@sepetkit/contracts/workspace";
+import { createAuth } from "./auth";
+import { handleWorkspaceRequest } from "./workspace";
+import { handleMerchantRequest } from "./merchants";
+import { handleCommerceRequest, type CommerceEnv } from "./commerce";
+import { handleAccountRequest } from "./account";
+import { encryptCredentials } from "./paytr";
+
+const firstStore = "11111111-1111-4111-8111-111111111111";
+const secondStore = "22222222-2222-4222-8222-222222222222";
+const foreignStore = "33333333-3333-4333-8333-333333333333";
+const missingStore = "44444444-4444-4444-8444-444444444444";
+
+async function fixture() {
+  const sqlite = new Database(":memory:");
+  sqlite.exec("PRAGMA foreign_keys=ON");
+  const migrationsRoot = new URL("../../../drizzle/", import.meta.url);
+  const migrations = await Array.fromAsync(new Bun.Glob("*.sql").scan({ cwd: fileURLToPath(migrationsRoot) }));
+  for (const file of migrations.sort()) sqlite.exec(await Bun.file(new URL(file, migrationsRoot)).text());
+  const queries: string[] = [];
+  const hooks: { beforeBatch: (() => void) | null; batches: number } = { beforeBatch: null, batches: 0 };
+  function prepare(sql: string, values: (string | number | null)[] = []) {
+    const execute = () => {
+      queries.push(sql);
+      const results = sqlite.query(sql).all(...values);
+      const changes = sqlite.query<{ changes: number }, []>("SELECT changes() AS changes").get()?.changes ?? 0;
+      return { success: true, results, meta: { changes } };
+    };
+    return {
+      bind: (...bindings: (string | number | null)[]) => prepare(sql, bindings),
+      first: async () => { queries.push(sql); return sqlite.query(sql).get(...values); },
+      all: async () => execute(),
+      raw: async () => { queries.push(sql); return sqlite.query(sql).values(...values); },
+      run: async () => execute(),
+      execute,
+    };
+  }
+  const adapter = {
+    prepare,
+    batch: async (statements: { execute(): unknown }[]) => {
+      hooks.batches++;
+      const before = hooks.beforeBatch;
+      hooks.beforeBatch = null;
+      before?.();
+      return sqlite.transaction(() => statements.map(statement => statement.execute()))();
+    },
+  };
+  const env: CommerceEnv & { AUTH_RATE_LIMIT: CommerceEnv["CHECKOUT_RATE_LIMIT"]; EMBED_RATE_LIMIT: CommerceEnv["CHECKOUT_RATE_LIMIT"] } = {
+    DB: adapter as unknown as D1Database,
+    AUTH_ORIGIN: "https://app.example", BETTER_AUTH_SECRET: "workspace-private-test-secret-at-least-32-characters", APP_ENV: "local",
+    PAYMENT_CREDENTIALS_ENCRYPTION_KEY: btoa(String.fromCharCode(...new Uint8Array(32).fill(37))),
+    CHECKOUT_RATE_LIMIT: { limit: async () => ({ success: true }) }, ORDER_STATUS_RATE_LIMIT: { limit: async () => ({ success: true }) },
+    AUTH_RATE_LIMIT: { limit: async () => ({ success: true }) }, EMBED_RATE_LIMIT: { limit: async () => ({ success: true }) },
+    RESEND_API_KEY: "test-only", RESEND_FROM_EMAIL: "sender@example.com", RESEND_FROM_NAME: "SepetKit",
+  };
+  sqlite.exec("INSERT INTO user(id,name,email,email_verified,created_at,updated_at,onboarding_completed_at) VALUES('owner','Store Owner','owner@example.com',1,1,1,1),('other','Other Owner','other@example.com',1,1,1,1)");
+  for (const [id, owner, name, created] of [[firstStore, "owner", "First", 1], [secondStore, "owner", "Second", 2], [foreignStore, "other", "Private Foreign Store", 0]] satisfies [string, string, string, number][]) {
+    sqlite.query("INSERT INTO merchant(id,owner_user_id,name,website_url,site_origin,currency,created_at,updated_at,status,verified_at,live_revision) VALUES(?,?,?,'https://merchant.example/','https://merchant.example','TRY',?,1,'live',1,1)").run(id, owner, name, created);
+    sqlite.query("INSERT INTO merchant_membership VALUES(?,?,'owner',1)").run(id, owner);
+    sqlite.query("INSERT INTO catalog_state(merchant_id,channel,store_name,currency) VALUES(?,'draft',?,'TRY'),(?,'live',?,'TRY')").run(id, name, id, name);
+  }
+  sqlite.query("INSERT INTO catalog_product(merchant_id,channel,id,name,price_minor,status,created_at,updated_at) VALUES(?,'draft','draft-product','Product',1200,'active',1,1),(?,'live','live-product','Product',1200,'active',1,1),(?,'draft','foreign-product','Foreign',9999,'active',1,1)").run(secondStore, secondStore, foreignStore);
+  sqlite.query("INSERT INTO catalog_binding(merchant_id,channel,id,product_id,pathname,selector) VALUES(?,'draft','binding','draft-product','/','#buy')").run(secondStore);
+  sqlite.query("INSERT INTO commerce_order(id,public_id,merchant_id,idempotency_key,fingerprint,access_key_version,store_name,merchant_email,customer_name,customer_email,customer_phone,customer_address,consent_at,amount_minor,currency,is_test,publication_revision,site_revision,payment_status,active_attempt_id,paid_event_id,created_at,expires_at,paid_at) VALUES('paid-order','public-order',?,'unique-checkout-key','fingerprint','1','Second','owner@example.com','Ada Buyer','buyer@example.com','+905551234567','Test Street 1',1,1200,'TRY',0,1,1,'paid','attempt','paid-event',2,9999999999999,3)").run(secondStore);
+  const envelope = await encryptCredentials(env.PAYMENT_CREDENTIALS_ENCRYPTION_KEY, secondStore, "1", { merchantId: "123456", merchantKey: "private-provider-key", merchantSalt: "private-provider-salt" });
+  sqlite.query("INSERT INTO payment_credential_version VALUES('credential',?,?,?,?,?,?,?,1)").run(secondStore, envelope.keyVersion, envelope.iv, envelope.ciphertext, "••3456", "••key", "••salt");
+  sqlite.query("INSERT INTO payment_setting VALUES(?,'credential','test',1,1)").run(secondStore);
+  const issued = await createAuth(env.DB, env.AUTH_ORIGIN, env.BETTER_AUTH_SECRET).api.issueAccountSession({ body: { userId: "owner" }, headers: new Headers(), asResponse: true });
+  const cookie = issued.headers.getSetCookie().map(value => value.split(";")[0]).join("; ");
+  queries.length = 0;
+  hooks.batches = 0;
+  async function workspace(query = "", headers: HeadersInit = { Cookie: cookie }) {
+    const response = await handleWorkspaceRequest(new Request(`${env.AUTH_ORIGIN}/api/workspace${query}`, { headers }), env);
+    if (!response) throw new Error("Workspace route missing");
+    return response;
+  }
+  return { sqlite, env, cookie, workspace, queries, hooks, envelope };
+}
+
+async function authenticated(response: Response) {
+  expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  const body: WorkspaceResponse = await response.json();
+  if (body.kind !== "authenticated") throw new Error("Authenticated workspace missing");
+  return body;
+}
+
+describe("fresh authenticated workspace bootstrap", () => {
+  test("returns anonymous without database data reads and rejects foreign origin, metadata and invalid queries", async () => {
+    const f = await fixture();
+    try {
+      const anonymous = await f.workspace("", {});
+      expect(await anonymous.json()).toEqual({ kind: "anonymous" });
+      expect(anonymous.headers.get("cache-control")).toBe("no-store");
+      expect(f.hooks.batches).toBe(0);
+      expect((await f.workspace("", { Cookie: f.cookie, Origin: "https://foreign.example" })).status).toBe(403);
+      expect((await f.workspace("", { Cookie: f.cookie, "Sec-Fetch-Site": "cross-site" })).status).toBe(403);
+      expect((await handleWorkspaceRequest(new Request("https://foreign.example/api/workspace"), f.env))?.status).toBe(404);
+      expect((await handleWorkspaceRequest(new Request(`${f.env.AUTH_ORIGIN}/api/workspace`, { method: "POST", headers: { Origin: f.env.AUTH_ORIGIN } }), f.env))?.status).toBe(405);
+      for (const query of ["?unknown=1", "?merchant=", "?merchant=invalid", `?merchant=${firstStore}&merchant=${secondStore}`]) expect((await f.workspace(query)).status).toBe(400);
+    } finally { f.sqlite.close(); }
+  });
+
+  test("uses one batch after fresh auth and returns the full selected store snapshot without secrets", async () => {
+    const f = await fixture();
+    try {
+      const response = await f.workspace(`?merchant=${secondStore}`);
+      const text = await response.clone().text();
+      const body = await authenticated(response);
+      expect(f.hooks.batches).toBe(1);
+      expect(f.queries.filter(sql => /from "session"/i.test(sql))).toHaveLength(1);
+      expect(body.session).toMatchObject({ user: { id: "owner", name: "Store Owner", email: "owner@example.com", image: null } });
+      expect(body.account.user).toEqual({ id: "owner", name: "Store Owner", email: "owner@example.com", emailVerified: true, requiresEmailAttachment: false });
+      expect(body.stores.merchants.map(store => store.id)).toEqual([firstStore, secondStore]);
+      expect(body.initial).toMatchObject({ merchantId: secondStore, overview: { revenue: [{ currency: "TRY", amountMinor: 1200 }], paidOrders: 1, unfulfilledOrders: 1, products: 1, liveProducts: 1, bindings: 1, recentOrders: [{ id: "paid-order", customerName: "Ada Buyer" }] }, payments: { configured: true, merchantId: "••3456", merchantKey: "••key", merchantSalt: "••salt", readiness: true, readinessReasons: [] } });
+      expect(body.initial?.overview.checklist.every(item => item.complete)).toBe(true);
+      const token = f.sqlite.query<{ token: string }, []>("SELECT token FROM session").get()?.token;
+      for (const secret of [f.envelope.ciphertext, f.envelope.iv, "private-provider-key", "private-provider-salt", f.env.BETTER_AUTH_SECRET, "Private Foreign Store", foreignStore, token]) {
+        if (secret) expect(text).not.toContain(secret);
+      }
+      expect(body.session.session).not.toHaveProperty("token");
+      const context = { waitUntil() {} };
+      const headers = { Cookie: f.cookie };
+      const merchantResponse = await handleMerchantRequest(new Request(`${f.env.AUTH_ORIGIN}/api/merchants`, { headers }), f.env, context);
+      expect(await merchantResponse?.json()).toEqual(body.stores);
+      const overviewResponse = await handleCommerceRequest(new Request(`${f.env.AUTH_ORIGIN}/api/merchants/${secondStore}/overview`, { headers }), f.env, context);
+      expect(await overviewResponse?.json()).toEqual(body.initial?.overview);
+      const paymentResponse = await handleCommerceRequest(new Request(`${f.env.AUTH_ORIGIN}/api/merchants/${secondStore}/payments`, { headers }), f.env, context);
+      expect(await paymentResponse?.json()).toEqual(body.initial?.payments);
+      const accountResponse = await handleAccountRequest(new Request(`${f.env.AUTH_ORIGIN}/api/account`, { headers }), { ...f.env, APP_ENV: "local" }, context);
+      expect(await accountResponse?.json()).toEqual(body.account);
+    } finally { f.sqlite.close(); }
+  });
+
+  test("falls back to the first owned store without disclosing foreign or unknown selection", async () => {
+    const f = await fixture();
+    try {
+      const baseline = await authenticated(await f.workspace());
+      expect(baseline.initial?.merchantId).toBe(firstStore);
+      for (const selected of [foreignStore, missingStore]) expect(await authenticated(await f.workspace(`?merchant=${selected}`))).toEqual(baseline);
+      f.sqlite.exec("DELETE FROM merchant_membership WHERE user_id='owner'");
+      const removed = await authenticated(await f.workspace(`?merchant=${secondStore}`));
+      expect(removed.stores.merchants).toEqual([]);
+      expect(removed.initial).toBeNull();
+    } finally { f.sqlite.close(); }
+  });
+
+  test("requires fresh enrollment and onboarding before returning initial commerce data", async () => {
+    const f = await fixture();
+    try {
+      f.sqlite.exec("UPDATE user SET onboarding_completed_at=NULL WHERE id='owner'");
+      const onboarding = await authenticated(await f.workspace());
+      expect(onboarding.stores.merchants).toHaveLength(2);
+      expect(onboarding.stores.onboardingCompletedAt).toBeNull();
+      expect(onboarding.initial).toBeNull();
+      for (const update of ["email_verified=0", "email_verified=1,email='legacy@accounts.invalid'"]) {
+        f.sqlite.exec(`UPDATE user SET onboarding_completed_at=1,${update} WHERE id='owner'`);
+        const attachment = await authenticated(await f.workspace());
+        expect(attachment.account.user.requiresEmailAttachment).toBe(true);
+        expect(attachment.stores).toEqual({ merchants: [], onboardingCompletedAt: null });
+        expect(attachment.initial).toBeNull();
+      }
+    } finally { f.sqlite.close(); }
+  });
+
+  test("rejects revoked and expired sessions even with an existing signed cookie", async () => {
+    for (const revoke of ["DELETE FROM session", "UPDATE session SET expires_at=0"]) {
+      const f = await fixture();
+      try {
+        f.sqlite.exec(revoke);
+        expect(await (await f.workspace()).json()).toEqual({ kind: "anonymous" });
+        expect(f.hooks.batches).toBe(0);
+      } finally { f.sqlite.close(); }
+    }
+  });
+
+  test("rechecks session and membership inside the snapshot after fresh session lookup", async () => {
+    const f = await fixture();
+    try {
+      f.hooks.beforeBatch = () => { f.sqlite.query("DELETE FROM merchant_membership WHERE merchant_id=?").run(secondStore); };
+      const membershipRevoked = await authenticated(await f.workspace(`?merchant=${secondStore}`));
+      expect(membershipRevoked.stores.merchants.map(store => store.id)).toEqual([firstStore]);
+      expect(membershipRevoked.initial?.merchantId).toBe(firstStore);
+      expect(membershipRevoked.initial?.overview.recentOrders).toEqual([]);
+      f.hooks.beforeBatch = () => { f.sqlite.exec("DELETE FROM session"); };
+      expect(await (await f.workspace()).json()).toEqual({ kind: "anonymous" });
+    } finally { f.sqlite.close(); }
+  });
+});

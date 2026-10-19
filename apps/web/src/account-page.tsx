@@ -1,23 +1,32 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
+import type { WorkspaceAccount as Account } from "@sepetkit/contracts/workspace";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Field, FieldLabel } from "./components/ui/field";
-import { api, ErrorNotice, Loading, errorText, useDirty, useRemote } from "./ui/application";
+import { useDirty } from "./ui/application";
+import { ErrorNotice, Loading } from "./ui/loading";
+import { api, errorText, useRemote } from "./ui/remote";
 
-export type Account = { user: { id: string; name: string; email: string; emailVerified: boolean; requiresEmailAttachment: boolean } };
 type EmailStep = 'current' | 'request' | 'verify';
-export function AccountPage({ refreshSession }: { refreshSession: () => unknown }) {
+export function AccountPage({ refreshSession }: { refreshSession: () => Promise<void> }) {
   const [reload, setReload] = useState(0); const account = useRemote<Account>('/api/account', reload); const [name, setName] = useState(''); const [email, setEmail] = useState(''); const [currentOtp, setCurrentOtp] = useState(''); const [otp, setOtp] = useState(''); const [password, setPassword] = useState(''); const [username, setUsername] = useState(''); const [proof, setProof] = useState(''); const [step, setStep] = useState<EmailStep>('current'); const [pending, setPending] = useState(false); const [error, setError] = useState(''); const [notice, setNotice] = useState(''); const [retryAt, setRetryAt] = useState(0); const [now, setNow] = useState(Date.now());
   const [currentRetryAt, setCurrentRetryAt] = useState(0);
-  useEffect(() => { if (account.kind === 'ready') { setName(account.data.user.name); setStep(account.data.user.requiresEmailAttachment ? 'request' : 'current'); } }, [account]);
+  const loadedUser = useRef<Account["user"] | null>(null);
+  useEffect(() => {
+    if (account.kind !== 'ready') return;
+    const previous = loadedUser.current;
+    setName(current => !previous || current === previous.name ? account.data.user.name : current);
+    if (!previous || previous.id !== account.data.user.id || previous.requiresEmailAttachment !== account.data.user.requiresEmailAttachment) setStep(account.data.user.requiresEmailAttachment ? 'request' : 'current');
+    loadedUser.current = account.data.user;
+  }, [account]);
   useEffect(() => {
     if (Math.max(retryAt, currentRetryAt) <= now) return;
     const timer = window.setTimeout(() => setNow(Date.now()), 1000);
     return () => window.clearTimeout(timer);
   }, [retryAt, currentRetryAt, now]);
   useDirty(account.kind === 'ready' && (name !== account.data.user.name || Boolean(email || currentOtp || otp || password)), pending);
-  async function saveName(event: FormEvent) { event.preventDefault(); if (pending) return; setPending(true); setError(''); try { await api<Account>('/api/account', { method: 'PATCH', body: JSON.stringify({ name: name.trim() }) }); setNotice('Profil güncellendi.'); setReload(value => value + 1); refreshSession(); } catch (error) { setError(errorText(error)); } finally { setPending(false); } }
+  async function saveName(event: FormEvent) { event.preventDefault(); if (pending) return; setPending(true); setError(''); try { const saved = await api<Account>('/api/account', { method: 'PATCH', body: JSON.stringify({ name: name.trim() }) }); setName(saved.user.name); setNotice('Profil güncellendi.'); await refreshSession(); } catch (error) { setError(errorText(error)); } finally { setPending(false); } }
   async function currentCode() {
     if (pending || currentRetryAt > Date.now()) return;
     setPending(true);
@@ -45,7 +54,7 @@ export function AccountPage({ refreshSession }: { refreshSession: () => unknown 
   }
   async function verify(event: FormEvent) {
     event.preventDefault(); if (pending || account.kind !== 'ready') return; setPending(true); setError('');
-    try { await api(account.data.user.requiresEmailAttachment ? '/api/account/legacy/verify' : '/api/account/email/verify', { method: 'POST', body: JSON.stringify(account.data.user.requiresEmailAttachment ? { proof, otp } : { newEmail: email, otp }) }); setEmail(''); setOtp(''); setCurrentOtp(''); setProof(''); setNotice('E-posta doğrulandı. Diğer oturumlar kapatıldı.'); setReload(value => value + 1); refreshSession(); }
+    try { await api(account.data.user.requiresEmailAttachment ? '/api/account/legacy/verify' : '/api/account/email/verify', { method: 'POST', body: JSON.stringify(account.data.user.requiresEmailAttachment ? { proof, otp } : { newEmail: email, otp }) }); setEmail(''); setOtp(''); setCurrentOtp(''); setProof(''); setStep('current'); setNotice('E-posta doğrulandı. Diğer oturumlar kapatıldı.'); await refreshSession(); }
     catch (error) { setError(errorText(error)); } finally { setPending(false); }
   }
   return (

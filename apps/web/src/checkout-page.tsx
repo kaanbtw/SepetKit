@@ -3,11 +3,14 @@ import { Checkbox, Label } from "@heroui/react";
 import type { FormEvent } from "react";
 import type { BuyerOrderStatus, CheckoutContext, CheckoutCustomer, CheckoutRequest, CheckoutResponse } from "@sepetkit/contracts/commerce";
 import { Button } from "./components/ui/button";
-import { api, CheckoutCustomerFields, checkoutCustomerErrors, ErrorNotice, errorText, isCheckoutValidationRejection, money } from "./ui/application";
+import { CheckoutCustomerFields, checkoutCustomerErrors, isCheckoutValidationRejection, money } from "./ui/application";
+import { ErrorNotice } from "./ui/loading";
+import { api, errorText } from "./ui/remote";
 import type { CustomerErrors } from "./ui/application";
 import { parseCheckoutHandoff, trustedPaymentUrl, verifiedPaidMessage } from "./ui/checkout-handoff";
 import type { CheckoutHandoff, BuyerCapability } from "./ui/checkout-handoff";
-import { developmentPaymentFrame, localDevelopment } from "./development";
+import { developmentPaymentFrame, useDevelopmentReady, useLocalDevelopment } from "./development";
+import brandLogo from "./assets/brand-logo.webp";
 
 type Entry = { kind: "cart"; handoff: CheckoutHandoff } | { kind: "result"; capability: BuyerCapability } | { kind: "test"; checkout: CheckoutResponse } | { kind: "invalid"; message: string };
 type LocalFrame = { paymentUrl: string; kind: "loading" } | { paymentUrl: string; kind: "ready"; frameUrl: string } | { paymentUrl: string; kind: "error"; message: string };
@@ -22,7 +25,8 @@ function entry(): Entry {
   } catch { return { kind: 'invalid', message: 'Sepet bağlantısı eksik veya geçersiz. Mağazanızdaki sepetten yeniden açın; sepetiniz korunur.' }; }
 }
 export function CheckoutPage({ testCheckout }: { testCheckout?: CheckoutResponse }) {
-  const development = localDevelopment();
+  const development = useLocalDevelopment();
+  const developmentReady = useDevelopmentReady();
   const [initial] = useState<Entry>(() => testCheckout ? { kind: 'test', checkout: testCheckout } : entry());
   const [checkout, setCheckout] = useState<CheckoutResponse | null>(testCheckout ?? null);
   const [status, setStatus] = useState<BuyerOrderStatus | null>(testCheckout ?? null);
@@ -35,6 +39,11 @@ export function CheckoutPage({ testCheckout }: { testCheckout?: CheckoutResponse
   const [context, setContext] = useState<CheckoutContext | null>(null);
   const [contextError, setContextError] = useState("");
   const [contextRevision, setContextRevision] = useState(0);
+  useEffect(() => {
+    if (!development || frozen.current || pending || Object.values(customer).some(value => value !== '')) return;
+    setCustomer({ name: 'Demo Alıcı', email: 'demo.buyer@example.test', phone: '+90 555 000 00 00', address: 'Demo Sokak 1, Kurgusal Mahalle, İstanbul' });
+    setConsent(true);
+  }, [development]);
   useEffect(() => {
     if (initial.kind !== "cart") return;
     const controller = new AbortController();
@@ -59,7 +68,7 @@ export function CheckoutPage({ testCheckout }: { testCheckout?: CheckoutResponse
       .catch(cause => { if (!controller.signal.aborted) setLocalFrame({ paymentUrl: source, kind: 'error', message: errorText(cause) }); });
     return () => controller.abort();
   }, [development, paymentUrl]);
-  const frameUrl = development ? localFrame?.paymentUrl === paymentUrl && localFrame.kind === 'ready' ? localFrame.frameUrl : null : paymentUrl;
+  const frameUrl = !developmentReady ? null : development ? localFrame?.paymentUrl === paymentUrl && localFrame.kind === 'ready' ? localFrame.frameUrl : null : paymentUrl;
   useEffect(() => {
     setFrameHelpUrl(null);
     if (!frameUrl) return;
@@ -121,7 +130,7 @@ export function CheckoutPage({ testCheckout }: { testCheckout?: CheckoutResponse
     try { const next = await api<CheckoutResponse>(`/api/public/orders/${encodeURIComponent(capability.orderPublicId)}/retry`, { method: 'POST', headers: { Authorization: `Bearer ${capability.orderAccessToken}` }, body: JSON.stringify({ idempotencyKey: nonce }) }); setCheckout(next); setStatus(next); setRetryNonce(null); setPollRevision(value => value + 1); }
     catch (error) { setError(errorText(error)); } finally { setPending(false); }
   }
-  return <main className="checkout-shell"><section className="merchant-panel checkout-card"><header className="merchant-section-heading"><a className="merchant-brand" href="/" aria-label="SepetKit ana sayfa"><img className="merchant-logo" src="/logo.png" alt="" width={2172} height={724} /></a><h1>{development ? 'Yerel demo ödemesi' : 'Güvenli ödeme'}</h1><p>{development ? 'Yalnızca yerel ödeme simülatörü kullanılır. Gerçek kart bilgisi girmeyin; ödeme sonucu normal sunucu bildirimiyle doğrulanır.' : 'Kart bilgileriniz yalnızca PayTR’nin güvenli ödeme ekranında girilir.'}</p></header>
+  return <main className="checkout-shell"><section className="merchant-panel checkout-card"><header className="merchant-section-heading"><a className="merchant-brand" href="/" aria-label="SepetKit ana sayfa"><img className="merchant-logo" src={brandLogo} alt="" width={600} height={200} /></a><h1>{development ? 'Yerel demo ödemesi' : 'Güvenli ödeme'}</h1><p>{development ? 'Yalnızca yerel ödeme simülatörü kullanılır. Gerçek kart bilgisi girmeyin; ödeme sonucu normal sunucu bildirimiyle doğrulanır.' : 'Kart bilgileriniz yalnızca PayTR’nin güvenli ödeme ekranında girilir.'}</p></header>
     {initial.kind === 'invalid' ? <ErrorNotice message={initial.message} /> : !capability && initial.kind === 'cart' ? <form noValidate onSubmit={submit} className="merchant-form">
       {!context && !contextError && <p role="status">Mağaza bilgileri doğrulanıyor…</p>}
       <ErrorNotice message={contextError} />{contextError && <Button variant="outline" onClick={() => setContextRevision(value => value + 1)}>Mağaza bilgilerini yeniden yükle</Button>}

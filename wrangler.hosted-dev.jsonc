@@ -21,6 +21,9 @@
       "name": "sepet-dev",
       "workers_dev": true,
       "preview_urls": false,
+      "placement": {
+        "region": "aws:us-east-1"
+      },
       "triggers": {
         "crons": [
           "*/5 * * * *"
@@ -29,7 +32,19 @@
       "assets": {
         "directory": "./dist-dev",
         "binding": "ASSETS",
-        "run_worker_first": true,
+        "run_worker_first": [
+          "/api/*",
+          "/dev",
+          "/dev/*",
+          "/",
+          "/login",
+          "/register",
+          "/checkout",
+          "/checkout/*",
+          "/embed.js",
+          "/cart-appearance.js",
+          "/cart-view.js"
+        ],
         "not_found_handling": "single-page-application"
       },
       "d1_databases": [

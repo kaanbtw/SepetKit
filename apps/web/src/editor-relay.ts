@@ -19,7 +19,7 @@ export type RelayState =
   | { kind: "publication-requested"; revision: number; document: StoreDocument };
 
 export type EditorRelay = {
-  open(input: { merchant: MerchantView }): void;
+  open(input: { merchant: MerchantView; child?: Window }): void;
   stop(): void;
   confirmPublication(): void;
   cancelPublication(): void;
@@ -552,23 +552,24 @@ export function createEditorRelay({ onState, onPublished, onDraft }: {
     }
   }
 
-  function open({ merchant }: { merchant: MerchantView }): void {
+  function open({ merchant, child: reserved }: { merchant: MerchantView; child?: Window }): void {
     stop();
     if (window.top !== window) {
       onState({ kind: "error", reason: "framed_dashboard" });
       return;
     }
-    let child: Window | null = null;
+    let child: Window | null = reserved ?? null;
     try {
       const website = new URL(merchant.websiteUrl);
       if ((website.protocol !== "https:" && website.protocol !== "http:") || website.username || website.password) {
         throw new Error("invalid_input");
       }
-      child = window.open("about:blank", "_blank");
+      child ??= window.open("about:blank", "_blank");
       if (!child) {
         onState({ kind: "error", reason: "popup_blocked" });
         return;
       }
+      if (child.closed) { onState({ kind: "error", reason: "popup_closed" }); return; }
       child.document.title = "SepetKit editörü açılıyor";
       const referrer = child.document.createElement("meta");
       referrer.name = "referrer";

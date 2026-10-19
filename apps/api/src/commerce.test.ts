@@ -14,7 +14,11 @@ const credentials = { merchantId: "123456", merchantKey: "test-private-key", mer
 const customer = { name: "Ada Lovelace", email: "ada@example.com", phone: "+905551234567", address: "Test Street 12, Istanbul" };
 function d1(sqlite: Database): D1Database {
   const prepare = (sql: string, values: unknown[] = []) => {
-    const execute = () => { const result = sqlite.query(sql).run(...values as (string | number | null)[]); return { success: true, results: [], meta: { changes: result.changes } }; };
+    const execute = () => {
+      const results = sqlite.query(sql).all(...values as (string | number | null)[]);
+      const changes = sqlite.query<{ changes: number }, []>("SELECT changes() AS changes").get()?.changes ?? 0;
+      return { success: true, results, meta: { changes } };
+    };
     return {
       bind: (...args: unknown[]) => prepare(sql, args),
       first: async () => sqlite.query(sql).get(...values as (string | number | null)[]),
@@ -66,6 +70,62 @@ async function fixture(provider?: PaymentProvider) {
   };
   return { sqlite, env, handlers, input, checkout, callback, ownerRequest, deliveries, initiations: () => initiations };
 }
+
+describe("merchant dashboard overview", () => {
+  test("keeps live revenue, test orders, catalog counts and payment readiness tenant scoped", async () => {
+    const f = await fixture();
+    try {
+      f.sqlite.exec("CREATE TABLE catalog_binding(merchant_id TEXT,channel TEXT); INSERT INTO catalog_product VALUES('store-a','draft','draft-active','Active',100,'','active'),('store-a','draft','draft-inactive','Inactive',100,'','inactive'),('store-a','draft','draft-archived','Archived',100,'','archived'),('store-b','draft','other-product','Other',100,'','active'); INSERT INTO catalog_binding VALUES('store-a','draft'),('store-a','live'),('store-b','draft')");
+      f.env.APP_ENV = "production";
+      f.env.ALLOW_LIVE_PAYMENTS = "1";
+      f.sqlite.exec("UPDATE payment_setting SET mode='live'");
+      expect((await f.checkout()).status).toBe(200);
+      expect((await f.callback("success"))?.status).toBe(200);
+      f.sqlite.exec("UPDATE payment_setting SET mode='test'");
+      expect((await f.checkout({ ...f.input, idempotencyKey: "overview-test-paid-0001" })).status).toBe(200);
+      const paidAttempt = f.sqlite.query<{ merchant_oid: string }, []>("SELECT pa.merchant_oid FROM payment_attempt pa JOIN commerce_order o ON o.id=pa.order_id WHERE o.idempotency_key='overview-test-paid-0001'").get();
+      if (!paidAttempt) throw new Error("Paid test order missing");
+      expect((await f.callback("success", "24690", credentials.merchantKey, paidAttempt.merchant_oid))?.status).toBe(200);
+      expect((await f.checkout({ ...f.input, idempotencyKey: "overview-test-failed-0001" })).status).toBe(200);
+      const failedAttempt = f.sqlite.query<{ merchant_oid: string }, []>("SELECT pa.merchant_oid FROM payment_attempt pa JOIN commerce_order o ON o.id=pa.order_id WHERE o.idempotency_key='overview-test-failed-0001'").get();
+      if (!failedAttempt) throw new Error("Failed test order missing");
+      expect((await f.callback("failed", "0", credentials.merchantKey, failedAttempt.merchant_oid))?.status).toBe(200);
+      expect((await f.checkout({ ...f.input, idempotencyKey: "overview-test-pending-0001" })).status).toBe(200);
+      const response = await f.ownerRequest("overview", "GET");
+      expect(response?.status).toBe(200);
+      const overview = await response?.json();
+      expect(overview).toMatchObject({
+        revenue: [{ currency: "TRY", amountMinor: 24690 }],
+        paidOrders: 1, pendingOrders: 1, failedOrders: 1, unfulfilledOrders: 1,
+        products: 2, liveProducts: 1, bindings: 1,
+        checklist: [
+          { id: "site", complete: true }, { id: "products", complete: true },
+          { id: "bindings", complete: true }, { id: "publish", complete: true },
+          { id: "payment", complete: true },
+        ],
+      });
+      expect(overview.recentOrders.map((order: { paymentStatus: string; isTest: boolean }) => `${order.paymentStatus}:${order.isTest}`).sort()).toEqual([
+        "failed:true", "paid:false", "paid:true", "pending:true",
+      ]);
+      f.env.ALLOW_LIVE_PAYMENTS = "0";
+      f.sqlite.exec("UPDATE payment_setting SET mode='live'");
+      const restricted = await f.ownerRequest("overview", "GET");
+      expect((await restricted?.json()).checklist.at(-1)).toMatchObject({ id: "payment", complete: false });
+      const unconfigured = await f.ownerRequest("overview", "GET", undefined, "store-b");
+      expect(await unconfigured?.json()).toMatchObject({
+        revenue: [], paidOrders: 0, pendingOrders: 0, failedOrders: 0, unfulfilledOrders: 0,
+        products: 1, liveProducts: 0, bindings: 1, recentOrders: [],
+        checklist: [
+          { id: "site", complete: true }, { id: "products", complete: true },
+          { id: "bindings", complete: true }, { id: "publish", complete: true },
+          { id: "payment", complete: false },
+        ],
+      });
+      f.sqlite.exec("DELETE FROM merchant_membership WHERE merchant_id='store-a'");
+      expect((await f.ownerRequest("overview", "GET"))?.status).toBe(404);
+    } finally { f.sqlite.close(); }
+  });
+});
 
 describe("immutable guest checkout", () => {
   test("rejects client price tampering before provider admission", async () => { const f = await fixture(); const response = await f.checkout({ ...f.input, items: [{ productId: "product-a", quantity: 2, price: 1 }] }); expect(response.status).toBe(400); expect(f.initiations()).toBe(0); });

@@ -2,58 +2,12 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Label, ListBox, Modal, Select, TextArea } from "@heroui/react";
 import type { ChangeEvent, PropsWithChildren } from "react";
 import { Button } from "../components/ui/button";
-import { Skeleton } from "../components/ui/skeleton";
+import { ApiError } from "./remote";
 import { Input } from "../components/ui/input";
 import { Field, FieldLabel } from "../components/ui/field";
 import type { CheckoutCustomer } from "@sepetkit/contracts/commerce";
 import { localDevelopment } from "../development";
 
-export class ApiError extends Error { constructor(public status: number, message: string, public code?: string) { super(message); } }
-export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(path, { ...options, credentials: "same-origin", cache: "no-store", headers: { ...(options.body ? { "Content-Type": "application/json" } : {}), ...options.headers } });
-  if (!response.ok) {
-    let code: string | undefined;
-    try {
-      const body: unknown = await response.json();
-      if (body && typeof body === "object" && "error" in body && typeof body.error === "string" && /^[a-z_]{1,80}$/.test(body.error)) code = body.error;
-    } catch {}
-    throw new ApiError(response.status, code === "live_payments_disabled" ? "Bu geliştirme ortamında yalnızca test ödemesi yapılabilir. Mağazanın ödeme modunu Test olarak kaydedin." : response.status === 409 ? "Bilgiler başka bir oturumda değişti. Girdileriniz korundu; güncel bilgileri yükleyin." : response.status === 401 ? "Oturumunuz sona erdi. Yeniden giriş yapın." : response.status === 403 ? "Bu mağazada işlem yapma yetkiniz yok." : response.status === 400 ? "Girdiğiniz bilgileri kontrol edin." : "İşlem tamamlanamadı. Bağlantınızı kontrol edip tekrar deneyin.", code);
-  }
-  return response.json();
-}
-export function storePath(id: string, suffix = ""): string { return `/api/merchants/${encodeURIComponent(id)}${suffix}`; }
-export function errorText(error: unknown): string { return error instanceof Error ? error.message : "İşlem tamamlanamadı."; }
-export type Remote<T> = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; data: T; requestRevision: number };
-export function useRemote<T>(path: string | null, revision = 0) {
-  const [state, setState] = useState<Remote<T>>({ kind: "loading" });
-  const previousPath = useRef<string | null | undefined>(undefined);
-  useEffect(() => {
-    const controller = new AbortController();
-    if (previousPath.current !== path) {
-      setState({ kind: "loading" });
-    }
-    previousPath.current = path;
-    if (path !== null) {
-      void api<T>(path, { signal: controller.signal })
-        .then(data => {
-          if (!controller.signal.aborted) {
-            setState({ kind: "ready", data, requestRevision: revision });
-          }
-        })
-        .catch(error => {
-          if (!controller.signal.aborted) {
-            setState({ kind: "error", message: errorText(error) });
-          }
-        });
-    }
-    return () => controller.abort();
-  }, [path, revision]);
-  return previousPath.current === path
-    ? state
-    : { kind: "loading" } satisfies Remote<T>;
-}
-export function Loading() { return <div role="status" className="ui-loading"><Skeleton className="h-8 w-48" /><Skeleton className="h-40 w-full" /><span className="sr-only">Yükleniyor…</span></div>; }
-export function ErrorNotice({ message }: { message: string }) { return message ? <p role="alert" className="merchant-error">{message}</p> : null; }
 export type CustomerErrors = Partial<Record<keyof CheckoutCustomer, string>>;
 const customerFields = [
   { key: "name", label: "Ad soyad", minLength: 2, maxLength: 60, autoComplete: "name", type: "text", message: "Ad soyad 2–60 karakter olmalı; kontrol karakteri içermemeli." },

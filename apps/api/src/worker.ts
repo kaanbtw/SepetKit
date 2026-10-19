@@ -6,6 +6,7 @@ import { handleMerchantRequest } from "./merchants";
 import { handleCommerceRequest, runCommerceMaintenance, type CommerceHandlers } from "./commerce";
 import type { MailEnv } from "./mailer";
 import { expireEmailDelivery, handleEmailDeliveryRequest } from "./email-delivery";
+import { handleWorkspaceRequest } from "./workspace";
 
 export interface WorkerEnv extends MailEnv {
   DB: D1Database;
@@ -57,6 +58,9 @@ async function seedTestAccount(request: Request, env: WorkerEnv): Promise<Respon
 
 async function route(request: Request, env: WorkerEnv, ctx: ExecutionContext, commerceHandlers: CommerceHandlers): Promise<Response> {
   const url = new URL(request.url);
+  if (url.pathname === "/" && !url.search && (request.method === "GET" || request.method === "HEAD") && !request.headers.has("Cookie")) {
+    return new Response(null, { status: 302, headers: { Location: "/landing/", "Cache-Control": "no-store" } });
+  }
   if (url.pathname.startsWith("/api/")) {
     if (!env.AUTH_ORIGIN || !env.BETTER_AUTH_SECRET || env.BETTER_AUTH_SECRET.length < 32 ||
       !["local", "staging", "production"].includes(env.APP_ENV) ||
@@ -66,7 +70,7 @@ async function route(request: Request, env: WorkerEnv, ctx: ExecutionContext, co
         !/^https:\/\/[^/]+$/.test(env.AUTH_ORIGIN)))) {
       return Response.json({ code: "configuration_error", message: "Hizmet yapılandırması tamamlanmadı." }, { status: 503 });
     }
-    const privatePath = /^\/api\/(?:account|merchants|auth)(?:\/|$)/.test(url.pathname);
+    const privatePath = /^\/api\/(?:account|merchants|auth|workspace)(?:\/|$)/.test(url.pathname);
     if (privatePath && url.origin !== env.AUTH_ORIGIN) {
       return Response.json({ code: "forbidden", message: "Bu işlem için erişim izniniz yok." }, { status: 403 });
     }
@@ -81,6 +85,8 @@ async function route(request: Request, env: WorkerEnv, ctx: ExecutionContext, co
       return createAuth(env.DB, env.AUTH_ORIGIN, env.BETTER_AUTH_SECRET, { email: env, executionContext: ctx }).handler(request);
     }
     if (url.pathname === "/api/dev/seed" && request.method === "POST") return seedTestAccount(request, env);
+    const workspace = await handleWorkspaceRequest(request, env);
+    if (workspace) return workspace;
     const emailDelivery = await handleEmailDeliveryRequest(request, env);
     if (emailDelivery) return emailDelivery;
     const account = await handleAccountRequest(request, env, ctx);
@@ -99,6 +105,7 @@ async function route(request: Request, env: WorkerEnv, ctx: ExecutionContext, co
     headers.set("Access-Control-Allow-Origin", "*");
   }
   if (headers.get("Content-Type")?.includes("text/html")) {
+    headers.set("Cache-Control", "no-cache");
     headers.set("Content-Security-Policy", "default-src 'self'; script-src 'self' https://www.paytr.com; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; connect-src 'self'; frame-src https: http:; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'");
     headers.set("X-Frame-Options", "DENY");
   }

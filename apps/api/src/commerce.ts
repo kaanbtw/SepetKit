@@ -1,6 +1,6 @@
-import type { D1Database, ExecutionContext, RateLimit } from "@cloudflare/workers-types";
+import type { D1Database, D1Result, ExecutionContext, RateLimit } from "@cloudflare/workers-types";
 import { createAuth } from "./auth";
-import { inputJson, json, ownerGuard, record, sqlNow, type Authority } from "./contracts";
+import { inputJson, json, ownerGuard, ownedMerchantQuery, record, sqlNow, type Authority, type OwnedMerchantQuery } from "./contracts";
 import type { BuyerOrderStatus, CheckoutContext, CheckoutCustomer, CheckoutRequest, CheckoutResponse, CommerceCurrency, FulfillmentStatus, OrderDetail, OrderItem, OrderNotification, OrderSummary, OverviewResponse, PaymentReadinessReason, PaymentSettingsResponse, PaymentStatus } from "@sepetkit/contracts/commerce";
 import { decryptCredentials, encryptCredentials, verifyPaytrCallback, type CredentialEnvelope } from "./paytr";
 import { paytrPaymentProvider, type PaymentProvider } from "./payment-provider";
@@ -23,12 +23,15 @@ export interface CommerceHandlers {
 }
 type Dependencies = Readonly<{ provider: PaymentProvider; sendEmail: typeof sendEmail }>;
 type Store = { id: string; ownerUserId: string; siteOrigin: string; siteRevision: number; liveSiteRevision: number; liveRevision: number; verifiedAt: number | null; status: string; storeName: string; currency: CommerceCurrency; privacyUrl: string | null; termsUrl: string | null; refundPolicyUrl: string | null; merchantEmail: string; emailVerified: number; credentialVersionId: string | null; mode: "test" | "live"; checkoutEnabled: number };
+type PaymentStore = Store & { savedCredentialId: string | null; maskedMerchantId: string | null; maskedMerchantKey: string | null; maskedMerchantSalt: string | null };
 type OrderRow = { id: string; publicId: string; merchantId: string; idempotencyKey: string; fingerprint: string; accessKeyVersion: string; storeName: string; merchantEmail: string; customerName: string; customerEmail: string; customerPhone: string; customerAddress: string; consentAt: number; amountMinor: number; currency: CommerceCurrency; isTest: number; publicationRevision: number; siteRevision: number; paymentStatus: PaymentStatus; fulfillmentStatus: FulfillmentStatus; activeAttemptId: string; createdAt: number; expiresAt: number; paidAt: number | null; fulfilledAt: number | null };
 type Attempt = { id: string; orderId: string; merchantId: string; credentialVersionId: string; merchantOid: string; attemptNumber: number; status: string; providerToken: string | null; terminalEventId: string | null };
 type CredentialRow = CredentialEnvelope & { merchantId: string; maskedMerchantId: string; maskedMerchantKey: string; maskedMerchantSalt: string };
 class CommerceError extends Error { constructor(readonly status: number, readonly code: string) { super(code); } }
 const storeColumns = "merchant.id,merchant.owner_user_id AS ownerUserId,merchant.site_origin AS siteOrigin,merchant.site_revision AS siteRevision,merchant.live_site_revision AS liveSiteRevision,merchant.live_revision AS liveRevision,merchant.verified_at AS verifiedAt,merchant.status,merchant.privacy_url AS privacyUrl,merchant.terms_url AS termsUrl,merchant.refund_policy_url AS refundPolicyUrl,cs.store_name AS storeName,cs.currency,u.email AS merchantEmail,u.email_verified AS emailVerified,ps.credential_version_id AS credentialVersionId,COALESCE(ps.mode,'test') AS mode,COALESCE(ps.checkout_enabled,0) AS checkoutEnabled";
 const storeJoins = "JOIN catalog_state cs ON cs.merchant_id=merchant.id AND cs.channel='live' JOIN user u ON u.id=merchant.owner_user_id LEFT JOIN payment_setting ps ON ps.merchant_id=merchant.id";
+const paymentStoreColumns = `${storeColumns},pc.id AS savedCredentialId,pc.masked_merchant_id AS maskedMerchantId,pc.masked_merchant_key AS maskedMerchantKey,pc.masked_merchant_salt AS maskedMerchantSalt`;
+const paymentStoreJoins = `${storeJoins} LEFT JOIN payment_credential_version pc ON pc.id=ps.credential_version_id AND pc.merchant_id=merchant.id`;
 const orderColumns = "id,public_id AS publicId,merchant_id AS merchantId,idempotency_key AS idempotencyKey,fingerprint,access_key_version AS accessKeyVersion,store_name AS storeName,merchant_email AS merchantEmail,customer_name AS customerName,customer_email AS customerEmail,customer_phone AS customerPhone,customer_address AS customerAddress,consent_at AS consentAt,amount_minor AS amountMinor,currency,is_test AS isTest,publication_revision AS publicationRevision,site_revision AS siteRevision,payment_status AS paymentStatus,fulfillment_status AS fulfillmentStatus,active_attempt_id AS activeAttemptId,created_at AS createdAt,expires_at AS expiresAt,paid_at AS paidAt,fulfilled_at AS fulfilledAt";
 const attemptColumns = "id,order_id AS orderId,merchant_id AS merchantId,credential_version_id AS credentialVersionId,merchant_oid AS merchantOid,attempt_number AS attemptNumber,status,provider_token AS providerToken,terminal_event_id AS terminalEventId";
 const noncePattern = /^[A-Za-z0-9_-]{16,128}$/;
@@ -246,17 +249,21 @@ async function retry(request:Request,env:CommerceEnv,publicId:string,provider:Pa
 function summary(order: OrderRow): OrderSummary {
   return { id: order.id, orderPublicId: order.publicId, customerName: order.customerName, customerEmail: order.customerEmail, amountMinor: order.amountMinor, currency: order.currency, isTest: Boolean(order.isTest), paymentStatus: order.paymentStatus, fulfillmentStatus: order.fulfillmentStatus, createdAt: order.createdAt, paidAt: order.paidAt, fulfilledAt: order.fulfilledAt };
 }
-async function settings(env: CommerceEnv, merchantId: string): Promise<PaymentSettingsResponse> {
-  const store = await getStore(env, merchantId);
-  const saved = store.credentialVersionId ? await env.DB.prepare("SELECT masked_merchant_id AS merchantId,masked_merchant_key AS merchantKey,masked_merchant_salt AS merchantSalt FROM payment_credential_version WHERE id=? AND merchant_id=?").bind(store.credentialVersionId, merchantId).first<{ merchantId: string; merchantKey: string; merchantSalt: string }>() : null;
+function paymentSettings(env: CommerceReadEnv, store: PaymentStore): PaymentSettingsResponse {
   const reasons: PaymentReadinessReason[] = [];
-  if (!saved) reasons.push("payment_credentials");
+  if (!store.savedCredentialId) reasons.push("payment_credentials");
   if (!store.checkoutEnabled) reasons.push("checkout_disabled");
   if (!store.verifiedAt) reasons.push("site_unverified");
   if (!store.emailVerified) reasons.push("owner_email_unverified");
   if (store.status !== "live" || store.liveRevision < 1 || store.siteRevision !== store.liveSiteRevision) reasons.push("publication_required");
   if (store.mode === "live" && !livePaymentsAllowed(env)) reasons.push("live_payments_disabled");
-  return { configured: Boolean(saved), merchantId: saved?.merchantId ?? null, merchantKey: saved?.merchantKey ?? null, merchantSalt: saved?.merchantSalt ?? null, currency: store.currency, mode: store.mode, checkoutEnabled: Boolean(store.checkoutEnabled), livePaymentsAllowed: livePaymentsAllowed(env), readiness: reasons.length === 0, readinessReasons: reasons, callbackUrl: new URL("/api/payments/paytr/callback", env.AUTH_ORIGIN).href, credentialVersion: store.credentialVersionId };
+  return { configured: Boolean(store.savedCredentialId), merchantId: store.maskedMerchantId, merchantKey: store.maskedMerchantKey, merchantSalt: store.maskedMerchantSalt, currency: store.currency, mode: store.mode, checkoutEnabled: Boolean(store.checkoutEnabled), livePaymentsAllowed: livePaymentsAllowed(env), readiness: reasons.length === 0, readinessReasons: reasons, callbackUrl: new URL("/api/payments/paytr/callback", env.AUTH_ORIGIN).href, credentialVersion: store.credentialVersionId };
+}
+async function settings(env: CommerceEnv, auth: Authority): Promise<PaymentSettingsResponse> {
+  const selection = ownedMerchantQuery(auth);
+  const store = await env.DB.prepare(`SELECT ${paymentStoreColumns} FROM merchant ${paymentStoreJoins} WHERE merchant.id=(${selection.sql})`).bind(...selection.bindings).first<PaymentStore>();
+  if (!store) throw new CommerceError(404, "store_not_found");
+  return paymentSettings(env, store);
 }
 async function saveSettings(request: Request, env: CommerceEnv, auth: Authority): Promise<PaymentSettingsResponse> {
   const input = await inputJson(request, 8192);
@@ -278,7 +285,7 @@ async function saveSettings(request: Request, env: CommerceEnv, auth: Authority)
   statements.push(env.DB.prepare(`INSERT INTO commerce_audit(id,merchant_id,actor_user_id,action,created_at) SELECT ?,merchant.id,?,'payment_settings_changed',? FROM merchant WHERE merchant.id=? AND ${ownerGuard}`).bind(crypto.randomUUID(), auth.userId, now, auth.merchantId, auth.userId, auth.sessionId));
   const results = await env.DB.batch(statements);
   if (!results[credentialsProvided ? 1 : 0]?.meta.changes) throw new CommerceError(409, "authority_changed");
-  return settings(env, auth.merchantId);
+  return settings(env, auth);
 }
 async function listOrders(url: URL, env: CommerceEnv, merchantId: string) {
   const limit = url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : 25;
@@ -332,13 +339,37 @@ async function fulfill(env: CommerceEnv, auth: Authority, orderId: string): Prom
   }
   return detail(env, auth.merchantId, orderId);
 }
-async function overview(env: CommerceEnv, merchantId: string): Promise<OverviewResponse> {
-  const store = await getStore(env, merchantId);
-  const counts = await env.DB.prepare("SELECT COALESCE(SUM(payment_status='paid' AND is_test=0),0) AS paidOrders,COALESCE(SUM(payment_status='pending'),0) AS pendingOrders,COALESCE(SUM(payment_status='failed'),0) AS failedOrders,COALESCE(SUM(payment_status='paid' AND is_test=0 AND fulfillment_status='unfulfilled'),0) AS unfulfilledOrders FROM commerce_order WHERE merchant_id=?").bind(merchantId).first<{ paidOrders: number; pendingOrders: number; failedOrders: number; unfulfilledOrders: number }>();
-  const revenue = (await env.DB.prepare("SELECT currency,SUM(amount_minor) AS amountMinor FROM commerce_order WHERE merchant_id=? AND payment_status='paid' AND is_test=0 AND paid_event_id IS NOT NULL GROUP BY currency").bind(merchantId).all<{ currency: CommerceCurrency; amountMinor: number }>()).results;
-  const catalog = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM catalog_product WHERE merchant_id=? AND channel='draft' AND status!='archived') AS products,(SELECT COUNT(*) FROM catalog_product WHERE merchant_id=? AND channel='live' AND status='active') AS liveProducts,(SELECT COUNT(*) FROM catalog_binding WHERE merchant_id=? AND channel='draft') AS bindings").bind(merchantId, merchantId, merchantId).first<{ products: number; liveProducts: number; bindings: number }>();
-  const recent = (await env.DB.prepare(`SELECT ${orderColumns} FROM commerce_order WHERE merchant_id=? ORDER BY created_at DESC,id DESC LIMIT 5`).bind(merchantId).all<OrderRow>()).results;
-  return { revenue, paidOrders: counts?.paidOrders ?? 0, pendingOrders: counts?.pendingOrders ?? 0, failedOrders: counts?.failedOrders ?? 0, unfulfilledOrders: counts?.unfulfilledOrders ?? 0, products: catalog?.products ?? 0, liveProducts: catalog?.liveProducts ?? 0, bindings: catalog?.bindings ?? 0, recentOrders: recent.map(summary), checklist: [{ id: "site", label: "Site kurulumu doğrulandı", complete: Boolean(store.verifiedAt) }, { id: "products", label: "Satılabilir ürünler eklendi", complete: (catalog?.products ?? 0) > 0 }, { id: "bindings", label: "Mevcut satış düğmeleri eşlendi", complete: (catalog?.bindings ?? 0) > 0 }, { id: "publish", label: "Mağaza yayına alındı", complete: store.status === "live" && store.liveRevision > 0 && store.liveSiteRevision === store.siteRevision }, { id: "payment", label: "PayTR ve ödeme etkinleştirildi", complete: (await settings(env, merchantId)).readiness }] };
+export type CommerceReadEnv = Pick<CommerceEnv, "DB" | "AUTH_ORIGIN" | "ALLOW_LIVE_PAYMENTS" | "APP_ENV">;
+export type CommerceSnapshotResults = [
+  D1Result<PaymentStore>,
+  D1Result<Pick<OverviewResponse, "paidOrders" | "pendingOrders" | "failedOrders" | "unfulfilledOrders">>,
+  D1Result<OverviewResponse["revenue"][number]>,
+  D1Result<Pick<OverviewResponse, "products" | "liveProducts" | "bindings">>,
+  D1Result<OrderRow>,
+];
+export function commerceSnapshotStatements(db: D1Database, selection: OwnedMerchantQuery) {
+  const selected = `(${selection.sql})`, bindings = selection.bindings;
+  return [
+    db.prepare(`SELECT ${paymentStoreColumns} FROM merchant ${paymentStoreJoins} WHERE merchant.id=${selected}`).bind(...bindings),
+    db.prepare(`SELECT COALESCE(SUM(payment_status='paid' AND is_test=0),0) AS paidOrders,COALESCE(SUM(payment_status='pending'),0) AS pendingOrders,COALESCE(SUM(payment_status='failed'),0) AS failedOrders,COALESCE(SUM(payment_status='paid' AND is_test=0 AND fulfillment_status='unfulfilled'),0) AS unfulfilledOrders FROM commerce_order WHERE merchant_id=${selected}`).bind(...bindings),
+    db.prepare(`SELECT currency,SUM(amount_minor) AS amountMinor FROM commerce_order WHERE merchant_id=${selected} AND payment_status='paid' AND is_test=0 AND paid_event_id IS NOT NULL GROUP BY currency`).bind(...bindings),
+    db.prepare(`SELECT (SELECT COUNT(*) FROM catalog_product WHERE merchant_id=${selected} AND channel='draft' AND status!='archived') AS products,(SELECT COUNT(*) FROM catalog_product WHERE merchant_id=${selected} AND channel='live' AND status='active') AS liveProducts,(SELECT COUNT(*) FROM catalog_binding WHERE merchant_id=${selected} AND channel='draft') AS bindings`).bind(...bindings, ...bindings, ...bindings),
+    db.prepare(`SELECT ${orderColumns} FROM commerce_order WHERE merchant_id=${selected} ORDER BY created_at DESC,id DESC LIMIT 5`).bind(...bindings),
+  ];
+}
+export function commerceSnapshot(env: CommerceReadEnv, results: CommerceSnapshotResults): { merchantId: string; overview: OverviewResponse; payments: PaymentSettingsResponse } | null {
+  const [storeRows, countRows, revenueRows, catalogRows, recentRows] = results;
+  const store = storeRows.results[0];
+  if (!store) return null;
+  const counts = countRows.results[0], revenue = revenueRows.results, catalog = catalogRows.results[0], recent = recentRows.results;
+  const payments = paymentSettings(env, store);
+  return { merchantId: store.id, payments, overview: { revenue, paidOrders: counts?.paidOrders ?? 0, pendingOrders: counts?.pendingOrders ?? 0, failedOrders: counts?.failedOrders ?? 0, unfulfilledOrders: counts?.unfulfilledOrders ?? 0, products: catalog?.products ?? 0, liveProducts: catalog?.liveProducts ?? 0, bindings: catalog?.bindings ?? 0, recentOrders: recent.map(summary), checklist: [{ id: "site", label: "Site kurulumu doğrulandı", complete: Boolean(store.verifiedAt) }, { id: "products", label: "Satılabilir ürünler eklendi", complete: (catalog?.products ?? 0) > 0 }, { id: "bindings", label: "Mevcut satış düğmeleri eşlendi", complete: (catalog?.bindings ?? 0) > 0 }, { id: "publish", label: "Mağaza yayına alındı", complete: store.status === "live" && store.liveRevision > 0 && store.liveSiteRevision === store.siteRevision }, { id: "payment", label: "PayTR ve ödeme etkinleştirildi", complete: payments.readiness }] } };
+}
+async function overview(env: CommerceEnv, auth: Authority): Promise<OverviewResponse> {
+  const results = await env.DB.batch(commerceSnapshotStatements(env.DB, ownedMerchantQuery(auth))) as CommerceSnapshotResults;
+  const snapshot = commerceSnapshot(env, results);
+  if (!snapshot) throw new CommerceError(404, "store_not_found");
+  return snapshot.overview;
 }
 async function cors(request: Request, env: CommerceEnv, response: Response): Promise<Response> {
   const origin = request.headers.get("Origin");
@@ -381,7 +412,7 @@ export function createCommerceHandlers(dependencies: Dependencies): CommerceHand
         const merchantId = decodeURIComponent(privateRoute[1]), resource = privateRoute[2];
         if (request.method !== "GET" && request.headers.get("Origin") !== new URL(env.AUTH_ORIGIN).origin) throw new CommerceError(403, "invalid_origin");
         const auth = await authority(request, env, merchantId);
-        if (resource === "payments" && request.method === "GET") response = json(await settings(env, merchantId));
+        if (resource === "payments" && request.method === "GET") response = json(await settings(env, auth));
         else if (resource === "payments" && request.method === "PUT") response = json(await saveSettings(request, env, auth));
         else if (resource === "payments/test" && request.method === "POST") {
           const input = await inputJson(request, 8192), store = await getStore(env, merchantId);
@@ -389,7 +420,7 @@ export function createCommerceHandlers(dependencies: Dependencies): CommerceHand
           const admitted = await admit(request, env, checkout, true, auth);
           response = json(await checkoutDto(env, admitted.created ? await initiate(request, env, admitted.order, dependencies.provider) : admitted.order));
         } else if (resource === "orders" && request.method === "GET") response = json(await listOrders(url, env, merchantId));
-        else if (resource === "overview" && request.method === "GET") response = json(await overview(env, merchantId));
+        else if (resource === "overview" && request.method === "GET") response = json(await overview(env, auth));
         else {
           const match = /^orders\/([^/]+)(\/fulfill)?$/.exec(resource);
           if (match && !match[2] && request.method === "GET") response = json(await detail(env, merchantId, decodeURIComponent(match[1])));

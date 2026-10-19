@@ -6,9 +6,11 @@ import type { ProductPage } from "@sepetkit/contracts/catalog";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Field, FieldLabel } from "./components/ui/field";
-import { api, CheckoutCustomerFields, checkoutCustomerErrors, Choice, Confirmation, ErrorNotice, Loading, errorText, isCheckoutValidationRejection, money, storePath, useDirty, useRemote } from "./ui/application";
+import { CheckoutCustomerFields, checkoutCustomerErrors, Choice, Confirmation, isCheckoutValidationRejection, money, useDirty } from "./ui/application";
+import { ErrorNotice, Loading } from "./ui/loading";
+import { api, errorText, storePath, useRemote } from "./ui/remote";
 import type { CustomerErrors } from "./ui/application";
-import { localDevelopment } from "./development";
+import { useLocalDevelopment } from "./development";
 const CheckoutPage = lazy(() => import('./checkout-page').then(module => ({ default: module.CheckoutPage })));
 
 const readinessLabels: Record<PaymentReadinessReason, string> = {
@@ -20,12 +22,17 @@ const readinessLabels: Record<PaymentReadinessReason, string> = {
   live_payments_disabled: 'Bu geliştirme ortamında canlı ödeme kapalı. Kayıtlı modu Test olarak değiştirip kaydedin.',
 };
 export function PaymentPage({ merchantId, onSaved }: { merchantId: string; onSaved?: () => void }) {
-  const development = localDevelopment();
+  const development = useLocalDevelopment();
   const [reload, setReload] = useState(0); const state = useRemote<PaymentSettingsResponse>(storePath(merchantId, '/payments'), reload);
   const [mode, setMode] = useState<'test' | 'live'>('test'); const [enabled, setEnabled] = useState(false); const [replace, setReplace] = useState(false); const [providerId, setProviderId] = useState(''); const [key, setKey] = useState(''); const [salt, setSalt] = useState(''); const [pending, setPending] = useState(false); const [error, setError] = useState(''); const [notice, setNotice] = useState(''); const [confirm, setConfirm] = useState(false);
   const [testing, setTesting] = useState(false); const [search, setSearch] = useState(''); const [cursor, setCursor] = useState(''); const [productId, setProductId] = useState(''); const [customer, setCustomer] = useState<CheckoutCustomer>(() => development ? { name: 'Demo Alıcı', email: 'demo.buyer@example.test', phone: '+90 555 000 00 00', address: 'Demo Sokak 1, Kurgusal Mahalle, İstanbul' } : { name: '', email: '', phone: '', address: '' }); const [consent, setConsent] = useState(Boolean(development)); const [nonce] = useState(() => crypto.randomUUID()); const [checkout, setCheckout] = useState<CheckoutResponse | null>(null);
   const [fieldErrors, setFieldErrors] = useState<CustomerErrors>({});
   const frozenTest = useRef<(Pick<CheckoutRequest, 'customer' | 'idempotencyKey' | 'consent'> & { productId: string }) | null>(null);
+  useEffect(() => {
+    if (!development || frozenTest.current || pending || Object.values(customer).some(value => value !== '')) return;
+    setCustomer({ name: 'Demo Alıcı', email: 'demo.buyer@example.test', phone: '+90 555 000 00 00', address: 'Demo Sokak 1, Kurgusal Mahalle, İstanbul' });
+    setConsent(true);
+  }, [development]);
   const testLocked = pending || Boolean(frozenTest.current);
   const products = useRemote<ProductPage>(testing ? storePath(merchantId, `/products?channel=live&limit=25&q=${encodeURIComponent(search)}&cursor=${encodeURIComponent(cursor)}`) : null);
   useEffect(() => { if (state.kind === 'ready') { setMode(state.data.livePaymentsAllowed ? state.data.mode : 'test'); setEnabled(state.data.checkoutEnabled); setReplace(!state.data.configured); } }, [state]);

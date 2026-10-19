@@ -64,6 +64,7 @@ const definitions: Definition[] = [
     "./commerce": "./src/commerce-contracts.ts",
     "./editor-document": "./src/editor-document.ts",
     "./merchant": "./src/merchant.ts",
+    "./workspace": "./src/workspace.ts",
     "./catalog": "./src/catalog.ts",
     "./date-time": "./src/date-time.ts",
     "./cart-appearance": { types: "./src/cart-appearance.d.ts", default: "./src/cart-appearance.js" },

@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from "react";
+
 export type LocalDevelopment = Readonly<{
   kind: "local-demo";
   version: 1;
@@ -10,6 +12,21 @@ export type LocalDevelopment = Readonly<{
 }>;
 
 let runtime: LocalDevelopment | null = null;
+const runtimeListeners = new Set<() => void>();
+let initialized = !import.meta.env.DEV && import.meta.env.VITE_HOSTED_DEMO !== "1";
+
+function subscribeRuntime(listener: () => void) {
+  runtimeListeners.add(listener);
+  return () => { runtimeListeners.delete(listener); };
+}
+
+export function useLocalDevelopment(): LocalDevelopment | null {
+  return useSyncExternalStore(subscribeRuntime, localDevelopment, () => null);
+}
+
+export function useDevelopmentReady(): boolean {
+  return useSyncExternalStore(subscribeRuntime, () => initialized, () => false);
+}
 
 function developmentOrigin(origin: string): boolean {
   try {
@@ -46,7 +63,7 @@ export async function initializeDevelopment(): Promise<void> {
       runtime = parseLocalDevelopment(body, location.origin);
     }
   } catch { runtime = null; }
-  finally { window.clearTimeout(timeout); }
+  finally { window.clearTimeout(timeout); initialized = true; for (const listener of runtimeListeners) listener(); }
 }
 
 export async function developmentPaymentFrame(paymentUrl: string, signal: AbortSignal): Promise<string> {

@@ -4,7 +4,9 @@ import { EMBED_SCRIPT_VERSION, type MerchantResponse, type MerchantView, type On
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Field, FieldLabel } from "./components/ui/field";
-import { api, Choice, Confirmation, ErrorNotice, errorText, storePath, useDirty } from "./ui/application";
+import { Choice, Confirmation, useDirty } from "./ui/application";
+import { ErrorNotice } from "./ui/loading";
+import { api, errorText, storePath } from "./ui/remote";
 import { DEFAULT_TIME_ZONE, formatDateTime } from "@sepetkit/contracts/date-time";
 
 const policyFields = [{ key: "privacyUrl", label: "Gizlilik politikası" }, { key: "termsUrl", label: "Satış / kullanım koşulları" }, { key: "refundPolicyUrl", label: "İptal ve iade koşulları" }] as const;

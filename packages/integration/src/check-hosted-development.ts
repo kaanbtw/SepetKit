@@ -63,6 +63,8 @@ try {
   assert.equal(await db.prepare("SELECT id FROM user WHERE id=?").bind(DEMO_USER_ID).first(), null, "Ordinary requests and unauthorized bootstrap never seed identity");
   const development = runtimeSchema.parse(await json("/api/dev/runtime"));
   assert.equal((await request("/api/account")).status, 401, "Runtime metadata does not issue a session");
+  assert.deepEqual(await json("/api/workspace"), { kind: "anonymous" });
+  assert.equal((await request("/api/workspace", { headers: { Origin: "https://evil.example" } })).status, 403);
   assert.equal((await request("/api/dev/bootstrap", { method: "POST", headers: { Authorization: `Bearer ${development.capability}` }, body: "{}" })).status, 403, "Public capability never authorizes seeding");
   assert.equal((await request("/api/dev/bootstrap", { method: "POST", headers: { Authorization: `Bearer ${bootstrapAuthorization}` }, body: JSON.stringify({ merchantId: "chosen" }) })).status, 400);
   const seeded = await bootstrap();
@@ -108,6 +110,16 @@ try {
   assert.equal(stores.merchants.length, 1);
   assert.equal(stores.merchants[0]?.id, seeded.merchantId);
   z.object({ mode: z.literal("test"), checkoutEnabled: z.literal(true), livePaymentsAllowed: z.literal(false), readiness: z.literal(true) }).parse(await json(`/api/merchants/${seeded.merchantId}/payments`));
+  const workspace = z.object({
+    kind: z.literal("authenticated"),
+    session: z.object({ user: z.object({ id: z.literal(DEMO_USER_ID) }), session: z.object({ id: z.string() }) }),
+    account: z.object({ user: z.object({ emailVerified: z.literal(true), requiresEmailAttachment: z.literal(false) }) }),
+    stores: z.object({ merchants: z.array(z.object({ id: z.string() })), onboardingCompletedAt: z.number() }),
+    initial: z.object({ merchantId: z.string(), overview: z.object({ products: z.literal(4), liveProducts: z.literal(4) }), payments: z.object({ mode: z.literal("test"), livePaymentsAllowed: z.literal(false) }) }),
+  }).parse(await json(`/api/workspace?merchant=${seeded.merchantId}`));
+  assert.equal(workspace.initial.merchantId, seeded.merchantId);
+  assert.deepEqual(workspace.stores.merchants.map(store => store.id), [seeded.merchantId]);
+  assert.equal((await request(`/api/workspace?merchant=${seeded.merchantId}&merchant=${seeded.merchantId}`)).status, 400);
   assert.equal((await request(`/api/merchants/${seeded.merchantId}/payments`, { method: "PUT", body: JSON.stringify({ mode: "live", checkoutEnabled: true }) })).status, 409);
   const storePage = await request("/dev/store");
   assert.equal(storePage.status, 200);
