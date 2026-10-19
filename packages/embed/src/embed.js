@@ -582,7 +582,7 @@
       const index = buttons.indexOf(tray.getRootNode().activeElement);
       if (index < 0) return;
       if (event.key === "Enter" || event.key === " ") { pressed = true; place(); return; }
-      const enabled = buttons.filter(node => !node.disabled);
+      const enabled = buttons.filter(node => !node.disabled && !node.hidden);
       if (!enabled.length) return;
       let target;
       if (event.key === "Home") target = enabled[0];
@@ -622,6 +622,7 @@
       .dock button{flex:none;min-height:44px;padding:0 14px;border:0;border-radius:10px;background:transparent;color:var(--muted);font-size:13px;white-space:nowrap;transition:color .15s ease}
       .dock button:hover,.dock button:focus-visible,.dock button[aria-pressed=true]{color:var(--ink)}
       .dock button[aria-pressed=true]{background:color-mix(in oklab,var(--accent) 12%,transparent)}
+      .dock button.save{background:#3782ee;color:#fff}.dock button.save:hover,.dock button.save:focus-visible{background:#246dd5;color:#fff}
       .dock button:active:not(:disabled){transform:none}.dock button:focus-visible{outline:none}
       .dock-label{position:relative;z-index:2;font-weight:500}
       .dock-highlight{position:absolute;z-index:1;left:0;top:0;border-radius:10px;background:color-mix(in oklab,var(--ink) 9%,transparent);pointer-events:none;opacity:0;transition:transform .28s cubic-bezier(.22,1,.36,1),width .28s cubic-bezier(.22,1,.36,1),height .28s cubic-bezier(.22,1,.36,1),opacity .15s ease,background-color .12s ease}
@@ -666,12 +667,13 @@
     const bindings = element("div");
     const issues = element("p", "", "error small issues");
     const controls = element("div", undefined, "row tools");
-    const save = button("Taslağı kaydet", () => void saveDraft().catch(showError));
+    const save = button("Değişiklikleri kaydet", () => void saveDraft().catch(showError));
+    save.className = "save";
     const publish = button("Değişiklikleri yayınla", () => void publishChanges().catch(showError));
     publish.className = "primary";
     const reload = button("Sunucu taslağını yeniden yükle", () => void reloadDraft().catch(showError));
     reload.hidden = true;
-    controls.append(save, publish, reload);
+    controls.append(publish, reload);
     body.append(element("h3", "Buton eşlemeleri"), element("p", "Ürün eklemek veya sepeti açmak için sitenizdeki mevcut butonları eşleyin. Ürünleri kontrol panelinden yönetin.", "small"), searchForm, selectLabel, button("Ürün butonu seç", () => pick("existing")), button("Sepet butonu seç", () => pick("cart")), bindings, issues);
     const mappingHead = element("div", undefined, "panel-head");
     mappingHead.append(title, button("Daralt", () => setTool("none")));
@@ -681,9 +683,8 @@
     const mappingTool = button("Butonları eşle", () => setTool(activeTool === "mapping" ? "none" : "mapping"));
     mappingTool.setAttribute("aria-controls", panel.id);
     const separator = element("span", undefined, "dock-separator"); separator.setAttribute("role", "separator"); separator.setAttribute("aria-orientation", "vertical");
-    const exitTool = button("Çık", exitEditor);
-    dock.append(mappingTool, separator, exitTool);
-    const disposeDock = mountFloatingGroup(dock, [mappingTool, exitTool]);
+    dock.append(mappingTool, separator, save);
+    const disposeDock = mountFloatingGroup(dock, [mappingTool, save]);
     root.append(panel, pickerToolbar, dock);
     function setTool(tool, restoreFocus = true) {
       if (disposed) return;
@@ -698,7 +699,6 @@
     }
     root.addEventListener("keydown", event => { if (event.key === "Escape" && !cancelPick && activeTool !== "none") { event.preventDefault(); event.stopPropagation(); setTool("none"); } });
     function mutationBusy() { return publishing || !!saving || reading; }
-    function exitEditor() { if (!authorized() || (localDevelopment && mutationBusy())) return; if (!localDevelopment && (canonical(working) !== canonical(saved.document) || mutationBusy()) && !window.confirm("Kaydedilmemiş veya sonucu beklenen değişiklikler var. Düzenleyiciden çıkılsın mı?")) return; stopEditor("", true); }
     function beforeUnload(event) { if (!disposed && (mutationBusy() || (!localDevelopment && canonical(working) !== canonical(saved.document)))) { event.preventDefault(); event.returnValue = ""; } }
     window.addEventListener("beforeunload", beforeUnload);
     const errorMessages = {
@@ -719,6 +719,9 @@
       searchButton.disabled = searching;
       moreProducts.disabled = searching;
       save.disabled = mutationBusy() || conflict;
+      save.hidden = !dirty;
+      separator.hidden = !dirty;
+      if (!dirty && root.activeElement === save) mappingTool.focus();
       publish.disabled = mutationBusy() || conflict;
       reload.hidden = !conflict;
       reload.disabled = mutationBusy();
