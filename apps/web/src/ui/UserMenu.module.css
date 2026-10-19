@@ -1,9 +1,9 @@
 /* Adapted from Arc User Menu. MIT license and copyright are retained in UserMenu.tsx. */
 .root { display: flex; flex-shrink: 0; }
-.trigger { display: grid; place-items: center; width: 44px; height: 44px; padding: 5px; border: 0; border-radius: 50%; corner-shape: round; background: transparent; color: var(--dashboard-fg); font: inherit; transition: background-color 160ms var(--dashboard-ease); }
+.trigger { display: grid; place-items: center; width: 44px; height: 44px; padding: 5px; border: 0; border-radius: 20px; background: transparent; color: var(--dashboard-fg); font: inherit; transition: background-color 160ms var(--dashboard-ease); }
 .trigger:hover, .trigger[aria-expanded="true"] { background: var(--dashboard-muted-surface); }
-.face { display: grid; place-items: center; width: 34px; height: 34px; flex-shrink: 0; border-radius: 50%; corner-shape: round; background: var(--dashboard-muted-surface); color: var(--dashboard-fg); font: 500 13px/1 var(--dashboard-body); }
-.face img { width: 100%; height: 100%; border-radius: inherit; corner-shape: round; object-fit: cover; }
+.face { display: grid; place-items: center; width: 34px; height: 34px; flex-shrink: 0; border-radius: 50%; background: var(--dashboard-muted-surface); color: var(--dashboard-fg); font: 500 13px/1 var(--dashboard-body); }
+.face img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
 .identity { display: grid; gap: 3px; min-width: 0; flex: 1; }
 .identity strong, .identity span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .identity strong { font-size: 14px; line-height: 20px; font-weight: 500; }

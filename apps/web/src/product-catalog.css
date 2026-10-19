@@ -1,5 +1,10 @@
 .product-catalog { --product-active: oklch(74% .12 163); --product-inactive: oklch(79% .12 80); }
 :root[data-theme="light"] .product-catalog { --product-active: oklch(43% .1 163); --product-inactive: oklch(45% .1 80); }
+.merchant-shell:has(> .merchant-layout) .dashboard-product-toolbar > .ui-choice { flex: 0 1 220px; }
+.merchant-shell:has(> .merchant-layout) .dashboard-product-toolbar > [data-slot="button"] { height: 44px; padding-block: 0; }
+@media (max-width: 640px) {
+  .merchant-shell:has(> .merchant-layout) .dashboard-product-toolbar > .ui-choice { flex-basis: 100%; }
+}
 .merchant-shell:has(> .merchant-layout) .product-catalog .ui-table { table-layout: fixed; min-width: 680px; }
 .product-catalog .ui-table thead th:nth-child(2) { width: 160px; }
 .product-catalog .ui-table thead th:nth-child(3) { width: 128px; }

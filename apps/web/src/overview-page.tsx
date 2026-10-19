@@ -77,7 +77,7 @@ function SalesChart({ state, currency, onRetry }: { state: Remote<SalesOverviewR
         <div>{state.kind === "loading" ? <span className="overview-number-skeleton" aria-label="Gelir yükleniyor" /> : <strong>{money(total, currentCurrency)}</strong>}<span>Son {range} günün geliri</span></div>
         {currencies.length > 1 && <label className="overview-currency">Para birimi<select value={currentCurrency} onChange={event => { const next = currencies.find(item => item === event.target.value); if (next) setSelectedCurrency(next); }}>{currencies.map(item => <option key={item} value={item}>{item}</option>)}</select></label>}
       </div>
-      <LineChart data={state.kind === "loading" || !hasSales ? [] : points} series={liveOnly ? liveSalesSeries : demoSalesSeries} label={`${currentCurrency} günlük ${liveOnly ? "gerçek ödeme" : "ödeme"} geliri`} categoryLabel="Tarih" height={224} loading={state.kind === "loading"} emptyLabel={liveOnly ? "Bu dönemde henüz gerçek ödeme yok" : "Bu dönemde henüz ödeme yok"} formatValue={value => money(Math.round(value * 100), currentCurrency)} formatTick={value => compact.format(value)} />
+      <LineChart data={state.kind === "loading" || !hasSales ? [] : points} series={liveOnly ? liveSalesSeries : demoSalesSeries} label={`${currentCurrency} günlük ${liveOnly ? "gerçek ödeme" : "ödeme"} geliri`} categoryLabel="Tarih" height={224} loading={state.kind === "loading"} emptyLabel="" formatValue={value => money(Math.round(value * 100), currentCurrency)} formatTick={value => compact.format(value)} />
       <p className="overview-chart-note">{state.kind === "ready" ? `${dateLabel.format(new Date(`${days[0]?.date ?? state.data.from}T12:00:00Z`))} - ${dateLabel.format(new Date(`${state.data.through}T12:00:00Z`))} · ${state.data.timeZone}` : "Satış geçmişi yükleniyor…"}{liveOnly && <span>Test ödemeleri hariç</span>}</p>
     </>}
   </section>;
@@ -105,7 +105,7 @@ export function Overview({ merchant, payments, revision, onNavigate, onOpenOrder
     setReload(value => value + 1);
   };
   return <section className="merchant-panel dashboard-page dashboard-overview">
-    <div className="overview-intro"><p>Mağazanızın satışları ve sıradaki işler, bir arada.</p><Button variant="ghost" onClick={refresh} disabled={refreshing} aria-busy={refreshing} aria-label="Genel bakış bilgilerini yenile"><HugeiconsIcon icon={RefreshIcon} size={16} className={refreshing ? "animate-spin motion-reduce:animate-none" : undefined} aria-hidden="true" />{refreshing ? "Yükleniyor…" : "Yenile"}</Button></div>
+    <div className="overview-intro"><p>Mağazanızın satışları ve sıradaki işler, bir arada.</p><Button variant="secondary" onClick={refresh} disabled={refreshing} aria-busy={refreshing} aria-label="Genel bakış bilgilerini yenile"><HugeiconsIcon icon={RefreshIcon} size={16} className={refreshing ? "animate-spin motion-reduce:animate-none" : undefined} aria-hidden="true" />{refreshing ? "Yükleniyor…" : "Yenile"}</Button></div>
     {state.kind === "loading" ? <OverviewSkeleton /> : state.kind === "error" ? <div className="overview-card"><ErrorNotice message={state.message} /><Button variant="outline" onClick={refresh}>Yeniden dene</Button></div> : <>
       <div className="overview-metrics-heading"><span>Mağaza özeti</span><span>Tüm zamanlar</span></div>
       <dl className="overview-metrics">

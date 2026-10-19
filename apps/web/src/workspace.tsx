@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { Modal, Tooltip } from "@heroui/react";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Activity01Icon, AddTeamIcon, ArrowUpRight01Icon, Cancel01Icon, CreditCardIcon, Globe02Icon, Home01Icon, Menu01Icon, PackageIcon, Settings01Icon, ShoppingBag01Icon, SidebarLeftIcon, UserCircleIcon } from "@hugeicons/core-free-icons";
+import { Activity01Icon, AddTeamIcon, Cancel01Icon, CreditCardIcon, Globe02Icon, Home01Icon, Menu01Icon, PackageIcon, Settings01Icon, ShoppingBag01Icon, SidebarLeftIcon, UserCircleIcon } from "@hugeicons/core-free-icons";
 import { authClient } from "./auth-client";
 import type { MerchantResponse, MerchantsResponse, OnboardingFinishResponse } from "@sepetkit/contracts/merchant";
 import { Button } from "./components/ui/button";
@@ -252,7 +252,6 @@ export function Workspace({ username, email, avatarSrc, refreshSession, stores, 
       <Tooltip><Button className="merchant-sidebar-toggle" variant="ghost" aria-label={collapsed ? 'Menüyü genişlet' : 'Menüyü daralt'} aria-expanded={!collapsed} aria-controls="merchant-desktop-navigation" onClick={() => setCollapsed(value => !value)}><HugeiconsIcon icon={SidebarLeftIcon} size={20} aria-hidden="true" /></Button><Tooltip.Content>{collapsed ? 'Menüyü genişlet' : 'Menüyü daralt'} [</Tooltip.Content></Tooltip>
       <Button className="merchant-sidebar-launcher" variant="ghost" disabled={intent !== null || loggingOut} onClick={() => setDrawer(true)} aria-label="Ana menüyü aç"><HugeiconsIcon icon={Menu01Icon} size={20} aria-hidden="true" /></Button>
       <div className="dashboard-store-context"><StoreSwitcher {...switcherProps} compact={false} /></div>
-      {activeMerchant && <a className="dashboard-site-link" href={activeMerchant.websiteUrl} target="_blank" rel="noopener noreferrer" aria-label="Siteni gör (yeni sekmede)" title="Siteni yeni sekmede aç"><span>Siteni gör</span><HugeiconsIcon icon={ArrowUpRight01Icon} size={18} strokeWidth={1.7} aria-hidden="true" /></a>}
       <div className="merchant-workspace-user" onPointerEnter={() => { if (!navigationDisabled) warmPanel('account'); }} onFocus={() => { if (!navigationDisabled) warmPanel('account'); }} onPointerDown={event => { if (!navigationDisabled && event.pointerType === 'touch') warmPanel('account'); }}><UserMenu name={username} email={email} avatarSrc={avatarSrc} disabled={navigationDisabled} theme={theme} onThemeChange={setTheme} onSettings={() => navigate('account')} onSignOut={requestLogout} /></div>
     </header>
     <div className="merchant-workspace"><header className="dashboard-page-header"><h1>{navigation.find(item => item.panel === panel)?.label ?? 'Yeni mağaza'}</h1></header><ErrorNotice message={error} /><Suspense fallback={<Loading />}><fieldset key={`${selected}:${panel}`} className="contents" disabled={intent !== null || loggingOut}>

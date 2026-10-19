@@ -392,7 +392,7 @@ export function DonutChart({ data, label, unit = "", formatValue = value => grou
         {readouts.map((item, index) => <motion.span key={item.key} className={styles.readout} initial={false} {...drum(index - activeIndex, reduced)}>
           <span className={styles.centerLabel}>{item.label}</span>
           {(item.value || item.meta) ? <span className={styles.centerValue}><Count value={item.value} format={formatValue} reduced={reduced} /></span> : null}
-          <span className={styles.centerMeta}>{item.meta ? <><Count value={total && !hidden.has(item.key) ? item.value / total : 0} format={shareText} reduced={reduced} /> · {totalLabel.toLocaleLowerCase("tr-TR")} payı</> : unit || " "}</span>
+          {(item.value || item.meta) ? <span className={styles.centerMeta}>{item.meta ? <><Count value={total && !hidden.has(item.key) ? item.value / total : 0} format={shareText} reduced={reduced} /> · {totalLabel.toLocaleLowerCase("tr-TR")} payı</> : unit || " "}</span> : null}
         </motion.span>)}
       </div>
     </div>

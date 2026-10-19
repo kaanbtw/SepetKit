@@ -131,7 +131,7 @@ export function ProductCatalog({ merchant, disabled, onPendingChange, onSaved }:
       </Confirmation>
     </SurfaceDialog>}
     {stale && action.kind === "none" && <Button variant="outline" disabled={pending || disabled} onClick={reloadCatalog}>Güncel kataloğu yükle</Button>}
-    <Confirmation open={action.kind === "archive"} title="Ürün arşivlensin mi?" onClose={() => { if (!busy.current && !disabled) setAction({ kind: "none" }); }} onConfirm={() => void mutate(true)} busy={pending || disabled} confirmLabel="Arşivle">
+    <Confirmation open={action.kind === "archive"} autoConfirm={false} title="Ürün arşivlensin mi?" onClose={() => { if (!busy.current && !disabled) setAction({ kind: "none" }); }} onConfirm={() => void mutate(true)} busy={pending || disabled} confirmLabel="Arşivle">
       {action.kind === "archive" && <p>{action.product.name} taslakta arşivlenir; mevcut siparişler ve yayındaki sürüm değişmez.</p>}
       <ErrorNotice message={error} />
       {stale && <Button variant="outline" disabled={pending || disabled} onClick={reloadCatalog}>Güncel kataloğu yükle</Button>}

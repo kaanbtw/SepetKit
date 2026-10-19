@@ -2,8 +2,13 @@
 
 ## Unreleased
 
+- Narrow the product sorting control to 220px on desktop and reduce Add product to the adjacent controls' 44px height; retain full-width stacked controls on mobile.
+- Remove the overview sales chart's empty-period message while retaining the chart, date range and loading/error feedback.
+- Give the overview refresh button a visible secondary background and restore its full desktop padding; keep symmetric mobile padding so the label remains inset and both button edges stay visible.
+- Require explicit confirmation before archiving a product, including in the local demo. Opening or cancelling the dialog never sends an archive request; retain the shared demo auto-approval behavior for other flows.
+- Present the three site-editor workflow steps as equal bordered cards with larger 44px number badges, aligned headings and comfortable spacing. Keep a three-column desktop row, stack cards on mobile and preserve the editor's behavior.
 - Remove the inherited 640px form cap only from payment settings so both payment panels fill their equal grid tracks and align with the summary edges on wide screens and in the stacked layout.
-- Polish the workspace site link with a restrained bordered action, external-link arrow and reduced-motion-aware hover feedback. Preserve safe new-tab navigation and 44px mobile targets. Explicitly use round corners on the profile trigger, avatar and image so the global squircle rule cannot distort their circular backgrounds.
+- Remove the workspace's Siteni gör action and its obsolete styling/icon. Restore the profile trigger, avatar and image to their previous corner styling; collapse the mobile header to three columns without an empty action slot.
 - Remove the generic development-only payment notice while preserving server-side restrictions, actionable readiness and saved-live-mode guidance. Stretch callback and payment-settings panels to equal desktop dimensions without distributing their inner content vertically.
 - Simplify Ödemeler into a full-width PayTR summary, separate left-aligned callback and settings sections, and a compact test action row. Remove redundant introductory/empty feedback space, stack sections on mobile and retain masked credentials, read-only exact callback copying, readiness guidance, live-payment confirmation and existing test-order guards.
 - Center each site-editor workflow step with its number above its title and description, retaining the three-column desktop and stacked mobile layout.
