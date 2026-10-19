@@ -65,10 +65,9 @@ export function PaymentPage({ merchantId, onSaved }: { merchantId: string; onSav
   }
   if (checkout) return <div ref={checkoutSurface} tabIndex={-1} className="dashboard-payment-checkout"><Suspense fallback={<Loading />}><CheckoutPage testCheckout={checkout} /></Suspense></div>;
   return <section className="merchant-panel dashboard-page dashboard-payment-page">
-    <div className="merchant-section-heading"><p>Mağazanızın ödeme bağlantısını yönetin. Kayıtlı gizli anahtarlar yalnızca maskelenmiş olarak gösterilir.</p></div>
-    {!testing && <ErrorNotice message={error} />}<p role="status">{notice}</p>
+    {!testing && <ErrorNotice message={error} />}{notice && <p role="status">{notice}</p>}
     {state.kind === 'loading' ? <Loading /> : state.kind === 'error' ? <><ErrorNotice message={state.message} /><Button onClick={() => setReload(value => value + 1)}>Tekrar dene</Button></> : <>
-      <section className="dashboard-payment-summary"><div className="dashboard-payment-heading"><HugeiconsIcon icon={CreditCardIcon} size={24} strokeWidth={1.75} aria-hidden="true" /><h2>PayTR yapılandırması</h2></div>
+      <section className="dashboard-payment-summary"><div className="dashboard-payment-heading"><HugeiconsIcon icon={CreditCardIcon} size={20} strokeWidth={1.75} aria-hidden="true" /><h2>PayTR bağlantısı</h2></div>
       <dl className="ui-detail-grid">
         <div><dt>PayTR mağaza numarası</dt><dd>{state.data.merchantId ?? 'Kayıtlı değil'}</dd></div>
         <div><dt>Merchant Key</dt><dd>{state.data.merchantKey ?? 'Kayıtlı değil'}</dd></div>
@@ -78,11 +77,15 @@ export function PaymentPage({ merchantId, onSaved }: { merchantId: string; onSav
       </dl>
       </section>
       <div className="dashboard-payment-guidance">
-      {!state.data.livePaymentsAllowed && <p>Bu geliştirme ortamında yalnızca test ödemesi yapılabilir. Gerçek tahsilat sunucuda engellenir.{state.data.mode === 'live' && ' Kayıtlı mod Canlı. Aşağıdaki ayarları kaydetmek modu Test olarak değiştirir; eski canlı siparişler burada yeniden ödenemez.'}</p>}
+      {!state.data.livePaymentsAllowed && state.data.mode === 'live' && <p>Kayıtlı mod Canlı. Aşağıdaki ayarları kaydetmek modu Test olarak değiştirir; eski canlı siparişler burada yeniden ödenemez.</p>}
       {!state.data.readiness && <ul>{state.data.readinessReasons.map(reason => <li key={reason}>{readinessLabels[reason]}</li>)}</ul>}
       </div>
+      <div className="dashboard-payment-grid"><section className="dashboard-payment-connection" aria-labelledby="payment-connection-title">
+      <h3 id="payment-connection-title">Bildirim bağlantısı</h3>
       <Field><FieldLabel htmlFor="callback-url">PayTR bildirim (callback) adresi</FieldLabel><Input id="callback-url" value={state.data.callbackUrl} readOnly /><Button variant="outline" onClick={() => { void navigator.clipboard.writeText(state.data.callbackUrl).then(() => { setError(''); setNotice('Bildirim adresi aynen kopyalandı.'); }).catch(() => { setNotice(''); setError('Adres kopyalanamadı; alanı seçip elle kopyalayın.'); }); }}>Callback adresini kopyala</Button><p>PayTR panelindeki bildirim URL alanına bu adresi değiştirmeden yapıştırın. Başarı dönüş adresi ödeme kanıtı değildir.</p></Field>
-      <form onSubmit={submit} className="merchant-form dashboard-section">
+      </section>
+      <form onSubmit={submit} className="merchant-form dashboard-payment-settings" aria-labelledby="payment-settings-title">
+        <h3 id="payment-settings-title">Ödeme ayarları</h3>
         <Choice label="Ödeme modu" value={mode} disabled={pending || !state.data.livePaymentsAllowed} onChange={value => setMode(value === 'live' ? 'live' : 'test')} options={state.data.livePaymentsAllowed ? [{ id: 'test', label: 'Test' }, { id: 'live', label: 'Canlı' }] : [{ id: 'test', label: 'Test' }]} />
         <Checkbox isSelected={enabled} isDisabled={pending} onChange={setEnabled}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control><Label>{state.data.livePaymentsAllowed ? 'Ziyaretçi ödemesini etkinleştir' : 'Ziyaretçi test ödemesini etkinleştir'}</Label></Checkbox.Content></Checkbox>
         <Checkbox isSelected={replace} isDisabled={pending || !state.data.configured} onChange={setReplace}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control><Label>PayTR bilgilerini yeni değerlerle değiştir</Label></Checkbox.Content></Checkbox>
@@ -93,7 +96,7 @@ export function PaymentPage({ merchantId, onSaved }: { merchantId: string; onSav
           <p>Maskelenmiş metni yapıştırmayın. Yeni değerler yalnızca bu kayıt isteğinde sunucuya gönderilir; mevcut ödeme denemeleri eski güvenli sürümü kullanmaya devam eder.</p>
         </>}
         <Button type="submit" disabled={pending || !dirty || (replace && (!providerId.trim() || !key.trim() || !salt.trim()))}>{pending ? 'Kaydediliyor…' : 'Ödeme ayarlarını kaydet'}</Button>
-      </form>
+      </form></div>
       <div className="dashboard-payment-test"><div><h3>Ödeme akışını deneyin</h3><p>Test siparişleri gerçek satış ve gelir hesaplarına dahil edilmez.</p></div><Button variant="outline" disabled={pending || dirty || !state.data.configured || Boolean(checkout)} onClick={() => { setError(""); setTesting(true); }}>{development ? 'Yerel demo ödemesi başlat' : 'Gerçek PayTR test ödemesi başlat'}</Button></div>
     </>}
     {testing && !checkout && state.kind === 'ready' && <SurfaceDialog open onClose={() => { if (!testLocked) { setTesting(false); setError(""); } }} busy={testLocked} title={development ? 'Yerel demo siparişi' : 'Test siparişi'} icon={<HugeiconsIcon icon={CreditCardIcon} size={22} aria-hidden="true" />} description="Yayındaki bir ürünle ödeme akışını kontrol edin." footer={<><Button variant="outline" disabled={testLocked} onClick={() => { setTesting(false); setError(""); }}>Vazgeç</Button><Button type="submit" form="test-order-form" disabled={pending || !productId || !consent}>{pending ? 'Hazırlanıyor…' : frozenTest.current ? 'Aynı siparişi yeniden al' : 'Test ödeme ekranını aç'}</Button></>}>

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { ArrowRight01Icon, CheckmarkCircle02Icon, CreditCardIcon, PackageIcon, RefreshIcon, ShoppingBag01Icon } from "@hugeicons/core-free-icons";
 import type { CommerceCurrency, PaymentSettingsResponse, SalesOverviewResponse } from "@sepetkit/contracts/commerce";
@@ -37,6 +37,24 @@ function OverviewSkeleton() {
 function SalesChart({ state, currency, onRetry }: { state: Remote<SalesOverviewResponse>; currency: CommerceCurrency; onRetry: () => void }) {
   const [range, setRange] = useState<7 | 30>(30);
   const [selectedCurrency, setSelectedCurrency] = useState<CommerceCurrency>(currency);
+  const rangesRef = useRef<HTMLDivElement>(null);
+  function placeRangeBackground() {
+    const root = rangesRef.current;
+    const selected = root?.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
+    if (!root || !selected) return;
+    root.style.setProperty("--range-x", `${selected.offsetLeft}px`);
+    root.style.setProperty("--range-y", `${selected.offsetTop}px`);
+    root.style.setProperty("--range-width", `${selected.offsetWidth}px`);
+    root.style.setProperty("--range-height", `${selected.offsetHeight}px`);
+  }
+  useLayoutEffect(placeRangeBackground, [range]);
+  useLayoutEffect(() => {
+    const root = rangesRef.current;
+    if (!root) return;
+    const observer = new ResizeObserver(placeRangeBackground);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, []);
   const currencies = useMemo(() => state.kind === "ready"
     ? [...new Set([currency, ...state.data.days.flatMap(day => day.revenue.map(item => item.currency))])]
     : [currency], [currency, state]);
@@ -49,7 +67,7 @@ function SalesChart({ state, currency, onRetry }: { state: Remote<SalesOverviewR
   return <section className="overview-card overview-sales" aria-labelledby="overview-sales-title">
     <header className="overview-card-heading">
       <div><h2 id="overview-sales-title">Satışlara bakış</h2><p>{liveOnly ? "Yalnızca doğrulanmış gerçek ödemeler" : "Doğrulanmış ödemeler"}</p></div>
-      <div className="overview-ranges" role="group" aria-label="Satış grafiği dönemi">
+      <div ref={rangesRef} className="overview-ranges" role="group" aria-label="Satış grafiği dönemi">
         <button type="button" aria-pressed={range === 7} onClick={() => setRange(7)}>7 gün</button>
         <button type="button" aria-pressed={range === 30} onClick={() => setRange(30)}>30 gün</button>
       </div>
@@ -67,6 +85,12 @@ function SalesChart({ state, currency, onRetry }: { state: Remote<SalesOverviewR
 
 export function Overview({ merchant, payments, revision, onNavigate, onOpenOrders }: { merchant: MerchantView; payments: Remote<PaymentSettingsResponse>; revision: number; onNavigate: (panel: string) => void; onOpenOrders: (filter: OrdersFilter) => void }) {
   const [reload, setReload] = useState(0);
+  const [minimumRefreshing, setMinimumRefreshing] = useState(false);
+  useEffect(() => {
+    if (!minimumRefreshing) return;
+    const timer = window.setTimeout(() => setMinimumRefreshing(false), 700);
+    return () => window.clearTimeout(timer);
+  }, [minimumRefreshing]);
   const requestRevision = reload + revision;
   const state = useCommerceResource(storePath(merchant.id, "/overview"), parseOverviewResponse, requestRevision);
   const sales = useCommerceResource(storePath(merchant.id, "/overview/sales"), parseSalesOverviewResponse, requestRevision);
@@ -74,10 +98,14 @@ export function Overview({ merchant, payments, revision, onNavigate, onOpenOrder
   const testReady = paymentSettings?.configured && paymentSettings.readiness;
   const liveReady = testReady && paymentSettings?.mode === "live" && paymentSettings.livePaymentsAllowed;
   const pendingPublication = merchant.status !== "live" || merchant.draftRevision !== merchant.liveRevision;
-  const refreshing = state.kind === "loading" || sales.kind === "loading" || (state.kind === "ready" && state.requestRevision !== requestRevision) || (sales.kind === "ready" && sales.requestRevision !== requestRevision);
-  const refresh = () => setReload(value => value + 1);
+  const refreshing = minimumRefreshing || state.kind === "loading" || sales.kind === "loading" || (state.kind === "ready" && state.requestRevision !== requestRevision) || (sales.kind === "ready" && sales.requestRevision !== requestRevision);
+  const refresh = () => {
+    if (refreshing) return;
+    setMinimumRefreshing(true);
+    setReload(value => value + 1);
+  };
   return <section className="merchant-panel dashboard-page dashboard-overview">
-    <div className="overview-intro"><p>Mağazanızın satışları ve sıradaki işler, bir arada.</p><Button variant="ghost" onClick={refresh} disabled={refreshing} aria-label="Genel bakış bilgilerini yenile"><HugeiconsIcon icon={RefreshIcon} size={16} aria-hidden="true" />{refreshing ? "Yükleniyor…" : "Yenile"}</Button></div>
+    <div className="overview-intro"><p>Mağazanızın satışları ve sıradaki işler, bir arada.</p><Button variant="ghost" onClick={refresh} disabled={refreshing} aria-busy={refreshing} aria-label="Genel bakış bilgilerini yenile"><HugeiconsIcon icon={RefreshIcon} size={16} className={refreshing ? "animate-spin motion-reduce:animate-none" : undefined} aria-hidden="true" />{refreshing ? "Yükleniyor…" : "Yenile"}</Button></div>
     {state.kind === "loading" ? <OverviewSkeleton /> : state.kind === "error" ? <div className="overview-card"><ErrorNotice message={state.message} /><Button variant="outline" onClick={refresh}>Yeniden dene</Button></div> : <>
       <div className="overview-metrics-heading"><span>Mağaza özeti</span><span>Tüm zamanlar</span></div>
       <dl className="overview-metrics">

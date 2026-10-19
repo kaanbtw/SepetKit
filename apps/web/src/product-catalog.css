@@ -1,8 +1,25 @@
+.product-catalog { --product-active: oklch(74% .12 163); --product-inactive: oklch(79% .12 80); }
+:root[data-theme="light"] .product-catalog { --product-active: oklch(43% .1 163); --product-inactive: oklch(45% .1 80); }
+.merchant-shell:has(> .merchant-layout) .product-catalog .ui-table { table-layout: fixed; min-width: 680px; }
+.product-catalog .ui-table thead th:nth-child(2) { width: 160px; }
+.product-catalog .ui-table thead th:nth-child(3) { width: 128px; }
+.merchant-shell:has(> .merchant-layout) .product-catalog .ui-table thead th:first-child { padding-left: 70px; text-align: left; }
+.merchant-shell:has(> .merchant-layout) .product-catalog .ui-table :is(th, td):nth-child(2) { text-align: right; padding-right: 32px; }
+.merchant-shell:has(> .merchant-layout) .product-catalog .ui-table :is(th, td):nth-child(3) { text-align: center; }
+.dashboard-product-identity > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .dashboard-product-identity { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .dashboard-product-thumbnail { display: grid; place-items: center; flex-shrink: 0; width: 42px; height: 42px; object-fit: cover; border-radius: 12px; background: var(--dashboard-muted-surface); color: var(--dashboard-secondary); }
 .dashboard-product-price { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.dashboard-product-status { display: inline-flex; border: 1px solid var(--dashboard-border); background: var(--dashboard-muted-surface); border-radius: 8px; padding: 4px 8px; font-size: 12px; }
-.dashboard-product-status[data-status="inactive"], .dashboard-product-status[data-status="archived"] { color: var(--dashboard-secondary); }
+.dashboard-product-status { --product-status-color: var(--dashboard-secondary); display: inline-flex; align-items: center; gap: 6px; border: 1px solid color-mix(in oklab, var(--product-status-color) 25%, transparent); background: color-mix(in oklab, var(--product-status-color) 10%, transparent); color: var(--product-status-color); border-radius: var(--radius-control); corner-shape: squircle; padding: 4px 8px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+.dashboard-product-status::before { content: ""; width: 5px; height: 5px; flex-shrink: 0; border-radius: 50%; background: currentColor; }
+.dashboard-product-status[data-status="active"] { --product-status-color: var(--product-active); }
+.dashboard-product-status[data-status="inactive"] { --product-status-color: var(--product-inactive); }
+.merchant-shell:has(> .merchant-layout) .product-catalog .ui-table .dashboard-product-actions-column { width: 164px; white-space: nowrap; text-align: right; }
+.dashboard-product-actions-heading { display: block; width: 132px; margin-left: auto; text-align: center; }
+.dashboard-product-actions { display: flex; align-items: center; justify-content: space-between; gap: 4px; width: 132px; margin-left: auto; }
+.merchant-shell:has(> .merchant-layout) .product-catalog .dashboard-product-edit { min-width: 0; padding-inline: 11px; border-radius: var(--radius-control); corner-shape: squircle; border-color: var(--dashboard-border); background: var(--dashboard-muted-surface); }
+.merchant-shell:has(> .merchant-layout) .product-catalog .dashboard-product-archive { color: var(--dashboard-secondary); border-radius: 12px; }
+.merchant-shell:has(> .merchant-layout) .product-catalog .dashboard-product-archive:is(:hover, [data-hovered="true"], [data-focus-visible="true"]):not(:disabled, [data-disabled="true"]) { color: var(--dashboard-fg); background: var(--dashboard-muted-surface); }
 .dashboard-product-empty { display: grid; justify-items: center; gap: 12px; padding: 56px 24px; border: 1px dashed var(--dashboard-border); border-radius: 26px; text-align: center; }
 .dashboard-product-empty-icon { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 22px; background: var(--dashboard-muted-surface); color: var(--dashboard-secondary); }
 .dashboard-product-empty p { max-width: 45ch; margin: 0; color: var(--dashboard-secondary); font-size: 14px; line-height: 1.7; }

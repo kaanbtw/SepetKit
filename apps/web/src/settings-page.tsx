@@ -82,8 +82,9 @@ export function SiteSettings({ data, onRefresh, onComplete }: { data: MerchantRe
   if (!merchant) return null;
   const outdated = merchant.lastSeenScriptVersion !== null && merchant.lastSeenScriptVersion < EMBED_SCRIPT_VERSION;
   const connected = merchant.verifiedAt !== null && !verificationFailed;
-  return <section className="merchant-panel dashboard-page dashboard-install-page">
-    <div className="merchant-section-heading">{onComplete && <h2>Siteye kurulum</h2>}<p>Kodu sitenizin kapanış &lt;/body&gt; etiketinden önce ekleyin. Mevcut ürün düğmeleri korunur.{onComplete && ' Kodu ekledikten sonra sitenizi açın, bağlantıyı test edin ve kurulumu tamamlayın.'}</p></div>
+  return <section className="merchant-panel dashboard-page dashboard-install-page" data-onboarding={onComplete ? true : undefined}>
+    <div className="merchant-section-heading">{onComplete && <h2>Siteye kurulum</h2>}<p>{onComplete ? 'Kodu sitenize ekleyin, sitenizi açın ve bağlantıyı test ederek kurulumu tamamlayın.' : 'Sitenizi bağlayın, bağlantıyı kontrol edin ve hazır olduğunuzda kataloğunuzu yayınlayın.'} Mevcut ürün düğmeleri ve site tasarımınız korunur.</p></div>
+    <div className="dashboard-install-grid">
     <section className="dashboard-install-connection" aria-labelledby="installation-connection-title">
       <div className="dashboard-install-heading"><span className="dashboard-install-icon"><HugeiconsIcon icon={connected ? CheckmarkCircle01Icon : CircleIcon} size={22} strokeWidth={1.5} aria-hidden="true" /></span><div><h3 id="installation-connection-title">{connected ? 'Site bağlantısı doğrulandı' : 'Bağlantı doğrulanmadı.'}</h3><p>{merchant.websiteUrl}</p></div></div>
       <dl className="dashboard-install-facts">
@@ -95,10 +96,12 @@ export function SiteSettings({ data, onRefresh, onComplete }: { data: MerchantRe
     </section>
     <section className="dashboard-install-section" aria-labelledby="installation-code-title">
       <h3 id="installation-code-title"><HugeiconsIcon icon={Globe02Icon} size={20} strokeWidth={1.5} aria-hidden="true" />Siteye bağlantı</h3>
-      <Field><FieldLabel htmlFor="embed-code">Yerleştirme kodu</FieldLabel><Input id="embed-code" className="dashboard-install-code" readOnly value={data.embedCode ?? ''} /><Button variant="outline" disabled={pending || !data.embedCode} onClick={() => { void navigator.clipboard.writeText(data.embedCode ?? '').then(() => { setError(''); setNotice('Kod aynen kopyalandı.'); }).catch(() => { setNotice(''); setError('Kod kopyalanamadı; alanı seçip elle kopyalayın.'); }); }}>Kodu kopyala</Button></Field>
+      <p className="dashboard-install-description">Kodu sitenizin kapanış <code>&lt;/body&gt;</code> etiketinden önce ekleyin. Ardından sitenizi açıp bağlantıyı test edin.</p>
+      <Field><FieldLabel htmlFor="embed-code">Yerleştirme kodu</FieldLabel><textarea id="embed-code" className="dashboard-install-code" readOnly spellCheck={false} rows={5} value={data.embedCode ?? ''} /><Button variant="outline" disabled={pending || !data.embedCode} onClick={() => { void navigator.clipboard.writeText(data.embedCode ?? '').then(() => { setError(''); setNotice('Kod aynen kopyalandı.'); }).catch(() => { setNotice(''); setError('Kod kopyalanamadı; alanı seçip elle kopyalayın.'); }); }}>Kodu kopyala</Button></Field>
     </section>
     {!onComplete && <section className="dashboard-install-section" aria-labelledby="installation-publication-title">
       <h3 id="installation-publication-title"><HugeiconsIcon icon={PackageIcon} size={20} strokeWidth={1.5} aria-hidden="true" />Katalog yayını</h3>
+      <p className="dashboard-install-description">Taslağınızı kontrol edin, ardından ürün ve düğme eşlemelerini tek sürüm olarak yayına alın.</p>
       {data.draftSummary && <dl className="dashboard-install-facts">
         <div><dt>Taslak sürüm {merchant.draftRevision}</dt><dd>{data.draftSummary.productCount} ürün, {data.draftSummary.bindingCount} düğme eşlemesi</dd></div>
         <div><dt>Yayındaki sürüm</dt><dd>{merchant.liveRevision}</dd></div>
@@ -107,6 +110,7 @@ export function SiteSettings({ data, onRefresh, onComplete }: { data: MerchantRe
       <div className="merchant-actions dashboard-install-actions"><Button variant="outline" disabled={pending} onClick={() => void action('preview')}>Kurulum önizlemesi</Button><Button disabled={pending || merchant.verifiedAt === null || !data.draftSummary || merchant.status === 'live' && merchant.liveRevision === merchant.draftRevision} onClick={() => { if (data.draftSummary) setConfirm({ merchant, summary: data.draftSummary }); }}>Mağazayı yayına al</Button></div>
       {preview && <div className="dashboard-install-preview"><p>Önizleme yalnızca mevcut yayındaki kataloğu gösterir. Taslak ayrı editörde açılır. Son geçerlilik: {formatDateTime(preview.expiresAt, merchant.timeZone)}.</p><a className="ui-return-link" href={preview.previewUrl} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" onClick={event => { if (Date.now() >= preview.expiresAt) { event.preventDefault(); setError('Önizleme süresi doldu. Yeni bağlantı oluşturun.'); } }}>Önizlemeyi aç</a></div>}
     </section>}
+    </div>
     <div className="dashboard-install-feedback"><p role="status">{pending ? 'İşleniyor…' : notice}</p><ErrorNotice message={error} />{onComplete && <Button disabled={pending || merchant.verifiedAt === null || verificationFailed} onClick={() => void action('finish')}>Kurulumu tamamla</Button>}</div>
     <Confirmation open={confirm !== null} title="Katalog taslağı yayına alınsın mı?" onClose={() => { if (!pending) setConfirm(null); }} onConfirm={() => void action('publish')} busy={pending} confirmLabel="Taslağı yayına al">{confirm && <p>Taslak sürüm {confirm.merchant.draftRevision}: {confirm.summary.productCount} ürün ve {confirm.summary.bindingCount} düğme eşlemesi, {confirm.merchant.name} mağaza adı ve {confirm.merchant.currency} para birimiyle birlikte yayına alınır. Ziyaretçiler bu sürümü görür. Mevcut siparişler değişmez.</p>}<ErrorNotice message={error} /></Confirmation>
   </section>;

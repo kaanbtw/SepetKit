@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Add01Icon, FloppyDiskIcon, PackageIcon } from "@hugeicons/core-free-icons";
+import { Add01Icon, Archive02Icon, FloppyDiskIcon, PackageIcon } from "@hugeicons/core-free-icons";
+import { Tooltip } from "@heroui/react";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Field, FieldLabel } from "./components/ui/field";
@@ -74,17 +75,17 @@ export function ProductCatalog({ merchant, disabled, onPendingChange, onSaved }:
     </> : <>
       {page.data.items.length > 0 ? <div className="ui-table-wrap"><table className="ui-table">
         <caption className="sr-only">Taslak ürünler</caption>
-        <thead><tr><th>Ürün</th><th>Fiyat</th><th>Durum</th><th>İşlemler</th></tr></thead>
+        <thead><tr><th>Ürün</th><th>Fiyat</th><th>Durum</th><th className="dashboard-product-actions-column"><span className="dashboard-product-actions-heading">İşlemler</span></th></tr></thead>
         <tbody>{page.data.items.map(product => <tr key={product.id}>
           <th scope="row"><div className="dashboard-product-identity">
             {product.imageUrl ? <img className="dashboard-product-thumbnail" src={product.imageUrl} alt="" loading="lazy" width={40} height={40} /> : <span className="dashboard-product-thumbnail dashboard-product-thumbnail--empty" aria-hidden="true"><HugeiconsIcon icon={PackageIcon} size={20} strokeWidth={1.75} /></span>}
             <span>{product.name}</span>
           </div></th>
           <td className="dashboard-product-price">{money(product.priceMinor, merchant.currency)}</td>
-          <td><span className="dashboard-product-status" data-status={product.status}>{product.status === "archived" ? "Arşiv" : product.status === "inactive" ? "Pasif" : "Aktif"}</span></td>
-          <td><div className="merchant-actions">
-            <Button variant="ghost" disabled={disabled || pending || editing || stale || discard !== null || action.kind === "archive"} onClick={() => begin(product)} aria-label={`${product.name} düzenle`}>Düzenle</Button>
-            <Button variant="ghost" disabled={disabled || pending || editing || stale || discard !== null || action.kind === "archive" || product.status === "archived"} onClick={() => { if (!busy.current && !disabled && discard === null) setAction({ kind: "archive", product, expectedDraftRevision: page.data.revision }); }} aria-label={`${product.name} arşivle`}>Arşivle</Button>
+          <td><span className="dashboard-product-status" data-status={product.status ?? "active"}>{product.status === "archived" ? "Arşiv" : product.status === "inactive" ? "Pasif" : "Aktif"}</span></td>
+          <td className="dashboard-product-actions-column"><div className="dashboard-product-actions">
+            <Button variant="ghost" className="dashboard-product-edit" disabled={disabled || pending || editing || stale || discard !== null || action.kind === "archive"} onClick={() => begin(product)} aria-label={`${product.name} düzenle`}>Düzenle</Button>
+            <Tooltip><Button variant="ghost" size="icon" className="dashboard-product-archive" disabled={disabled || pending || editing || stale || discard !== null || action.kind === "archive" || product.status === "archived"} onClick={() => { if (!busy.current && !disabled && discard === null) setAction({ kind: "archive", product, expectedDraftRevision: page.data.revision }); }} aria-label={`${product.name} arşivle`}><HugeiconsIcon icon={Archive02Icon} size={18} strokeWidth={1.75} aria-hidden="true" /></Button><Tooltip.Content>Arşivle</Tooltip.Content></Tooltip>
           </div></td>
         </tr>)}</tbody>
       </table></div> : <div className="dashboard-product-empty">
