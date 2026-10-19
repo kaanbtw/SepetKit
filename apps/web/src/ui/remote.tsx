@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { PropsWithChildren } from "react";
 import { createRemoteCache } from "./remote-cache";
 import type { RemoteCache } from "./remote-cache";
@@ -52,6 +52,13 @@ async function readResponse<T>(response: Response): Promise<T> {
 }
 export function storePath(id: string, suffix = ""): string { return `/api/merchants/${encodeURIComponent(id)}${suffix}`; }
 export function errorText(error: unknown): string { return error instanceof Error ? error.message : "İşlem tamamlanamadı."; }
+export type RemotePrefetch = (path: string) => Promise<void>;
+export function useRemotePrefetch(): RemotePrefetch {
+  const cache = useContext(RemoteContext)?.cache;
+  return useCallback(async (path: string) => {
+    try { await cache?.read(path); } catch {}
+  }, [cache]);
+}
 export type Remote<T> = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; data: T; requestRevision: number };
 export function useRemote<T>(path: string | null, revision = 0): Remote<T> {
   const context = useContext(RemoteContext);

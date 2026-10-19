@@ -8,6 +8,8 @@ import { Choice, Confirmation, money } from "./ui/application";
 import { ErrorNotice, Loading } from "./ui/loading";
 import { api, errorText, storePath, useRemote } from "./ui/remote";
 import { formatDateTime, localDayBoundary } from "@sepetkit/contracts/date-time";
+import { initialOrdersMode, ordersPath } from "./panel-requests";
+import type { OrdersFilter } from "./panel-requests";
 
 const paymentLabels = { pending: 'Bekliyor', paid: 'Ödendi', failed: 'Başarısız', expired: 'Süresi doldu' };
 const deliveryLabels: Readonly<Record<EmailDeliveryStatus, string>> = {
@@ -48,7 +50,6 @@ function OrderNotifications({ items }: { items: readonly OrderNotification[] }) 
     </section>
   );
 }
-export type OrdersFilter = '' | 'pending' | 'paid' | 'failed' | 'expired' | 'awaiting_fulfillment';
 
 const checklistPanels: Readonly<Record<string, string>> = { site: "site", products: "store", bindings: "editor", publish: "site", payment: "payments" };
 
@@ -124,7 +125,7 @@ export function Overview({ merchant, payments, revision, onNavigate, onOpenOrder
   );
 }
 export function OrdersPage({ merchantId, timeZone, initialFilter = '' }: { merchantId: string; timeZone: string; initialFilter?: OrdersFilter }) {
-  const [query, setQuery] = useState(''); const [search, setSearch] = useState(''); const [status, setStatus] = useState<string>(initialFilter); const [mode, setMode] = useState(initialFilter === 'paid' || initialFilter === 'awaiting_fulfillment' ? 'live' : ''); const [cursor, setCursor] = useState(''); const [history, setHistory] = useState<string[]>([]); const [reload, setReload] = useState(0); const [selected, setSelected] = useState(''); const [confirm, setConfirm] = useState(false); const [pending, setPending] = useState(false); const [error, setError] = useState('');
+  const [query, setQuery] = useState(''); const [search, setSearch] = useState(''); const [status, setStatus] = useState<string>(initialFilter); const [mode, setMode] = useState<string>(() => initialOrdersMode(initialFilter)); const [cursor, setCursor] = useState(''); const [history, setHistory] = useState<string[]>([]); const [reload, setReload] = useState(0); const [selected, setSelected] = useState(''); const [confirm, setConfirm] = useState(false); const [pending, setPending] = useState(false); const [error, setError] = useState('');
   useEffect(() => { setStatus(initialFilter); if (initialFilter === 'paid' || initialFilter === 'awaiting_fulfillment') setMode('live'); setCursor(''); setHistory([]); setSelected(''); setConfirm(false); }, [initialFilter, merchantId]);
   const [from, setFrom] = useState(""); const [to, setTo] = useState("");
   useEffect(() => { const timer = window.setTimeout(() => { setSearch(query); setCursor(''); setHistory([]); }, 300); return () => window.clearTimeout(timer); }, [query]);
@@ -135,10 +136,7 @@ export function OrdersPage({ merchantId, timeZone, initialFilter = '' }: { merch
     } catch { return { from: "", to: "", error: "Geçerli bir tarih aralığı seçin; başlangıç günü bitişten sonra olamaz." }; }
   }, [from, to, timeZone]);
   const dateError = dateRange.error;
-  const params = new URLSearchParams({ limit: '25', q: search, status, mode, cursor });
-  if (dateRange.from) params.set("from", dateRange.from);
-  if (dateRange.to) params.set("to", dateRange.to);
-  const state = useRemote<OrdersResponse>(dateError ? null : storePath(merchantId, `/orders?${params}`), reload);
+  const state = useRemote<OrdersResponse>(dateError ? null : ordersPath(merchantId, { search, status, mode, cursor, from: dateRange.from, to: dateRange.to }), reload);
   const detail = useRemote<OrderDetail>(selected ? storePath(merchantId, `/orders/${encodeURIComponent(selected)}`) : null, reload);
   async function fulfill() { if (!selected || pending) return; setPending(true); setError(''); try { await api<{ order: OrderDetail }>(storePath(merchantId, `/orders/${encodeURIComponent(selected)}/fulfill`), { method: 'POST', body: '{}' }); setConfirm(false); setReload(value => value + 1); } catch (error) { setError(errorText(error)); } finally { setPending(false); } }
   return <section className="merchant-panel dashboard-page"><div className="merchant-section-heading"><p>Ödemeyi sağlayıcı doğrular; tamamlama ürünün teslimini veya hizmetin bitişini belirtir. Tarihler: {timeZone}.</p></div>

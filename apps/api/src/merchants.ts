@@ -128,6 +128,7 @@ export async function handleMerchantRequest(request:Request,env:MerchantEnv,_ctx
  env.DB.prepare(`INSERT INTO catalog_state SELECT id,'draft',name,currency,'{}' FROM merchant WHERE id=? AND ${ownerGuard}`).bind(id,session.user.id,session.session.id),env.DB.prepare(`INSERT INTO catalog_state SELECT id,'live',name,currency,'{}' FROM merchant WHERE id=? AND ${ownerGuard}`).bind(id,session.user.id,session.session.id)]);if(r[0].meta.changes!==1)return json({error:'unauthenticated'},401);const row=await env.DB.prepare(`SELECT ${columns} FROM merchant WHERE id=? AND ${ownerGuard}`).bind(id,session.user.id,session.session.id).first<MerchantRow>();return row?response(row,env,201):json({error:'unauthenticated'},401);
  }
  if(!isUuid(merchantId))return json({error:'not_found'},404);const a:Authority={merchantId,userId:session.user.id,sessionId:session.session.id};
+ if(request.method==='GET'&&(action==='products'||action.startsWith('products/')))return await handleProducts(request,env.DB,a,action==='products'?undefined:action.slice(9));
  if(!action&&request.method==='GET'){
  const row=await env.DB.prepare(`SELECT ${columns} FROM merchant WHERE id=? AND ${ownerGuard}`).bind(merchantId,a.userId,a.sessionId).first<MerchantRow>();
  if(!row)return json({error:'merchant_forbidden'},403);

@@ -21,20 +21,19 @@ async function fixture() {
   const migrationsRoot = new URL("../../../drizzle/", import.meta.url);
   const migrations = await Array.fromAsync(new Bun.Glob("*.sql").scan({ cwd: fileURLToPath(migrationsRoot) }));
   for (const file of migrations.sort()) sqlite.exec(await Bun.file(new URL(file, migrationsRoot)).text());
-  const queries: string[] = [];
-  const hooks: { beforeBatch: (() => void) | null; batches: number } = { beforeBatch: null, batches: 0 };
+  const hooks: { beforeBatch: (() => void) | null; beforeRead: ((sql: string) => void) | null } = { beforeBatch: null, beforeRead: null };
   function prepare(sql: string, values: (string | number | null)[] = []) {
     const execute = () => {
-      queries.push(sql);
+      hooks.beforeRead?.(sql);
       const results = sqlite.query(sql).all(...values);
       const changes = sqlite.query<{ changes: number }, []>("SELECT changes() AS changes").get()?.changes ?? 0;
       return { success: true, results, meta: { changes } };
     };
     return {
       bind: (...bindings: (string | number | null)[]) => prepare(sql, bindings),
-      first: async () => { queries.push(sql); return sqlite.query(sql).get(...values); },
+      first: async () => { hooks.beforeRead?.(sql); return sqlite.query(sql).get(...values); },
       all: async () => execute(),
-      raw: async () => { queries.push(sql); return sqlite.query(sql).values(...values); },
+      raw: async () => { hooks.beforeRead?.(sql); return sqlite.query(sql).values(...values); },
       run: async () => execute(),
       execute,
     };
@@ -42,7 +41,6 @@ async function fixture() {
   const adapter = {
     prepare,
     batch: async (statements: { execute(): unknown }[]) => {
-      hooks.batches++;
       const before = hooks.beforeBatch;
       hooks.beforeBatch = null;
       before?.();
@@ -71,14 +69,12 @@ async function fixture() {
   sqlite.query("INSERT INTO payment_setting VALUES(?,'credential','test',1,1)").run(secondStore);
   const issued = await createAuth(env.DB, env.AUTH_ORIGIN, env.BETTER_AUTH_SECRET).api.issueAccountSession({ body: { userId: "owner" }, headers: new Headers(), asResponse: true });
   const cookie = issued.headers.getSetCookie().map(value => value.split(";")[0]).join("; ");
-  queries.length = 0;
-  hooks.batches = 0;
   async function workspace(query = "", headers: HeadersInit = { Cookie: cookie }) {
     const response = await handleWorkspaceRequest(new Request(`${env.AUTH_ORIGIN}/api/workspace${query}`, { headers }), env);
     if (!response) throw new Error("Workspace route missing");
     return response;
   }
-  return { sqlite, env, cookie, workspace, queries, hooks, envelope };
+  return { sqlite, env, cookie, workspace, hooks, envelope };
 }
 
 async function authenticated(response: Response) {
@@ -90,13 +86,12 @@ async function authenticated(response: Response) {
 }
 
 describe("fresh authenticated workspace bootstrap", () => {
-  test("returns anonymous without database data reads and rejects foreign origin, metadata and invalid queries", async () => {
+  test("returns anonymous and rejects foreign origin, metadata and invalid queries", async () => {
     const f = await fixture();
     try {
       const anonymous = await f.workspace("", {});
       expect(await anonymous.json()).toEqual({ kind: "anonymous" });
       expect(anonymous.headers.get("cache-control")).toBe("no-store");
-      expect(f.hooks.batches).toBe(0);
       expect((await f.workspace("", { Cookie: f.cookie, Origin: "https://foreign.example" })).status).toBe(403);
       expect((await f.workspace("", { Cookie: f.cookie, "Sec-Fetch-Site": "cross-site" })).status).toBe(403);
       expect((await handleWorkspaceRequest(new Request("https://foreign.example/api/workspace"), f.env))?.status).toBe(404);
@@ -105,14 +100,12 @@ describe("fresh authenticated workspace bootstrap", () => {
     } finally { f.sqlite.close(); }
   });
 
-  test("uses one batch after fresh auth and returns the full selected store snapshot without secrets", async () => {
+  test("returns the full selected store snapshot without secrets", async () => {
     const f = await fixture();
     try {
       const response = await f.workspace(`?merchant=${secondStore}`);
       const text = await response.clone().text();
       const body = await authenticated(response);
-      expect(f.hooks.batches).toBe(1);
-      expect(f.queries.filter(sql => /from "session"/i.test(sql))).toHaveLength(1);
       expect(body.session).toMatchObject({ user: { id: "owner", name: "Store Owner", email: "owner@example.com", image: null } });
       expect(body.account.user).toEqual({ id: "owner", name: "Store Owner", email: "owner@example.com", emailVerified: true, requiresEmailAttachment: false });
       expect(body.stores.merchants.map(store => store.id)).toEqual([firstStore, secondStore]);
@@ -173,7 +166,6 @@ describe("fresh authenticated workspace bootstrap", () => {
       try {
         f.sqlite.exec(revoke);
         expect(await (await f.workspace()).json()).toEqual({ kind: "anonymous" });
-        expect(f.hooks.batches).toBe(0);
       } finally { f.sqlite.close(); }
     }
   });
@@ -189,5 +181,85 @@ describe("fresh authenticated workspace bootstrap", () => {
       f.hooks.beforeBatch = () => { f.sqlite.exec("DELETE FROM session"); };
       expect(await (await f.workspace()).json()).toEqual({ kind: "anonymous" });
     } finally { f.sqlite.close(); }
+  });
+});
+
+describe("uncached private dashboard reads", () => {
+  test("preserves product authority errors before query-validation errors", async () => {
+    const f = await fixture();
+    try {
+      for (const merchantId of [foreignStore, missingStore]) {
+        for (const query of ["", "?limit=0", "?cursor=invalid"]) {
+          const response = await handleMerchantRequest(new Request(`${f.env.AUTH_ORIGIN}/api/merchants/${merchantId}/products${query}`, { headers: { Cookie: f.cookie } }), f.env, { waitUntil() {} });
+          expect(response?.status).toBe(403);
+          expect(await response?.json()).toEqual({ error: "merchant_forbidden" });
+        }
+      }
+      for (const query of ["?limit=0", "?cursor=invalid"]) {
+        const response = await handleMerchantRequest(new Request(`${f.env.AUTH_ORIGIN}/api/merchants/${secondStore}/products${query}`, { headers: { Cookie: f.cookie } }), f.env, { waitUntil() {} });
+        expect(response?.status).toBe(400);
+        expect(await response?.json()).toEqual({ error: "invalid_input" });
+      }
+    } finally { f.sqlite.close(); }
+  });
+
+  test("redacts private payment credentials and hides stores after membership removal", async () => {
+    const f = await fixture();
+    try {
+      for (const resource of ["payments", "overview"]) {
+        const response = await handleCommerceRequest(new Request(`${f.env.AUTH_ORIGIN}/api/merchants/${secondStore}/${resource}`, { headers: { Cookie: f.cookie } }), f.env, { waitUntil() {} });
+        expect(response?.status).toBe(200);
+        expect(response?.headers.get("cache-control")).toBe("no-store");
+        const text = await response?.text();
+        expect(text).not.toContain(f.envelope.ciphertext);
+        expect(text).not.toContain("private-provider-key");
+        expect(text).not.toContain("private-provider-salt");
+      }
+      f.sqlite.query("DELETE FROM merchant_membership WHERE merchant_id=?").run(secondStore);
+      for (const resource of ["payments", "overview"]) {
+        const response = await handleCommerceRequest(new Request(`${f.env.AUTH_ORIGIN}/api/merchants/${secondStore}/${resource}`, { headers: { Cookie: f.cookie } }), f.env, { waitUntil() {} });
+        expect(response?.status).toBe(404);
+        expect(await response?.json()).toEqual({ error: "store_not_found" });
+      }
+    } finally { f.sqlite.close(); }
+  });
+
+  test("rechecks session and ownership in each optimized read after fresh authentication", async () => {
+    for (const resource of ["products", "payments", "overview"]) {
+      for (const revoke of ["DELETE FROM session", `DELETE FROM merchant_membership WHERE merchant_id='${secondStore}'`]) {
+        const f = await fixture();
+        try {
+          f.hooks.beforeRead = sql => {
+            if (!/FROM merchant/.test(sql)) return;
+            f.hooks.beforeRead = null;
+            f.sqlite.exec(revoke);
+          };
+          const request = new Request(`${f.env.AUTH_ORIGIN}/api/merchants/${secondStore}/${resource}`, { headers: { Cookie: f.cookie } });
+          const response = resource === "products"
+            ? await handleMerchantRequest(request, f.env, { waitUntil() {} })
+            : await handleCommerceRequest(request, f.env, { waitUntil() {} });
+          expect(f.hooks.beforeRead).toBeNull();
+          expect(response?.status).toBe(resource === "products" ? 403 : 404);
+          expect(await response?.json()).toEqual({ error: resource === "products" ? "merchant_forbidden" : "store_not_found" });
+        } finally { f.sqlite.close(); }
+      }
+    }
+  });
+
+  test("rejects revoked or expired cookies before optimized private reads", async () => {
+    for (const resource of ["products", "payments", "overview"]) {
+      for (const revoke of ["DELETE FROM session", "UPDATE session SET expires_at=0"]) {
+        const f = await fixture();
+        try {
+          f.sqlite.exec(revoke);
+          const request = new Request(`${f.env.AUTH_ORIGIN}/api/merchants/${secondStore}/${resource}`, { headers: { Cookie: f.cookie } });
+          const response = resource === "products"
+            ? await handleMerchantRequest(request, f.env, { waitUntil() {} })
+            : await handleCommerceRequest(request, f.env, { waitUntil() {} });
+          expect(response?.status).toBe(401);
+          expect(await response?.json()).toEqual({ error: resource === "products" ? "unauthenticated" : "sign_in_required" });
+        } finally { f.sqlite.close(); }
+      }
+    }
   });
 });

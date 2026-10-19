@@ -10,6 +10,7 @@ import { Choice, Confirmation, money, useDirty } from "./ui/application";
 import { ErrorNotice, Loading } from "./ui/loading";
 import { api, ApiError, errorText, storePath, useRemote } from "./ui/remote";
 import { parseMoneyInput } from "./ui/checkout-handoff";
+import { productsPath } from "./panel-requests";
 
 type Action = { kind: "none" } | { kind: "edit"; product: Product | null; expectedDraftRevision: number } | { kind: "archive"; product: Product; expectedDraftRevision: number };
 export function ProductCatalog({ merchant, disabled, onPendingChange, onSaved }: { merchant: MerchantView; disabled: boolean; onPendingChange: (pending: boolean) => void; onSaved: (summary: DraftSummary) => void }) {
@@ -18,8 +19,7 @@ export function ProductCatalog({ merchant, disabled, onPendingChange, onSaved }:
   const [discard, setDiscard] = useState<"cancel" | "reload" | null>(null);
   const reloadInFlight = useRef<number | null>(null);
   useEffect(() => { const timer = window.setTimeout(() => { setSearch(query); setCursor(""); setHistory([]); }, 300); return () => window.clearTimeout(timer); }, [query]);
-  const params = new URLSearchParams({ channel: "draft", limit: "25", q: search, sort, cursor });
-  const page = useRemote<ProductPage>(storePath(merchant.id, `/products?${params}`), reload);
+  const page = useRemote<ProductPage>(productsPath(merchant.id, { search, sort, cursor }), reload);
   const editing = action.kind === "edit";
   const dirty = editing && (action.product ? name !== action.product.name || price !== (action.product.priceMinor / 100).toFixed(2) || imageUrl !== (action.product.imageUrl ?? "") || status !== (action.product.status ?? "active") : Boolean(name || price || imageUrl || status !== "active"));
   useDirty(dirty, pending);

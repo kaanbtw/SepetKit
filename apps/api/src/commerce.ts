@@ -99,11 +99,9 @@ async function checkoutContext(request: Request, env: CommerceEnv): Promise<Chec
   if (store.mode === "live" && !livePaymentsAllowed(env)) throw new CommerceError(409, "live_payments_disabled");
   return { storeName: store.storeName, privacyUrl: store.privacyUrl, termsUrl: store.termsUrl, refundPolicyUrl: store.refundPolicyUrl };
 }
-async function authority(request: Request, env: CommerceEnv, merchantId: string): Promise<Authority> {
+async function sessionAuthority(request: Request, env: CommerceEnv, merchantId: string): Promise<Authority> {
   const result = await createAuth(env.DB, env.AUTH_ORIGIN, env.BETTER_AUTH_SECRET).api.getSession({ headers: request.headers, query: { disableCookieCache: true } });
   if (!result) throw new CommerceError(401, "sign_in_required");
-  const allowed = await env.DB.prepare(`SELECT merchant.id FROM merchant WHERE merchant.id=? AND ${ownerGuard}`).bind(merchantId, result.user.id, result.session.id).first();
-  if (!allowed) throw new CommerceError(404, "store_not_found");
   return { merchantId, userId: result.user.id, sessionId: result.session.id };
 }
 async function credential(env: CommerceEnv, id: string, merchantId: string) {
@@ -411,7 +409,11 @@ export function createCommerceHandlers(dependencies: Dependencies): CommerceHand
       } else if (privateRoute) {
         const merchantId = decodeURIComponent(privateRoute[1]), resource = privateRoute[2];
         if (request.method !== "GET" && request.headers.get("Origin") !== new URL(env.AUTH_ORIGIN).origin) throw new CommerceError(403, "invalid_origin");
-        const auth = await authority(request, env, merchantId);
+        const auth = await sessionAuthority(request, env, merchantId);
+        if (request.method !== "GET" || resource !== "payments" && resource !== "overview") {
+          const allowed = await env.DB.prepare(`SELECT merchant.id FROM merchant WHERE merchant.id=? AND ${ownerGuard}`).bind(merchantId, auth.userId, auth.sessionId).first();
+          if (!allowed) throw new CommerceError(404, "store_not_found");
+        }
         if (resource === "payments" && request.method === "GET") response = json(await settings(env, auth));
         else if (resource === "payments" && request.method === "PUT") response = json(await saveSettings(request, env, auth));
         else if (resource === "payments/test" && request.method === "POST") {

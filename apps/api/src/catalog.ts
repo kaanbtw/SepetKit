@@ -138,7 +138,8 @@ export function clearDraftMappings(db: D1Database, merchantId: string, gate: str
   ];
 }
 
-export function parseProductQuery(params: URLSearchParams) {
+export type ProductQuery = { channel: "draft" | "live"; sort: string; limit: number; q: string; cursor: string | null };
+export function parseProductQuery(params: URLSearchParams): ProductQuery {
   const channel = params.get("channel") ?? "draft";
   const sort = params.get("sort") ?? "name";
   const limit = Number(params.get("limit") ?? 25);
@@ -235,19 +236,27 @@ export async function handleProducts(
   allowLocalImages = false,
 ): Promise<Response> {
   if (request.method === "GET") {
-    const query = parseProductQuery(new URL(request.url).searchParams);
+    let query: ProductQuery;
     let cursor: { revision: number; value: string | number; id: string } | null = null;
-    if (query.cursor) {
-      try {
-        const value = record(JSON.parse(decodeURIComponent(query.cursor)));
-        if (typeof value.revision !== "number" || typeof value.id !== "string" ||
-            (typeof value.value !== "string" && typeof value.value !== "number") ||
-            value.merchantId !== authority.merchantId || value.channel !== query.channel ||
-            value.sort !== query.sort || value.q !== query.q) throw new Error("invalid_cursor");
-        cursor = { revision: value.revision, value: value.value, id: value.id };
-      } catch {
-        throw new TypeError("invalid_cursor");
+    try {
+      query = parseProductQuery(new URL(request.url).searchParams);
+      if (query.cursor) {
+        try {
+          const value = record(JSON.parse(decodeURIComponent(query.cursor)));
+          if (typeof value.revision !== "number" || typeof value.id !== "string" ||
+              (typeof value.value !== "string" && typeof value.value !== "number") ||
+              value.merchantId !== authority.merchantId || value.channel !== query.channel ||
+              value.sort !== query.sort || value.q !== query.q) throw new Error("invalid_cursor");
+          cursor = { revision: value.revision, value: value.value, id: value.id };
+        } catch {
+          throw new TypeError("invalid_cursor");
+        }
       }
+    } catch (error) {
+      const allowed = await db.prepare(`SELECT id FROM merchant WHERE id=? AND ${ownerGuard}`)
+        .bind(authority.merchantId, authority.userId, authority.sessionId).first();
+      if (!allowed) return json({ error: "merchant_forbidden" }, 403);
+      throw error;
     }
     const order = query.sort === "price" ? "price_minor" : query.sort === "created" ? "created_at" : "name COLLATE NOCASE";
     const escapedSearch = query.q.replace(/[\\%_]/g, "\\$&");
