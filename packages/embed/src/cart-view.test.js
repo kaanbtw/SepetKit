@@ -103,17 +103,28 @@ describe('cart controller behavior', () => {
     expect(fixture.controller.getItems()).toEqual([{ productId, quantity: 1 }]);
   });
 });
-test('cart keyboard focus stays inside its own panel and Escape restores launcher', () => {
+test('cart keyboard focus stays inside its own panel and Escape restores the actual opener', () => {
   const fixture = cartFixture();
   fixture.controller.addProduct(productId);
-  const launcher = fixture.button('Sepeti aç (1)');
-  launcher.click();
+  let restored = false;
+  const opener = { isConnected: true, matches: selector => selector.startsWith('button,'), closest: () => null, getClientRects: () => [{}], focus() { restored = true; } };
+  fixture.controller.open(opener);
   expect(fixture.container.shadowRoot.activeElement.textContent).toBe('Kapat');
   let prevented = false;
   fixture.documentEvents.get('keydown')({key:'Tab',shiftKey:true,preventDefault(){prevented=true;}});
   expect(prevented).toBe(true);
   expect(fixture.container.shadowRoot.activeElement.textContent).toBe('Ödemeye geç');
   fixture.documentEvents.get('keydown')({key:'Escape',preventDefault(){}});
-  expect(fixture.container.shadowRoot.activeElement).toBe(launcher);
-  expect(launcher.attributes.get('aria-expanded')).toBe('false');
+  expect(restored).toBe(true);
+});
+test('closing never focuses a replacement when the actual opener was removed', () => {
+  const fixture = cartFixture();
+  let restored = false;
+  const opener = { isConnected: true, focus() { restored = true; } };
+  fixture.controller.open(opener);
+  fixture.controller.open({ focus() { throw new Error('Opening must be idempotent'); } });
+  opener.isConnected = false;
+  fixture.button('Kapat').click();
+  expect(restored).toBe(false);
+  expect(fixture.events.filter(event => event.type === 'cart-open')).toHaveLength(1);
 });

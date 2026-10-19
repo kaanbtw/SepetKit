@@ -11,7 +11,9 @@ export type Product = Readonly<{
   metadata?: Readonly<Record<string, string>>;
 }>;
 export type Target = Readonly<{ pathname: string; selector: string }>;
-export type Binding = Readonly<{ kind: "existing"; id: string; productId: string; target: Target }>;
+export type ProductBinding = Readonly<{ kind: "existing"; id: string; productId: string; target: Target }>;
+export type CartBinding = Readonly<{ kind: "cart"; id: string; target: Target }>;
+export type Binding = ProductBinding | CartBinding;
 export type StoreDocument = Readonly<{
   version: 1;
   storeName: string;
@@ -109,17 +111,26 @@ export function parseStoreDocument(input: unknown): StoreDocument {
   const bindings: Binding[] = value.bindings.map(item => {
     const binding = object(item);
     const target = object(binding.target);
-    if (binding.kind !== "existing" || !isUuid(binding.id) || !isUuid(binding.productId) ||
-        !productIds.has(binding.productId) || typeof target.pathname !== "string" ||
-        !target.pathname.startsWith("/") || /[?#\s]/.test(target.pathname) ||
-        typeof target.selector !== "string" || !target.selector.trim() || target.selector.length > 512) {
+    const keys = binding.kind === "existing" ? ["kind", "id", "productId", "target"] : ["kind", "id", "target"];
+    if ((binding.kind !== "existing" && binding.kind !== "cart") ||
+        Object.keys(binding).some(key => !keys.includes(key)) ||
+        Object.keys(target).some(key => !["pathname", "selector"].includes(key)) ||
+        !isUuid(binding.id) ||
+        binding.kind === "existing" && (!isUuid(binding.productId) || !productIds.has(binding.productId)) ||
+        typeof target.pathname !== "string" || !target.pathname.startsWith("/") ||
+        target.pathname.length > 2048 || /[?#\s\u0000-\u001f\u007f]/.test(target.pathname) ||
+        typeof target.selector !== "string" || !target.selector.trim() || target.selector.length > 512 ||
+        /[\u0000-\u001f\u007f]/.test(target.selector)) {
       throw new TypeError("invalid_input");
     }
     const position = JSON.stringify([target.pathname, target.selector]);
-    if (positions.has(position) || bindingIds.has(binding.id)) throw new TypeError("invalid_input");
+    if (positions.has(position) || bindingIds.has(binding.id.toLowerCase())) throw new TypeError("invalid_input");
     positions.add(position);
-    bindingIds.add(binding.id);
-    return { kind: "existing", id: binding.id, productId: binding.productId, target: { pathname: target.pathname, selector: target.selector } };
+    bindingIds.add(binding.id.toLowerCase());
+    const parsedTarget = { pathname: target.pathname, selector: target.selector };
+    if (binding.kind === "cart") return { kind: "cart", id: binding.id, target: parsedTarget };
+    if (!isUuid(binding.productId)) throw new TypeError("invalid_input");
+    return { kind: "existing", id: binding.id, productId: binding.productId, target: parsedTarget };
   });
   return { version: 1, storeName: value.storeName, currency: value.currency, products, bindings };
 }

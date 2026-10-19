@@ -13,6 +13,7 @@ import { applyDevelopmentMigrations } from "./development-migrations";
 import { DevelopmentProviders } from "@sepetkit/api/tooling/development-providers";
 import { canonicalCartAppearance,parseAppearanceSnapshot } from "@sepetkit/contracts/cart-appearance";
 import { SADE_PRODUCTS } from "@sepetkit/api/tooling/sade-store";
+import { parseStoreDocument } from "@sepetkit/contracts/editor-document";
 
 const workerPath = process.argv[2] ?? repositoryPaths.demoWorkerPath;
 const stateDirectory = await mkdtemp(join(tmpdir(), "sepet-local-demo-proof-"));
@@ -200,6 +201,7 @@ async function checkSadeCutover() {
       const ownerTarget = SADE_PRODUCTS[0];
       assert(ownerTarget);
       const ownerBinding = { id: crypto.randomUUID(), productId: unrelatedId, selector: ownerTarget.selector };
+      const ownerCartBinding = { kind: "cart", id: crypto.randomUUID(), target: { pathname: "/dev/store", selector: ".cart-button" } };
       const archivedId = pendingDraft
         ? text(object((await api(`${base}/products`, "POST", { expectedDraftRevision: merchant.draftRevision, product: { name: "Arşivlenen ürün", priceMinor: 6200 } })).item).id)
         : null;
@@ -211,6 +213,7 @@ async function checkSadeCutover() {
         { kind: "existing", id: crypto.randomUUID(), productId: unrelatedId, target: { pathname: "/dev/store", selector: ".merchant-owned-button" } },
         ...(pendingDraft ? [{ kind: "existing", id: ownerBinding.id, productId: ownerBinding.productId, target: { pathname: "/dev/store", selector: ownerBinding.selector } }] : []),
         ...(archivedId ? [{ kind: "existing", id: crypto.randomUUID(), productId: archivedId, target: { pathname: "/dev/store", selector: ".archived-merchant-button" } }] : []),
+        ownerCartBinding,
       ] });
       const embedCode = text((await api(base)).embedCode);
       const installationToken = /data-sepet-token="([0-9a-f]{64})"/.exec(embedCode)?.[1];
@@ -281,7 +284,10 @@ async function checkSadeCutover() {
       merchant = await read();
       assert.equal(merchant.name, originalLive.name, "Source cutover does not rename the merchant");
       assert.equal(merchant.websiteUrl, `${origin}/dev/store`, "Source cutover retains local origin authority");
-      assert.deepEqual(parseAppearanceSnapshot((await api(`${base}/editor/read`, "POST", { token: editorToken, pathname: "/dev/store" })).cartAppearance), savedAppearance, "Source cutover retains saved appearance and its revision");
+      const restoredEditor = await api(`${base}/editor/read`, "POST", { token: editorToken, pathname: "/dev/store" });
+      assert.deepEqual(parseAppearanceSnapshot(restoredEditor.cartAppearance), savedAppearance, "Source cutover retains saved appearance and its revision");
+      assert.deepEqual(parseStoreDocument(object(restoredEditor.draft).document).bindings.filter(binding => binding.kind === "cart"), [ownerCartBinding], "Source cutover preserves the owner's draft cart button mapping");
+      assert.deepEqual(parseStoreDocument(object(restoredEditor.live).document).bindings.filter(binding => binding.kind === "cart"), [ownerCartBinding], "Source cutover preserves the published cart button mapping");
       assert.deepEqual(await preserved(), originalState, "Source cutover preserves profile, orders and payment credentials");
       for (const original of originalProducts) {
         const id = text(object(original).id);
@@ -393,8 +399,9 @@ try {
   assert.equal((await fetch(new URL(configurationPath, host.origin), { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403, "Originless cross-site reads are not upgraded");
   const configurationResponse = await fetch(new URL(configurationPath, host.origin), { headers: { "Sec-Fetch-Site": "same-origin" } });
   assert.equal(configurationResponse.status, 200, "Actual same-origin demo SDK can read its public configuration");
-  const configuration = z.object({ siteRevision: z.number(), publicationRevision: z.number(), checkoutEnabled: z.boolean(), live: z.object({ document: z.object({ products: z.array(z.object({ id: z.string(), priceMinor: z.number(), status: z.string().optional() })), bindings: z.array(z.object({ productId: z.string(), target: z.object({ pathname: z.string() }) })) }) }) }).parse(await configurationResponse.json());
-  const product = configuration.live.document.products.find(value => value.status !== "inactive" && value.status !== "archived" && configuration.live.document.bindings.some(binding => binding.productId === value.id && binding.target.pathname === "/dev/store"));
+  const configuration = z.object({ siteRevision: z.number(), publicationRevision: z.number(), checkoutEnabled: z.boolean(), live: z.object({ document: z.unknown() }) }).parse(await configurationResponse.json());
+  const document = parseStoreDocument(configuration.live.document);
+  const product = document.products.find(value => value.status !== "inactive" && value.status !== "archived" && document.bindings.some(binding => binding.kind === "existing" && binding.productId === value.id && binding.target.pathname === "/dev/store"));
   assert(product && configuration.checkoutEnabled, "Published mapped product admits a checkout");
   const checkoutBody = { merchantId: store.id, installationToken: token, siteRevision: configuration.siteRevision, publicationRevision: configuration.publicationRevision, idempotencyKey: crypto.randomUUID(), items: [{ productId: product.id, quantity: 2 }], customer: { name: "Deniz Demo", email: "buyer-dev-smoke@sepetkit.example", phone: "+905550000001", address: "Yerel demo adresi 12" }, consent: true };
   const pending = checkoutSchema.parse(await json("/api/public/checkout", { method: "POST", body: JSON.stringify(checkoutBody) }));

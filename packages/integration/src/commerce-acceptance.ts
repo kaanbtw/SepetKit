@@ -390,6 +390,64 @@ export async function runCommerceAcceptance(options: CommerceAcceptanceOptions):
     assert.deepEqual(parseAppearanceSnapshot(publishedPublic.value.cartAppearance), appearance, "Publication preserves the customized cart read payload");
     assert.deepEqual(await persistedAppearance(), originalAppearance, "Retired writes and mapping publication preserve the exact appearance DB record");
   }
+  {
+    const cartStore = await createStore(ownerCookie, "Mapped empty cart", "mapped-cart.sepetkit.example.com", []);
+    const base = `/api/merchants/${cartStore.id}`;
+    const grant = await expectJson(await request(`${base}/editor-session`, "POST", { siteRevision: cartStore.siteRevision, channelId: crypto.randomUUID() }, ownerCookie), 200, "Issue a real cart mapping editor grant");
+    let token = text(grant.token, "Cart mapping editor token");
+    let revision = cartStore.draftRevision;
+    const read = async (path: string) => expectJson(await request(`${base}/editor/read`, "POST", { token, pathname: path }, ownerCookie), 200, "Read path-scoped cart mappings");
+    const save = async (path: string, bindings: readonly Binding[]) => {
+      const result = await expectJson(await request(`${base}/editor/save`, "POST", { token, pathname: path, expectedDraftRevision: revision, bindings }, ownerCookie), 200, "Save merchant cart mappings without a product");
+      revision = integer(object(result.draft).revision, "Cart mapping draft revision");
+      return result;
+    };
+    const productsCart: Binding = { kind: "cart", id: crypto.randomUUID(), target: { pathname: "/products", selector: "#merchant-cart" } };
+    const offersCart: Binding = { kind: "cart", id: crypto.randomUUID(), target: { pathname: "/offers", selector: "#offers-cart" } };
+    const initial = await embedConfig(cartStore);
+    assert(initial.kind === "modified");
+    const saved = await save("/products", [productsCart]);
+    assert.equal(parseStoreDocument(object(saved.draft).document).products.length, 0, "A real product-free store can map its cart");
+    assert.deepEqual(parseStoreDocument(object(saved.live).document).bindings, [], "Cart saves cannot publish themselves");
+    await reject(await request(`${base}/editor/save`, "POST", { token, pathname: "/products", expectedDraftRevision: cartStore.draftRevision, bindings: [] }, ownerCookie), 409, "Stale cart removal cannot overwrite a saved mapping");
+    await reject(await request(`${base}/editor/save`, "POST", { token, pathname: "/products", expectedDraftRevision: revision, bindings: [{ ...productsCart, productId: crypto.randomUUID() }] }, ownerCookie), 400, "Cart mappings cannot carry a product reference");
+    await save("/offers", [offersCart]);
+    assert.deepEqual(parseStoreDocument(object((await read("/products")).draft).document).bindings, [productsCart], "Saving another path retains the first cart mapping");
+    assert((await embedConfig(cartStore, initial.etag)).kind === "unchanged", "Cart drafts leave the live public cache unchanged");
+    const summary = object((await expectJson(await request(base, "GET", undefined, ownerCookie), 200, "Read cart-only draft summary")).draftSummary);
+    assert.equal(summary.hasSavedMapping, true, "Cart-only stores report saved mappings");
+    assert.equal(summary.bindingCount, 2, "The mapping summary includes cart controls on both paths");
+    const published = await expectJson(await request(`${base}/editor/publish`, "POST", { token, pathname: "/products", expectedDraftRevision: revision }, ownerCookie), 200, "Publish the cart mapping with the normal revision-bound editor action");
+    const firstPublication = integer(object(published.live).revision, "First cart publication revision");
+    const live = await embedConfig(cartStore, initial.etag);
+    assert(live.kind === "modified" && live.etag !== initial.etag, "Publishing a cart mapping invalidates its public validator");
+    assert.deepEqual(parseStoreDocument(object(live.value.live).document).bindings, [productsCart], "Visitors receive the published cart mapping without catalog products");
+    const changedCart: Binding = { ...productsCart, target: { pathname: "/products", selector: "#replacement-cart" } };
+    await save("/products", [changedCart]);
+    await expectJson(await request(`${base}/editor/publish`, "POST", { token, pathname: "/products", expectedDraftRevision: revision }, ownerCookie), 200, "Publish a remapped merchant cart control");
+    await save("/products", []);
+    const beforeRollback = await embedConfig(cartStore);
+    assert(beforeRollback.kind === "modified");
+    assert.deepEqual(parseStoreDocument(object(beforeRollback.value.live).document).bindings, [changedCart], "Removing a draft mapping leaves the published cart opener intact");
+    const rollback = await expectJson(await request(`${base}/rollback`, "POST", { publicationRevision: firstPublication, expectedDraftRevision: revision, siteRevision: cartStore.siteRevision }, ownerCookie), 200, "Rollback restores cart mappings through the existing publication snapshot");
+    revision = integer(object(rollback.merchant).draftRevision, "Rolled-back draft revision");
+    for (const [path, binding] of [["/products", productsCart], ["/offers", offersCart]] as const) {
+      const restored = await read(path);
+      assert.deepEqual(parseStoreDocument(object(restored.draft).document).bindings, [binding], "Rollback restores the original path's cart draft");
+      assert.deepEqual(parseStoreDocument(object(restored.live).document).bindings, [binding], "Rollback atomically restores its public cart mapping");
+    }
+    const moved = await expectJson(await request(base, "PATCH", { expectedDraftRevision: revision, websiteUrl: "https://new-cart.sepetkit.example.com/products" }, ownerCookie), 200, "Move a mapped store to a new site");
+    revision = integer(object(moved.merchant).draftRevision, "Site-change revision");
+    await reject(await request(`${base}/editor/save`, "POST", { token, pathname: "/products", expectedDraftRevision: revision, bindings: [productsCart] }, ownerCookie), 409, "The prior site's editor grant cannot recreate cart mappings");
+    const returned = await expectJson(await request(base, "PATCH", { expectedDraftRevision: revision, websiteUrl: `${cartStore.siteOrigin}/products` }, ownerCookie), 200, "Return to the original origin without reviving old selectors");
+    const siteRevision = integer(object(returned.merchant).siteRevision, "Returned site revision");
+    token = text((await expectJson(await request(`${base}/editor-session`, "POST", { siteRevision, channelId: crypto.randomUUID() }, ownerCookie), 200, "Open a current-site cart editor grant")).token, "Current cart editor token");
+    for (const path of ["/products", "/offers"]) {
+      const reset = await read(path);
+      assert.deepEqual(parseStoreDocument(object(reset.draft).document).bindings, [], "Switching origins does not resurrect draft cart selectors");
+      assert.deepEqual(parseStoreDocument(object(reset.live).document).bindings, [], "Old-site cart publications stay hidden after switching back");
+    }
+  }
   const savedA = await saveSettings(store, credentialsA, "live");
   assert(savedA.readiness === true, "Verified published store with verified owner and provider credentials is ready");
   const enabledConfig = await embedConfig(store);

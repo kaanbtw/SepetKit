@@ -1,5 +1,5 @@
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
-import { isUuid, type Binding, type Product, type StoreDocument, type DraftSummary } from "@sepetkit/contracts/editor-document";
+import { isUuid, type Binding, type CartBinding, type Product, type StoreDocument, type DraftSummary } from "@sepetkit/contracts/editor-document";
 import type { ProductPage, ProductCommandResponse } from "@sepetkit/contracts/catalog";
 import { inputJson, json, ownerGuard, record, revision, sqlNow, type Authority } from "./contracts";
 
@@ -75,25 +75,67 @@ export function pathname(input: unknown): string {
   return input;
 }
 
+function parseBinding(input: unknown, path: string): Binding {
+  const binding = record(input);
+  const target = record(binding.target);
+  const keys = binding.kind === "existing" ? ["kind", "id", "productId", "target"] : ["kind", "id", "target"];
+  if ((binding.kind !== "existing" && binding.kind !== "cart") ||
+      Object.keys(binding).some(key => !keys.includes(key)) ||
+      Object.keys(target).some(key => !["pathname", "selector"].includes(key)) ||
+      !isUuid(binding.id) || pathname(target.pathname) !== path ||
+      typeof target.selector !== "string" || !target.selector.trim() ||
+      target.selector.length > 512 || /[\u0000-\u001f\u007f]/.test(target.selector)) {
+    throw new TypeError("invalid_bindings");
+  }
+  const parsedTarget = { pathname: path, selector: target.selector };
+  if (binding.kind === "cart") return { kind: "cart", id: binding.id, target: parsedTarget };
+  if (!isUuid(binding.productId)) throw new TypeError("invalid_bindings");
+  return { kind: "existing", id: binding.id, productId: binding.productId, target: parsedTarget };
+}
+
 export function parseBindings(input: unknown, path: string): Binding[] {
   if (!Array.isArray(input) || input.length > 500) throw new TypeError("invalid_bindings");
   const ids = new Set<string>();
   const positions = new Set<string>();
   return input.map(value => {
-    const binding = record(value);
-    const target = record(binding.target);
-    if (Object.keys(binding).some(key => !["kind", "id", "productId", "target"].includes(key)) ||
-        Object.keys(target).some(key => !["pathname", "selector"].includes(key)) ||
-        binding.kind !== "existing" || !isUuid(binding.id) || !isUuid(binding.productId) ||
-        pathname(target.pathname) !== path || typeof target.selector !== "string" || !target.selector.trim() ||
-        target.selector.length > 512 || /[\u0000-\u001f\u007f]/.test(target.selector) ||
-        ids.has(binding.id) || positions.has(target.selector)) {
-      throw new TypeError("invalid_bindings");
-    }
-    ids.add(binding.id);
-    positions.add(target.selector);
-    return { kind: "existing", id: binding.id, productId: binding.productId, target: { pathname: path, selector: target.selector } };
+    const binding = parseBinding(value, path);
+    const id = binding.id.toLowerCase();
+    if (ids.has(id) || positions.has(binding.target.selector)) throw new TypeError("invalid_bindings");
+    ids.add(id);
+    positions.add(binding.target.selector);
+    return binding;
   });
+}
+
+function parseStoredCartBindings(input: string): CartBinding[] {
+  const metadata = record(JSON.parse(input));
+  if (!Object.hasOwn(metadata, "cartBindings")) return [];
+  if (!Array.isArray(metadata.cartBindings) || metadata.cartBindings.length > 10000) throw new TypeError("invalid_bindings");
+  const ids = new Set<string>();
+  const positions = new Set<string>();
+  const pathCounts = new Map<string, number>();
+  return metadata.cartBindings.map(value => {
+    const target = record(record(value).target);
+    const binding = parseBinding(value, pathname(target.pathname));
+    if (binding.kind !== "cart") throw new TypeError("invalid_bindings");
+    const id = binding.id.toLowerCase();
+    const position = JSON.stringify([binding.target.pathname, binding.target.selector]);
+    const count = (pathCounts.get(binding.target.pathname) ?? 0) + 1;
+    if (ids.has(id) || positions.has(position) || count > 500) throw new TypeError("invalid_bindings");
+    ids.add(id);
+    positions.add(position);
+    pathCounts.set(binding.target.pathname, count);
+    return binding;
+  });
+}
+
+export function clearDraftMappings(db: D1Database, merchantId: string, gate: string): D1PreparedStatement[] {
+  return [
+    db.prepare(`DELETE FROM catalog_binding WHERE merchant_id=? AND channel='draft'
+      AND EXISTS(SELECT 1 FROM catalog_write_gate WHERE id=?)`).bind(merchantId, gate),
+    db.prepare(`UPDATE catalog_state SET metadata_json=json_remove(metadata_json,'$.cartBindings')
+      WHERE merchant_id=? AND channel='draft' AND EXISTS(SELECT 1 FROM catalog_write_gate WHERE id=?)`).bind(merchantId, gate),
+  ];
 }
 
 export function parseProductQuery(params: URLSearchParams) {
@@ -111,10 +153,14 @@ export function parseProductQuery(params: URLSearchParams) {
 export async function draftSummary(db: D1Database, merchantId: string): Promise<DraftSummary> {
   const row = await db.prepare(`SELECT draft_revision AS draftRevision,
     (SELECT count(*) FROM catalog_product WHERE merchant_id=merchant.id AND channel='draft' AND status!='archived') AS productCount,
-    (SELECT count(*) FROM catalog_binding WHERE merchant_id=merchant.id AND channel='draft') AS bindingCount
-    FROM merchant WHERE id=?`).bind(merchantId).first<{ draftRevision: number; productCount: number; bindingCount: number }>();
+    (SELECT count(*) FROM catalog_binding WHERE merchant_id=merchant.id AND channel='draft') AS bindingCount,
+    (SELECT metadata_json FROM catalog_state WHERE merchant_id=merchant.id AND channel='draft') AS metadataJson
+    FROM merchant WHERE id=?`).bind(merchantId).first<{ draftRevision: number; productCount: number; bindingCount: number; metadataJson: string | null }>();
   if (!row) throw new Error("merchant_not_found");
-  return { ...row, hasSavedMapping: row.bindingCount > 0 };
+  if (row.metadataJson === null) throw new Error("catalog_missing");
+  const { metadataJson, ...summary } = row;
+  const bindingCount = row.bindingCount + parseStoredCartBindings(metadataJson).length;
+  return { ...summary, bindingCount, hasSavedMapping: bindingCount > 0 };
 }
 
 export async function guardedBatch(
@@ -149,7 +195,7 @@ export async function catalogDocument(
 ): Promise<StoreDocument> {
   if (cartIds.length > 50) throw new RangeError("cart_product_limit");
   const [state, bindingRows, productRows] = await db.batch([
-    db.prepare("SELECT store_name AS storeName,currency FROM catalog_state WHERE merchant_id=? AND channel=?").bind(merchantId, channel),
+    db.prepare("SELECT store_name AS storeName,currency,metadata_json AS metadataJson FROM catalog_state WHERE merchant_id=? AND channel=?").bind(merchantId, channel),
     db.prepare(`SELECT id,product_id AS productId,pathname,selector FROM catalog_binding
       WHERE merchant_id=? AND channel=? AND pathname=? ORDER BY id LIMIT 501`).bind(merchantId, channel, path),
     db.prepare(`WITH candidates AS (
@@ -161,21 +207,23 @@ export async function catalogDocument(
       AND p.status ${channel === "live" ? "='active'" : "!='archived'"}
       ORDER BY p.id LIMIT 551`).bind(merchantId, channel, path, JSON.stringify(cartIds), merchantId, channel),
   ]);
-  const metadata = state.results[0] as { storeName: string; currency: StoreDocument["currency"] } | undefined;
-  if (!metadata) throw new Error("catalog_missing");
+  const stateRow = state.results[0] as { storeName: string; currency: StoreDocument["currency"]; metadataJson: string } | undefined;
+  if (!stateRow) throw new Error("catalog_missing");
+  const cartBindings = parseStoredCartBindings(stateRow.metadataJson).filter(binding => binding.target.pathname === path);
   const bindings = bindingRows.results as { id: string; productId: string; pathname: string; selector: string }[];
   const rows = productRows.results as CatalogRow[];
-  if (bindings.length > 500 || rows.length > 550) throw new RangeError("path_binding_limit");
+  if (bindings.length + cartBindings.length > 500 || rows.length > 550) throw new RangeError("path_binding_limit");
   const products = rows.map(productView);
   const available = new Set(products.map(product => product.id));
   return {
     version: 1,
-    ...metadata,
+    storeName: stateRow.storeName,
+    currency: stateRow.currency,
     products,
-    bindings: bindings.filter(binding => available.has(binding.productId)).map(binding => ({
-      kind: "existing", id: binding.id, productId: binding.productId,
+    bindings: [...bindings.filter(binding => available.has(binding.productId)).map(binding => ({
+      kind: "existing" as const, id: binding.id, productId: binding.productId,
       target: { pathname: binding.pathname, selector: binding.selector },
-    })),
+    })), ...cartBindings],
   };
 }
 
@@ -271,22 +319,40 @@ export async function saveMapping(
   db: D1Database, authority: Authority, expected: number, path: string, bindings: Binding[],
   extra = "", extraValues: (string | number)[] = [],
 ): Promise<boolean> {
-  const existing = await db.prepare(`SELECT id,metadata_json AS metadataJson FROM catalog_binding
-    WHERE merchant_id=? AND channel='draft' AND pathname=?`).bind(authority.merchantId, path).all<{ id: string; metadataJson: string }>();
-  const metadata = new Map(existing.results.map(binding => [binding.id, binding.metadataJson]));
-  const encoded = JSON.stringify(bindings.map(binding => ({ ...binding, metadataJson: metadata.get(binding.id) ?? "{}" })));
+  const [existing, state] = await db.batch([
+    db.prepare(`SELECT id,metadata_json AS metadataJson FROM catalog_binding
+      WHERE merchant_id=? AND channel='draft' AND pathname=?`).bind(authority.merchantId, path),
+    db.prepare("SELECT metadata_json AS metadataJson FROM catalog_state WHERE merchant_id=? AND channel='draft'").bind(authority.merchantId),
+  ]);
+  const stateRow = state.results[0] as { metadataJson: string } | undefined;
+  if (!stateRow) throw new Error("catalog_missing");
+  const stored = parseStoredCartBindings(stateRow.metadataJson);
+  const carts = [...stored.filter(binding => binding.target.pathname !== path),
+    ...bindings.filter(binding => binding.kind === "cart")];
+  const metadata = new Map((existing.results as { id: string; metadataJson: string }[]).map(binding => [binding.id, binding.metadataJson]));
+  const products = JSON.stringify(bindings.filter(binding => binding.kind === "existing")
+    .map(binding => ({ ...binding, metadataJson: metadata.get(binding.id) ?? "{}" })));
+  const encodedCarts = JSON.stringify(carts);
   return guardedBatch(db, authority, expected, gate => [
     db.prepare(`DELETE FROM catalog_binding WHERE merchant_id=? AND channel='draft' AND pathname=?
       AND EXISTS(SELECT 1 FROM catalog_write_gate WHERE id=?)`).bind(authority.merchantId, path, gate),
     db.prepare(`INSERT INTO catalog_binding(merchant_id,channel,id,product_id,pathname,selector,metadata_json)
       SELECT ?,'draft',json_extract(value,'$.id'),json_extract(value,'$.productId'),
         json_extract(value,'$.target.pathname'),json_extract(value,'$.target.selector'),json_extract(value,'$.metadataJson')
-      FROM json_each(?) WHERE EXISTS(SELECT 1 FROM catalog_write_gate WHERE id=?)`).bind(authority.merchantId, encoded, gate),
+      FROM json_each(?) WHERE EXISTS(SELECT 1 FROM catalog_write_gate WHERE id=?)`).bind(authority.merchantId, products, gate),
+    db.prepare(`UPDATE catalog_state SET metadata_json=json_set(metadata_json,'$.cartBindings',json(?)) WHERE merchant_id=? AND channel='draft'
+      AND EXISTS(SELECT 1 FROM catalog_write_gate WHERE id=?)`).bind(encodedCarts, authority.merchantId, gate),
   ], `${extra} AND NOT EXISTS(SELECT 1 FROM json_each(?) b WHERE NOT EXISTS(
       SELECT 1 FROM catalog_product p WHERE p.merchant_id=merchant.id AND p.channel='draft'
         AND p.status!='archived' AND p.id=json_extract(b.value,'$.productId')))
-    AND (SELECT count(*) FROM catalog_binding WHERE merchant_id=merchant.id AND channel='draft' AND pathname<>?)+json_array_length(?)<=10000`,
-  [...extraValues, encoded, path, encoded]);
+    AND NOT EXISTS(SELECT 1 FROM (
+      SELECT lower(id) AS id FROM catalog_binding WHERE merchant_id=merchant.id AND channel='draft' AND pathname<>?
+      UNION ALL SELECT lower(json_extract(value,'$.id')) FROM json_each(?)
+      UNION ALL SELECT lower(json_extract(value,'$.id')) FROM json_each(?)
+    ) GROUP BY id HAVING count(*)>1)
+    AND (SELECT count(*) FROM catalog_binding WHERE merchant_id=merchant.id AND channel='draft' AND pathname<>?)
+      +json_array_length(?)+json_array_length(?)<=10000`,
+  [...extraValues, products, path, products, encodedCarts, path, products, encodedCarts]);
 }
 
 export async function publishCatalog(

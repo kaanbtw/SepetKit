@@ -20,7 +20,8 @@ Bun.serve({
   <p>Bu sayfa SepetKit entegrasyonunu farklı bir origin üzerinde çalıştırır.</p>
   <button id="buy-button" type="button">Mevcut satın alma butonu</button>
   <button id="add-point" type="button">İkinci mevcut satın alma butonu</button>
-  <p>Editörde mevcut butonları ürünlerle eşleyin. SepetKit butonların yazısını veya görünümünü değiştirmez ve ürün butonu oluşturmaz.</p>
+  <button id="cart-button" type="button">Sepetim</button>
+  <p>Editörde mevcut satın alma butonlarını ürünlerle, sepet butonunu sepeti açma eylemiyle eşleyin. SepetKit butonların yazısını veya görünümünü değiştirmez ve ürün butonu oluşturmaz.</p>
   <script src="${appOrigin}/embed.js" data-sepet-merchant="${merchantId}" data-sepet-token="${token}" defer></script>
 </body>
 </html>`, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });

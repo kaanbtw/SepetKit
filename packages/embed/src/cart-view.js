@@ -1,4 +1,4 @@
-import { CART_STYLE, parseCartAppearance, cartAppearanceStyle, cartLauncherText } from '@sepetkit/contracts/cart-appearance';
+import { CART_STYLE, parseCartAppearance, cartAppearanceStyle } from '@sepetkit/contracts/cart-appearance';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function validItems(items) {
@@ -50,14 +50,14 @@ export function mountCart({ container, document: store, appearance, active, pers
     const fontStyle = node('style', fonts); fontStyle.dataset.sepetFonts = ''; doc.head.append(fontStyle);
   }
   style.textContent = CART_STYLE + `
-    .dock{pointer-events:none}.dock>*{pointer-events:auto}.cart{overflow-wrap:anywhere}.row{flex-wrap:wrap}.launcher{white-space:normal}.announcement{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+    .dock{pointer-events:none}.dock>*{pointer-events:auto}.cart{overflow-wrap:anywhere}.row{flex-wrap:wrap}.announcement{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
     .checkout{width:100%;background:var(--sepet-accent);color:var(--sepet-primary-foreground)}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
   `;
   const dock = node('div', undefined, 'dock');
   const panel = node('section', undefined, 'cart');
   panel.id = 'sepet-cart'; panel.hidden = true; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Sepet');
-  const launcher = button('', () => open(panel.hidden)); launcher.className = 'launcher'; launcher.setAttribute('aria-controls', panel.id); launcher.setAttribute('aria-expanded', 'false');
-  const close = button('Kapat', () => open(false));
+  let opener = null;
+  const close = button('Kapat', closePanel);
   const title = node('h2', store.storeName);
   const head = node('div', undefined, 'row head'); head.append(title, close);
   const lines = node('div'); const total = node('p'); const announcement = node('p', '', 'announcement'); announcement.setAttribute('aria-live', 'polite'); announcement.setAttribute('role', 'status');
@@ -70,7 +70,7 @@ export function mountCart({ container, document: store, appearance, active, pers
     catch { announce('Ödeme penceresi açılamadı. Açılır pencerelere izin verip yeniden deneyin.'); }
   });
   pay.className = 'checkout'; pay.setAttribute('aria-describedby', status.id);
-  panel.append(head, lines, total, clear, pay, status); dock.append(panel, launcher, announcement); root.append(style, dock);
+  panel.append(head, lines, total, clear, pay, status); dock.append(panel, announcement); root.append(style, dock);
   function items() { return [...quantities].map(([productId, quantity]) => ({ productId, quantity })); }
   function emit(type) { onEvent?.(type, { itemCount: quantities.size, quantity: [...quantities.values()].reduce((sum, value) => sum + value, 0) }); }
   function announce(message) { announcement.textContent = message; }
@@ -79,12 +79,25 @@ export function mountCart({ container, document: store, appearance, active, pers
     try { storage?.setItem(persistence.key, JSON.stringify({ version: 1, siteRevision: persistence.siteRevision, items: items() })); }
     catch { announce('Tarayıcı depolaması kullanılamıyor; sepet bu sayfada korunuyor.'); }
   }
-  function open(value) { if (disposed || !active()) return; panel.hidden = !value; launcher.setAttribute('aria-expanded', String(value)); (value ? close : launcher).focus({ preventScroll: true }); emit(value ? 'cart-open' : 'cart-close'); }
+  function open(actualOpener) {
+    if (disposed || !active() || !panel.hidden) return;
+    opener = actualOpener;
+    panel.hidden = false;
+    close.focus({ preventScroll: true });
+    emit('cart-open');
+  }
+  function closePanel() {
+    if (disposed || !active() || panel.hidden) return;
+    panel.hidden = true;
+    if (opener?.isConnected && opener.matches('button,a[href],input[type=button],input[type=submit],[tabindex]') && !opener.matches(':disabled,[aria-disabled=true],[hidden]') && !opener.closest('[inert],[hidden]') && opener.getClientRects().length) opener.focus({ preventScroll: true });
+    opener = null;
+    emit('cart-close');
+  }
   function render(focusId, focusAction) {
-    let amount = 0; let count = 0; let missing = false;
+    let amount = 0; let missing = false;
     for (const [id, entry] of rows) if (!quantities.has(id)) { entry.row.remove(); rows.delete(id); }
     for (const [id, quantity] of quantities) {
-      const product = products.get(id); const name = product?.name || 'Artık kullanılamayan ürün'; count += quantity;
+      const product = products.get(id); const name = product?.name || 'Artık kullanılamayan ürün';
       let entry = rows.get(id);
       if (!entry) {
         const row = node('div', undefined, 'line');
@@ -114,8 +127,8 @@ export function mountCart({ container, document: store, appearance, active, pers
     else if (quantities.size && empty.parentNode) empty.remove();
     title.textContent = settings.cartTitle ?? store.storeName;
     panel.setAttribute('aria-label', title.textContent);
-    pay.textContent = settings.checkoutLabel; launcher.dataset.style = settings.launcherStyle;
-    total.textContent = (missing ? 'Kullanılabilir ürünlerin toplamı: ' : 'Toplam: ') + format(amount); launcher.textContent = cartLauncherText(settings, count);
+    pay.textContent = settings.checkoutLabel;
+    total.textContent = (missing ? 'Kullanılabilir ürünlerin toplamı: ' : 'Toplam: ') + format(amount);
     clear.disabled = !quantities.size;
     pay.disabled = !quantities.size || missing || !checkout?.enabled || !checkout?.providerReady;
     status.textContent = !checkout ? 'Önizlemede ödeme alınmaz.' : !checkout.enabled || !checkout.providerReady ? 'Bu mağazada ödeme henüz hazır değil.' : missing ? 'Kullanılamayan ürünleri kaldırın.' : 'Fiyat ve uygunluk ödeme öncesinde sunucuda doğrulanır.';
@@ -129,7 +142,7 @@ export function mountCart({ container, document: store, appearance, active, pers
   }
   const keyboard = event => {
     if (panel.hidden || disposed || !panel.contains(root.activeElement)) return;
-    if (event.key === 'Escape') { event.preventDefault(); open(false); }
+    if (event.key === 'Escape') { event.preventDefault(); closePanel(); }
     else if (event.key === 'Tab' && panel.contains(root.activeElement)) {
       const controls = [...panel.querySelectorAll('button:not(:disabled)')]; const first = controls[0]; const last = controls.at(-1);
       if (event.shiftKey && root.activeElement === first) { event.preventDefault(); last?.focus(); }
@@ -144,6 +157,7 @@ export function mountCart({ container, document: store, appearance, active, pers
   container.style.fontSize = appearanceStyle.variables['--sepet-font-size']; container.style.fontWeight = appearanceStyle.variables['--sepet-font-weight']; dock.dataset.side = appearanceStyle.dockSide; container.style.colorScheme = settings.theme;
   render();
   return {
+    open,
     addProduct(id) { if (!products.has(id)) return; const quantity = quantities.get(id) || 0; if (quantity >= 99) { announce('Bir ürün en fazla 99 adet olabilir.'); return; } change(id, quantity + 1); },
     getItems: items,
     confirmPaid(purchased) { const remaining = subtractPurchased(items(), purchased); quantities.clear(); for (const item of remaining) quantities.set(item.productId, item.quantity); save(); render(); announce('Ödeme doğrulandı. Satın alınan ürünler sepetten kaldırıldı.'); emit('checkout-paid'); },
