@@ -7,7 +7,7 @@ import { isUuid,type StoreDocument } from "@sepetkit/contracts/editor-document";
 import { EMBED_SCRIPT_VERSION, type MerchantView, type MerchantsResponse, type OnboardingFinishResponse } from "@sepetkit/contracts/merchant";
 import { signToken,verifyToken } from "./token";
 import { normalizeTimeZone } from "@sepetkit/contracts/date-time";
-import { livePaymentsAllowed } from "./payment-policy";
+import { livePaymentsAllowed, PAYMENTS_ENABLED } from "./payment-policy";
 import type { merchant } from "./db/schema";
 
 type StoredMerchantView = Pick<typeof merchant.$inferSelect,
@@ -97,7 +97,7 @@ async function publicConfiguration(request:Request,env:MerchantEnv,seen:boolean)
  const payment=await env.DB.prepare(`SELECT coalesce(ps.checkout_enabled,0) AS enabled,cv.id AS credentialVersionId,coalesce(ps.mode,'test') AS mode,u.email_verified AS emailVerified FROM merchant m JOIN user u ON u.id=m.owner_user_id LEFT JOIN payment_setting ps ON ps.merchant_id=m.id LEFT JOIN payment_credential_version cv ON cv.id=ps.credential_version_id AND cv.merchant_id=m.id WHERE m.id=?`).bind(row.id).first<{enabled:number;credentialVersionId:string|null;mode:string;emailVerified:number}>();
  const visible=preview!==undefined?expiresAt!==null:row.status==='live'&&row.liveSiteRevision===row.siteRevision&&row.liveRevision>0;
  const document:StoreDocument=visible?await catalogDocument(env.DB,row.id,'live',path,cart):{version:1,storeName:row.name,currency:row.currency,products:[],bindings:[]};
- const live=livePublication(row,document),providerReady=Boolean(payment?.credentialVersionId),checkoutEnabled=Boolean(payment?.enabled)&&providerReady&&(payment?.mode!=='live'||livePaymentsAllowed(env))&&Boolean(row.verifiedAt)&&Boolean(payment?.emailVerified)&&visible&&preview===undefined;
+ const live=livePublication(row,document),providerReady=Boolean(payment?.credentialVersionId),checkoutEnabled=PAYMENTS_ENABLED&&Boolean(payment?.enabled)&&providerReady&&(payment?.mode!=='live'||livePaymentsAllowed(env))&&Boolean(row.verifiedAt)&&Boolean(payment?.emailVerified)&&visible&&preview===undefined;
  const body=JSON.stringify({mode:visible?(preview!==undefined?'preview':'live'):'hidden',name:document.storeName,currency:document.currency,live,cartAppearance:appearanceSnapshot(row),hostname:new URL(origin).hostname,scriptVersion:2,checkoutEnabled,providerReady,publicationRevision:live.revision,siteRevision:row.siteRevision,...expiresAt!==null?{previewExpiresAt:expiresAt,previewTtlMs:Math.max(0,expiresAt-Date.now())}:{}});
  if(request.method==='GET'){
   const scope=[row.id,row.siteOrigin,row.siteRevision,row.liveSiteRevision,row.liveRevision,row.liveConfigPublishedAt,path,cart,row.cartAppearanceRevision,row.status,row.verifiedAt,payment?.enabled,payment?.credentialVersionId,payment?.mode,payment?.emailVerified];

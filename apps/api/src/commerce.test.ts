@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import type { D1Database } from "@cloudflare/workers-types";
-import { createCommerceHandlers, type CommerceEnv } from "./commerce";
+import { createCommerceHandlers, handleCommerceRequest, type CommerceEnv } from "./commerce";
 import { encryptCredentials } from "./paytr";
 import { signToken } from "./token";
 import type { PaymentProvider } from "./payment-provider";
@@ -72,6 +72,61 @@ async function fixture(provider?: PaymentProvider) {
   return { sqlite, env, handlers, input, checkout, callback, ownerRequest, deliveries, initiations: () => initiations };
 }
 
+describe("disabled payment initiation boundary", () => {
+  test("rejects public, merchant and simulated payments before database or provider access", async () => {
+    const f = await fixture();
+    try {
+      f.env.DB = new Proxy(f.env.DB, {
+        get() { throw new Error("Disabled payment must not access the database"); },
+      });
+      for (const appEnv of ["local", "staging", "production"]) {
+        f.env.APP_ENV = appEnv;
+        f.env.ALLOW_LIVE_PAYMENTS = "1";
+        for (const [method, path] of [
+          ["POST", "/api/public/checkout"],
+          ["POST", "/api/public/checkout/context"],
+          ["POST", "/api/public/orders/historical-order/retry"],
+          ["PUT", "/api/merchants/store-a/payments"],
+          ["POST", "/api/merchants/store-a/payments/test"],
+          ["POST", "/api/dev/payment-frame"],
+          ["GET", "/dev/payment/historical-frame"],
+          ["POST", "/dev/payment/historical-frame"],
+        ]) {
+          const response = await handleCommerceRequest(new Request(`${f.env.AUTH_ORIGIN}${path}`, {
+            method, headers: { Origin: f.env.AUTH_ORIGIN },
+          }), f.env, { waitUntil() {} });
+          expect(response?.status).toBe(503);
+          expect(await response?.json()).toEqual({
+            code: "payments_unavailable",
+            error: "payments_unavailable",
+            message: "Ödemeler şu anda kullanım dışı. Yeni ödeme işlemi başlatılamaz.",
+          });
+        }
+      }
+      expect(f.initiations()).toBe(0);
+      expect(f.sqlite.query("SELECT COUNT(*) AS count FROM commerce_order").get()).toEqual({ count: 0 });
+      expect(f.sqlite.query("SELECT COUNT(*) AS count FROM payment_attempt").get()).toEqual({ count: 0 });
+    } finally { f.sqlite.close(); }
+  });
+
+  test("keeps historical buyer status, order reads and signed callbacks available", async () => {
+    const f = await fixture();
+    try {
+      const historical = await (await f.checkout()).json();
+      const response = await handleCommerceRequest(new Request(historical.statusUrl, {
+        headers: { Origin: f.env.AUTH_ORIGIN, Authorization: `Bearer ${historical.orderAccessToken}` },
+      }), f.env, { waitUntil() {} });
+      expect(response?.status).toBe(200);
+      expect(await response?.json()).toMatchObject({ status: "pending" });
+      expect((await f.callback("success"))?.status).toBe(200);
+      expect((await f.ownerRequest("orders", "GET"))?.status).toBe(200);
+      expect(await (await f.ownerRequest("payments", "GET"))?.json()).toMatchObject({
+        configured: true, checkoutEnabled: false, readiness: false, readinessReasons: ["checkout_disabled"],
+      });
+    } finally { f.sqlite.close(); }
+  });
+});
+
 describe("merchant dashboard overview", () => {
   test("keeps live revenue, test orders, catalog counts and payment readiness tenant scoped", async () => {
     const f = await fixture();
@@ -103,7 +158,7 @@ describe("merchant dashboard overview", () => {
         checklist: [
           { id: "site", complete: true }, { id: "products", complete: true },
           { id: "bindings", complete: true }, { id: "publish", complete: true },
-          { id: "payment", complete: true },
+          { id: "payment", complete: false },
         ],
       });
       expect(overview.recentOrders.map((order: { paymentStatus: string; isTest: boolean }) => `${order.paymentStatus}:${order.isTest}`).sort()).toEqual([
@@ -352,7 +407,7 @@ describe("development payment isolation", () => {
     f.sqlite.exec("UPDATE payment_setting SET mode='live'");
     const settings = await f.ownerRequest("payments", "GET");
     expect(settings?.status).toBe(200);
-    expect(await settings?.json()).toMatchObject({ configured: true, mode: "live", checkoutEnabled: true, livePaymentsAllowed: false, readiness: false, readinessReasons: ["live_payments_disabled"] });
+    expect(await settings?.json()).toMatchObject({ configured: true, mode: "live", checkoutEnabled: false, livePaymentsAllowed: false, readiness: false, readinessReasons: ["checkout_disabled", "live_payments_disabled"] });
     const denied = await f.ownerRequest("payments", "PUT", { ...credentials, mode: "live", checkoutEnabled: true, allowLivePayments: true });
     expect(denied?.status).toBe(409);
     expect(await denied?.json()).toEqual({ error: "live_payments_disabled" });
@@ -361,7 +416,7 @@ describe("development payment isolation", () => {
     expect(f.sqlite.query("SELECT mode,credential_version_id,checkout_enabled FROM payment_setting WHERE merchant_id='store-a'").get()).toEqual({ mode: "live", credential_version_id: "credential-1", checkout_enabled: 1 });
     const testSettings = await f.ownerRequest("payments", "PUT", { mode: "test", checkoutEnabled: true });
     expect(testSettings?.status).toBe(200);
-    expect(await testSettings?.json()).toMatchObject({ mode: "test", livePaymentsAllowed: false, readiness: true, readinessReasons: [] });
+    expect(await testSettings?.json()).toMatchObject({ mode: "test", checkoutEnabled: false, livePaymentsAllowed: false, readiness: false, readinessReasons: ["checkout_disabled"] });
     expect((await f.checkout()).status).toBe(200);
   });
   test("owner test remains explicitly test even with saved live settings", async () => {
@@ -464,7 +519,7 @@ describe("development payment isolation", () => {
     expect(captured).toEqual([credentials, other]);
     expect(f.sqlite.query("SELECT pa.merchant_id FROM payment_attempt pa JOIN payment_credential_version cv ON cv.id=pa.credential_version_id WHERE pa.merchant_id!=cv.merchant_id").all()).toEqual([]);
   });
-  test("exact production opt-in truthfully allows saved live settings and initiation", async () => {
+  test("keeps injected production opt-in initiation testable without advertising runtime readiness", async () => {
     let initiation: { isTest: boolean; allowLivePayments: boolean } | undefined;
     const f = await fixture({ initiate: async input => {
       initiation = { isTest: input.isTest, allowLivePayments: input.allowLivePayments };
@@ -473,7 +528,7 @@ describe("development payment isolation", () => {
     f.env.APP_ENV = "production"; f.env.ALLOW_LIVE_PAYMENTS = "1";
     const settings = await f.ownerRequest("payments", "PUT", { mode: "live", checkoutEnabled: true });
     expect(settings?.status).toBe(200);
-    expect(await settings?.json()).toMatchObject({ mode: "live", livePaymentsAllowed: true, readiness: true, readinessReasons: [] });
+    expect(await settings?.json()).toMatchObject({ mode: "live", checkoutEnabled: false, livePaymentsAllowed: false, readiness: false, readinessReasons: ["checkout_disabled"] });
     const order = await (await f.checkout()).json();
     expect(order).toMatchObject({ isTest: false, paymentRestriction: null, paymentUrl: "https://www.paytr.com/odeme/guvenli/synthetic-live-token" });
     expect(initiation).toEqual({ isTest: false, allowLivePayments: true });

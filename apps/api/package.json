@@ -8,6 +8,7 @@
     "./tooling/token": { "browser": null, "node": "./src/token.ts" },
     "./tooling/mailer": { "browser": null, "node": "./src/mailer.ts" },
     "./tooling/paytr": { "browser": null, "node": "./src/paytr.ts" },
+    "./tooling/payment-policy": { "browser": null, "node": "./src/payment-policy.ts" },
     "./tooling/worker": { "browser": null, "node": "./src/worker.ts" },
     "./tooling/development-bootstrap": { "browser": null, "node": "./src/development/bootstrap.ts" },
     "./tooling/development-providers": { "browser": null, "node": "./src/development/providers.ts" },

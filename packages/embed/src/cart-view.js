@@ -64,11 +64,8 @@ export function mountCart({ container, document: store, appearance, active, pers
   const empty = node('p');
   const status = node('p', '', 'small'); status.id = 'sepet-checkout-status'; status.setAttribute('role', 'status');
   const clear = button('Sepeti temizle', () => { if (!active() || disposed) return; quantities.clear(); save(); render(); close.focus(); announce('Sepet temizlendi.'); emit('cart-change'); });
-  const pay = button('Ödemeye geç', () => {
-    if (disposed || !active() || pay.disabled) return;
-    try { checkout.launch(items()); emit('checkout-start'); }
-    catch { announce('Ödeme penceresi açılamadı. Açılır pencerelere izin verip yeniden deneyin.'); }
-  });
+  const pay = node('button', 'Ödemeler kullanım dışı');
+  pay.type = 'button';
   pay.className = 'checkout'; pay.setAttribute('aria-describedby', status.id);
   panel.append(head, lines, total, clear, pay, status); dock.append(panel, announcement); root.append(style, dock);
   function items() { return [...quantities].map(([productId, quantity]) => ({ productId, quantity })); }
@@ -127,11 +124,11 @@ export function mountCart({ container, document: store, appearance, active, pers
     else if (quantities.size && empty.parentNode) empty.remove();
     title.textContent = settings.cartTitle ?? store.storeName;
     panel.setAttribute('aria-label', title.textContent);
-    pay.textContent = settings.checkoutLabel;
+    pay.textContent = 'Ödemeler kullanım dışı';
     total.textContent = (missing ? 'Kullanılabilir ürünlerin toplamı: ' : 'Toplam: ') + format(amount);
     clear.disabled = !quantities.size;
-    pay.disabled = !quantities.size || missing || !checkout?.enabled || !checkout?.providerReady;
-    status.textContent = !checkout ? 'Önizlemede ödeme alınmaz.' : !checkout.enabled || !checkout.providerReady ? 'Bu mağazada ödeme henüz hazır değil.' : missing ? 'Kullanılamayan ürünleri kaldırın.' : 'Fiyat ve uygunluk ödeme öncesinde sunucuda doğrulanır.';
+    pay.disabled = true;
+    status.textContent = !checkout ? 'Önizleme · Ödemeler şu anda kullanım dışı.' : 'Ödemeler şu anda kullanım dışı. Sepetinizi düzenlemeye devam edebilirsiniz.';
   }
   function change(id, quantity, action) {
     if (disposed || !active() || (!products.has(id) && !quantities.has(id)) || !Number.isInteger(quantity) || quantity < 0 || quantity > 99) return;

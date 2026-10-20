@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Make payments unavailable across settings, onboarding, landing, cart and checkout without demo/portfolio messaging. Block real, test and simulated initiation, retries and credential changes at runtime with `503 payments_unavailable`; preserve integration/provider code, signed callbacks and historical order access. Keep catalog publication and editable persistent carts independent of payment setup.
 - Remove the trailing bracket from the sidebar collapse/expand tooltip labels without changing toggle behavior.
 - Slightly soften the store-switcher trigger corners from 14px to 18px without changing its dimensions, dropdown or interaction.
 - Keep confirmation button dimensions stable while showing a centered pending spinner. Hold logout feedback for 750ms before sign-out, retain the pending state through the login redirect, and restore retry controls only when sign-out fails.

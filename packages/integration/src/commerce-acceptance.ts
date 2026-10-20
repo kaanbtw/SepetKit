@@ -22,7 +22,7 @@ type OrderState = { id: string; paymentStatus: string; paidEventId: string | nul
 type AttemptState = { id: string; credentialVersionId: string; merchantOid: string; attemptNumber: number; status: string; providerToken: string | null; terminalEventId: string | null; releasedAt: number | null };
 type OutboxState = { kind: string; status: string; attempts: number; idempotencyKey: string; providerMessageId: string | null; lastError: string | null; firstAttemptAt: number | null };
 type PublicConfigRead = Readonly<{ kind: "modified"; etag: string; value: Record<string, unknown> }> | Readonly<{ kind: "unchanged"; etag: string }>;
-export type CommerceAcceptanceOptions = Readonly<{ runtime: Miniflare; origin: string; ownerCookie: string; ownerEmail: string; fixture: CommerceFixture; fixtureOtp: ReadonlyMap<string, string>; rotateEncryptionKey: () => Promise<void>; setPaymentPolicy: (appEnv: string, allowLivePayments: string | undefined) => Promise<void> }>;
+export type CommerceAcceptanceOptions = Readonly<{ runtime: Miniflare; origin: string; ownerCookie: string; ownerEmail: string; fixture: CommerceFixture; fixtureOtp: ReadonlyMap<string, string>; injectedPaymentRequest: (request: Request) => Promise<Response>; rotateEncryptionKey: () => Promise<void>; setPaymentPolicy: (appEnv: string, allowLivePayments: string | undefined) => Promise<void> }>;
 
 const credentialsA: PaytrCredentials = { merchantId: "123456", merchantKey: "acceptance-key-a-0123456789", merchantSalt: "acceptance-salt-a-0123456789" };
 const credentialsB: PaytrCredentials = { merchantId: "234567", merchantKey: "acceptance-key-b-0123456789", merchantSalt: "acceptance-salt-b-0123456789" };
@@ -195,12 +195,15 @@ export class CommerceFixture {
   }
 }
 
-export async function runCommerceAcceptance(options: CommerceAcceptanceOptions): Promise<void> {
+export async function runInjectedCommerceAcceptance(options: CommerceAcceptanceOptions): Promise<void> {
   const { runtime, origin, fixture, ownerCookie, ownerEmail } = options;
   let db: D1Database = await runtime.getD1Database("DB");
   let requestNumber = 0;
   const request = async (path: string, method = "GET", body?: unknown, cookie?: string, requestOrigin: string | null = origin, bearer?: string) => {
-    const result = await runtime.dispatchFetch(new URL(path, origin), { method, headers: { ...(requestOrigin ? { Origin: requestOrigin } : {}), "Content-Type": "application/json", "CF-Connecting-IP": `192.0.2.${++requestNumber % 250 + 1}`, ...(cookie ? { Cookie: cookie } : {}), ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(20_000) });
+    const url = new URL(path, origin);
+    const init = { method, headers: { ...(requestOrigin ? { Origin: requestOrigin } : {}), "Content-Type": "application/json", "CF-Connecting-IP": `192.0.2.${++requestNumber % 250 + 1}`, ...(cookie ? { Cookie: cookie } : {}), ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(20_000) };
+    const paymentMutation = method !== "GET" && (path === "/api/public/checkout" || path === "/api/public/checkout/context" || /^\/api\/public\/orders\/[^/]+\/retry$/.test(path) || /^\/api\/merchants\/[^/]+\/payments(?:\/test)?$/.test(path));
+    const result = paymentMutation ? await options.injectedPaymentRequest(new Request(url, init)) : await runtime.dispatchFetch(url, init);
     fixture.assertHealthy();
     return result;
   };
@@ -294,6 +297,34 @@ export async function runCommerceAcceptance(options: CommerceAcceptanceOptions):
     assert(published.status === "live", "Publication makes the store live");
     return { id, siteOrigin: `https://${host}`, installationToken: token, siteRevision, publicationRevision: integer(published.liveRevision, "Real publication revision"), draftRevision, name, items };
   };
+  const assertRuntimePaymentsUnavailable = async (target: StoreFixture): Promise<void> => {
+    const snapshot = async () => (await db.batch([
+      db.prepare("SELECT * FROM commerce_order ORDER BY id"),
+      db.prepare("SELECT * FROM payment_attempt ORDER BY id"),
+      db.prepare("SELECT * FROM checkout_session ORDER BY id"),
+      db.prepare("SELECT * FROM payment_setting ORDER BY merchant_id"),
+      db.prepare("SELECT * FROM payment_credential_version ORDER BY id"),
+      db.prepare("SELECT * FROM commerce_audit ORDER BY id"),
+    ])).map(result => result.results);
+    const before = await snapshot();
+    const providerCalls = fixture.payments.length;
+    for (const [method, path] of [
+      ["POST", "/api/public/checkout"], ["POST", "/api/public/checkout/context"],
+      ["POST", "/api/public/orders/historical-order/retry"],
+      ["PUT", `/api/merchants/${target.id}/payments`], ["POST", `/api/merchants/${target.id}/payments/test`],
+      ["POST", "/api/dev/payment-frame"],
+    ]) {
+      const response = await runtime.dispatchFetch(new URL(path, origin), {
+        method, headers: { Origin: origin, Cookie: ownerCookie, "Content-Type": "application/json" }, body: "{}",
+      });
+      const value = await expectJson(response, 503, `Runtime rejects ${method} ${path}`);
+      assert.equal(value.code, "payments_unavailable");
+      assert.equal(value.error, "payments_unavailable");
+      assert.equal(response.headers.get("Cache-Control"), "no-store");
+    }
+    same(await snapshot(), before, "Unavailable runtime payments create no orders, attempts, sessions, settings, credentials or audit mutations");
+    assert.equal(fixture.payments.length, providerCalls, "Unavailable runtime payments never invoke PayTR");
+  };
   const checkoutBody = (store: StoreFixture, key: string, items = store.items): CheckoutRequest => ({ merchantId: store.id, installationToken: store.installationToken, siteRevision: store.siteRevision, publicationRevision: store.publicationRevision, idempotencyKey: key, items: items.map(item => ({ productId: item.productId, quantity: item.quantity })), customer, consent: true });
   const expectation = (store: StoreFixture, credentials: PaytrCredentials, isTest = false, items = store.items): ExpectedPayment => ({ credentials, customer, items, amountMinor: items.reduce((sum, item) => sum + item.unitPriceMinor * item.quantity, 0), currency: "TRY", isTest });
   const checkout = async (store: StoreFixture, key: string, credentials: PaytrCredentials, kind: "ready" | "rejected" | "ambiguous" = "ready", isTest = false): Promise<CheckoutResponse> => {
@@ -325,6 +356,7 @@ export async function runCommerceAcceptance(options: CommerceAcceptanceOptions):
   assert(ownerIdentity.emailVerified === true && secondIdentity.emailVerified === true && ownerIdentity.id !== secondIdentity.id, "Commerce owners are distinct actual email-verified identities");
   let store = await createStore(ownerCookie, "Acceptance Store A", "store-a.sepetkit.example.com", [12345, 205]);
   const otherStore = await createStore(secondCookie, "Acceptance Store B", "store-b.sepetkit.example.com", [599]);
+  await assertRuntimePaymentsUnavailable(store);
   {
     const preservedStore = await createStore(ownerCookie, "Preserved cart appearance", "preserved-cart.sepetkit.example.com", [321]);
     const base = `/api/merchants/${preservedStore.id}`;
@@ -449,9 +481,9 @@ export async function runCommerceAcceptance(options: CommerceAcceptanceOptions):
     }
   }
   const savedA = await saveSettings(store, credentialsA, "live");
-  assert(savedA.readiness === true, "Verified published store with verified owner and provider credentials is ready");
+  assert(savedA.readiness === false && savedA.checkoutEnabled === false, "Runtime settings remain intentionally unavailable despite configured injected test credentials");
   const enabledConfig = await embedConfig(store);
-  assert(enabledConfig.kind === "modified" && enabledConfig.value.checkoutEnabled === true && enabledConfig.value.providerReady === true, "Published embed authoritatively advertises configured checkout readiness");
+  assert(enabledConfig.kind === "modified" && enabledConfig.value.checkoutEnabled === false && enabledConfig.value.providerReady === true, "Published embed preserves configured credentials without enabling runtime checkout");
   const configuredProducts = object(object(enabledConfig.value.live).document).products;
   assert(Array.isArray(configuredProducts), "Actual public cart projection includes referenced live products");
   same(configuredProducts.map(item => text(object(item).id, "Public live product ID")).sort(), store.items.map(item => item.productId).sort(), "Public configuration resolves persisted product identities without remapping");
@@ -558,7 +590,7 @@ export async function runCommerceAcceptance(options: CommerceAcceptanceOptions):
   assert((await status(primary)).status === "pending", "Prior buyer capability remains usable through master-key rotation");
   let savedC = await saveSettings(store, credentialsC, "live");
   const restoredConfig = await embedConfig(store, disabledConfig.etag);
-  assert(restoredConfig.kind === "modified" && restoredConfig.value.checkoutEnabled === true, "Restored provider readiness invalidates disabled public configuration");
+  assert(restoredConfig.kind === "modified" && restoredConfig.value.checkoutEnabled === false, "Credential changes invalidate configuration without enabling runtime checkout");
   savedC = await saveSettings(store, credentialsC, "live");
   const rotatedConfig = await embedConfig(store, restoredConfig.etag);
   assert(rotatedConfig.kind === "modified" && rotatedConfig.etag !== restoredConfig.etag, "Credential-version-only rotation invalidates public configuration even when visible readiness is unchanged");
@@ -760,9 +792,9 @@ export async function runCommerceAcceptance(options: CommerceAcceptanceOptions):
   const restrictedOtherStore = await createStore(secondCookie, "Restricted Store B", "restricted-b.sepetkit.example.com", [2900]);
   const restrictedSettings = await saveSettings(restrictedStore, credentialsA, "live");
   const restrictedOtherSettings = await saveSettings(restrictedOtherStore, credentialsB, "live", true, secondCookie);
-  assert(restrictedSettings.livePaymentsAllowed === true && restrictedOtherSettings.livePaymentsAllowed === true, "Only explicitly opted-in production-shaped isolated bindings permit live semantics");
+  assert(restrictedSettings.livePaymentsAllowed === false && restrictedOtherSettings.livePaymentsAllowed === false, "Runtime settings never advertise live payment availability");
   const legacyConfig = await embedConfig(restrictedStore);
-  assert(legacyConfig.kind === "modified" && legacyConfig.value.checkoutEnabled === true, "Synthetic legacy live store starts with enabled public admission");
+  assert(legacyConfig.kind === "modified" && legacyConfig.value.checkoutEnabled === false, "Injected legacy orders never enable public runtime admission");
   const legacyPendingKey = "restricted-legacy-pending1";
   const legacyFailedKey = "restricted-legacy-failed01";
   const legacyRetryKey = "restricted-legacy-retry01";
@@ -801,6 +833,7 @@ export async function runCommerceAcceptance(options: CommerceAcceptanceOptions):
   ]) {
     await options.setPaymentPolicy(policy.appEnv, policy.allowLivePayments);
     db = await runtime.getD1Database("DB");
+    await assertRuntimePaymentsUnavailable(restrictedStore);
     assert((await getOrder(legacyPending)).id === legacyPendingState.id && (await getOrder(legacyFailed)).id === legacyFailedState.id, "Binding replacement retains the same isolated temporary D1 and immutable orders");
     const before = await paymentSnapshot(restrictedStore);
     const otherBefore = await paymentSnapshot(restrictedOtherStore);
@@ -810,14 +843,14 @@ export async function runCommerceAcceptance(options: CommerceAcceptanceOptions):
       { store: restrictedOtherStore, cookie: secondCookie, version: restrictedOtherSettings.credentialVersion },
     ]) {
       const value = await expectJson(await request(`/api/merchants/${target.store.id}/payments`, "GET", undefined, target.cookie), 200, "Restricted owner reads truthful persisted payment settings");
-      assert(value.livePaymentsAllowed === false && value.mode === "live" && value.checkoutEnabled === true && value.credentialVersion === target.version && value.readiness === false, "Policy restriction never silently rewrites saved live mode, checkout enablement or pinned credentials");
+      assert(value.livePaymentsAllowed === false && value.mode === "live" && value.checkoutEnabled === false && value.credentialVersion === target.version && value.readiness === false, "Runtime restriction preserves saved live mode and pinned credentials without advertising availability");
       assert(Array.isArray(value.readinessReasons) && value.readinessReasons.includes("live_payments_disabled"), "Owner readiness exposes the restrictive environment reason");
       await restrictedRejection(await request(`/api/merchants/${target.store.id}/payments`, "PUT", { ...credentialsC, mode: "live", checkoutEnabled: false }, target.cookie), "Restricted owner cannot rotate credentials or save live settings");
       await restrictedRejection(await request(`/api/merchants/${target.store.id}/payments`, "PUT", { mode: "live", checkoutEnabled: true }, target.cookie), "Restricted owner cannot save live settings without credential fields");
       await restrictedRejection(await request("/api/public/checkout", "POST", checkoutBody(target.store, "restricted-new-checkout01"), undefined, target.store.siteOrigin), "Saved live mode blocks new public checkout admission");
     }
     const blockedConfig = await embedConfig(restrictedStore, legacyConfig.etag);
-    assert(blockedConfig.kind === "modified" && blockedConfig.etag !== legacyConfig.etag && blockedConfig.value.checkoutEnabled === false && blockedConfig.value.providerReady === true, "Effective policy disables public admission and changes ETag while preserving configured credentials");
+    assert(blockedConfig.kind === "unchanged" && blockedConfig.etag === legacyConfig.etag, "Environment flags cannot enable payments or invalidate an already unavailable public configuration");
     assert((await embedConfig(restrictedStore, blockedConfig.etag)).kind === "unchanged", "Restricted public readiness remains safely revalidated");
     for (const target of [
       { order: legacyPending, key: legacyPendingKey, expectedStatus: "pending" },
@@ -846,7 +879,7 @@ export async function runCommerceAcceptance(options: CommerceAcceptanceOptions):
   assert(restrictedOwnerTest.isTest && restrictedOwnerTest.paymentRestriction === null && callFor(restrictedOwnerTest).form.get("test_mode") === "1", "Explicit owner test remains immutable test mode even with saved live settings");
   const testSettingsA = await saveSettings(restrictedStore, null, "test");
   const testSettingsB = await saveSettings(restrictedOtherStore, null, "test", true, secondCookie);
-  assert(testSettingsA.livePaymentsAllowed === false && testSettingsB.livePaymentsAllowed === false && testSettingsA.readiness === true && testSettingsB.readiness === true, "Explicit test mode restores readiness without permitting live payments");
+  assert(testSettingsA.livePaymentsAllowed === false && testSettingsB.livePaymentsAllowed === false && testSettingsA.readiness === false && testSettingsB.readiness === false, "Injected test mode never restores runtime payment readiness");
   assert(testSettingsA.credentialVersion === restrictedSettings.credentialVersion && testSettingsB.credentialVersion === restrictedOtherSettings.credentialVersion && testSettingsA.credentialVersion !== testSettingsB.credentialVersion, "Two merchants retain separate encrypted pinned credential versions through mode changes");
   const restrictedTestA = await checkout(restrictedStore, "restricted-public-test-a1", credentialsA, "ready", true);
   const restrictedTestB = await checkout(restrictedOtherStore, "restricted-public-test-b1", credentialsB, "ready", true);
@@ -854,7 +887,7 @@ export async function runCommerceAcceptance(options: CommerceAcceptanceOptions):
   assert((await getAttempt(restrictedTestA)).credentialVersionId === restrictedSettings.credentialVersion && (await getAttempt(restrictedTestB)).credentialVersionId === restrictedOtherSettings.credentialVersion, "Restricted test attempts pin their own merchant's unchanged encrypted credentials");
   assert((await status(restrictedTestA)).paymentRestriction === null && (await status(restrictedTestB)).paymentRestriction === null, "Restricted environment still exposes actionable synthetic test URLs");
   const testConfig = await embedConfig(restrictedStore, legacyConfig.etag);
-  assert(testConfig.kind === "modified" && testConfig.value.checkoutEnabled === true && testConfig.value.providerReady === true, "Explicit test mode restores public checkout readiness under local restrictive bindings");
+  assert(testConfig.kind === "modified" && testConfig.value.checkoutEnabled === false && testConfig.value.providerReady === true, "Injected test mode preserves configured credentials without restoring public checkout");
   const testSnapshot = await paymentSnapshot(restrictedStore);
   const stillRestrictedLive = await status(legacyPending);
   assert(!stillRestrictedLive.isTest && stillRestrictedLive.paymentRestriction === "live_payments_disabled" && stillRestrictedLive.paymentUrl === null, "Changing merchant settings to test cannot relabel or expose an existing live order");
@@ -869,5 +902,5 @@ export async function runCommerceAcceptance(options: CommerceAcceptanceOptions):
   assert((await status(legacyFailed)).canRetry && await count("payment_attempt", "order_id", legacyFailedState.id) === 2, "Isolated production-shaped restoration restores failed live retry semantics without inserting an attempt");
   console.log("Worker restrictive payment acceptance passed: independent environment/opt-in gates, unchanged live settings/credentials/audit, two-merchant test signatures and pins, legacy admission/replay/token redaction, failed retry replay/count preservation, policy-scoped ETags and temporary D1 continuity.");
   fixture.assertConsumed();
-  console.log(`Worker commerce acceptance passed: authoritative HTTP checkout, official customer boundaries, owner/buyer isolation, exact CORS, immutable snapshots, idempotency, pinned credential/key rotation, authenticated callback atomicity/races/mode guards/collected surcharges, five-attempt retry bound, scheduled outbox leases/held delivery; ${fixture.payments.length} PayTR calls and ${fixture.receipts.length} isolated receipt calls.`);
+  console.log(`Injected commerce acceptance passed alongside native auth/catalog/callback/order/outbox coverage: authoritative totals, provider boundaries, tenant isolation, immutable snapshots, idempotency, pinned credential/key rotation, callback races/mode guards/surcharges, retry bounds and outbox leases; ${fixture.payments.length} injected PayTR calls and ${fixture.receipts.length} isolated receipt calls.`);
 }

@@ -14,6 +14,7 @@ import { DevelopmentProviders } from "@sepetkit/api/tooling/development-provider
 import { canonicalCartAppearance,parseAppearanceSnapshot } from "@sepetkit/contracts/cart-appearance";
 import { SADE_PRODUCTS } from "@sepetkit/api/tooling/sade-store";
 import { parseStoreDocument } from "@sepetkit/contracts/editor-document";
+import { seedHistoricalPaidOrder, seedHistoricalPaymentSettings } from "./historical-commerce-fixture";
 
 const workerPath = process.argv[2] ?? repositoryPaths.demoWorkerPath;
 const stateDirectory = await mkdtemp(join(tmpdir(), "sepet-local-demo-proof-"));
@@ -21,8 +22,6 @@ const runtimeSchema = z.strictObject({ kind: z.literal("local-demo"), version: z
 const merchantSchema = z.object({ id: z.string().uuid(), siteRevision: z.number().int(), draftRevision: z.number().int(), liveRevision: z.number().int(), status: z.string(), verifiedAt: z.number().nullable() });
 const storesSchema = z.object({ merchants: z.array(merchantSchema), onboardingCompletedAt: z.number().nullable() });
 const accountSchema = z.object({ user: z.object({ id: z.literal(DEMO_USER_ID), email: z.literal("melike@sepetkit.com"), emailVerified: z.boolean(), name: z.string() }) });
-const checkoutSchema = z.object({ orderPublicId: z.string(), orderAccessToken: z.string(), statusUrl: z.string(), status: z.string(), amountMinor: z.number(), isTest: z.boolean(), paymentUrl: z.string().nullable(), canRetry: z.boolean() });
-type PaymentFrame = Readonly<{ path: string; nonce: string }>;
 let host = await startDevelopmentHost({ port: 0, stateDirectory, workerPath });
 let cookie = "";
 
@@ -71,18 +70,11 @@ async function persistedDatabase(action: (db: DevelopmentDatabase) => Promise<vo
   try { await action(await fixture.getD1Database("DB")); }
   finally { await fixture.dispose(); }
 }
-async function frame(paymentUrl: string, capability: string) {
-  const response = z.object({ frameUrl: z.string() }).parse(await json("/api/dev/payment-frame", { method: "POST", headers: { "X-Development-Capability": capability }, body: JSON.stringify({ paymentUrl }) }));
-  const url = new URL(response.frameUrl);
-  assert.equal(url.origin, host.origin);
-  assert(/^\/dev\/payment\/[A-Za-z0-9_-]+$/.test(url.pathname));
-  const html = await (await request(url.pathname)).text();
-  const nonce = /name="nonce"\s+value="([A-Za-z0-9_-]+)"/.exec(html)?.[1];
-  assert(nonce, "Simulation presents a protected completion form");
-  return { path: url.pathname, nonce };
-}
-async function settle(paymentFrame: PaymentFrame, outcome: "success" | "failed") {
-  return request(paymentFrame.path, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ nonce: paymentFrame.nonce, outcome }) });
+async function paymentsUnavailable(path: string, method = "POST", body: unknown = {}, capability?: string) {
+  const response = await request(path, { method, headers: capability ? { "X-Development-Capability": capability } : {}, ...(method === "GET" ? {} : { body: JSON.stringify(body) }) });
+  assert.equal(response.status, 503, `${method} ${path} is intentionally unavailable`);
+  assert(response.headers.get("Cache-Control")?.split(",").some(directive => directive.trim() === "no-store"), "Unavailable responses must not be stored");
+  z.object({ code: z.literal("payments_unavailable"), error: z.literal("payments_unavailable") }).parse(await response.json());
 }
 async function checkActiveDemoOtp() {
   const directory = await mkdtemp(join(tmpdir(), "sepet-demo-otp-proof-"));
@@ -184,7 +176,7 @@ async function checkSadeCutover() {
       assert(response.ok, `${method} ${path} succeeds with a real owner session`);
       return object(await response.json());
     };
-    const bootstrap = (runtime: DevelopmentWorker = worker) => bootstrapDevelopment({ db, runtime, origin, secret, credentials });
+    const bootstrap = (runtime: DevelopmentWorker = worker) => bootstrapDevelopment({ db, runtime, origin, secret });
     for (const pendingDraft of [false, true]) {
       const created = await api("/api/merchants", "POST", { name: "Korunan mağaza", websiteUrl: `${origin}/dev/store`, currency: "TRY" });
       const merchantId = text(object(created.merchant).id);
@@ -223,20 +215,20 @@ async function checkSadeCutover() {
       assert.equal((await api(`${base}/verify`, "POST", {})).verified, true);
       merchant = await read();
       await api(`${base}/publish`, "POST", { expectedDraftRevision: merchant.draftRevision, siteRevision: merchant.siteRevision });
-      await api(`${base}/payments`, "PUT", { ...credentials, mode: "test", checkoutEnabled: true });
+      await seedHistoricalPaymentSettings(db, merchantId, Buffer.alloc(32, 7).toString("base64"), "sade-acceptance", credentials);
       const appearance = parseAppearanceSnapshot((await api(`${base}/editor/read`, "POST", { token: editorToken, pathname: "/dev/store" })).cartAppearance);
       const savedAppearance = { ...appearance, revision: appearance.revision + 1, appearance: { ...appearance.appearance, accent: "#305b43", showImages: true } };
       const seededAppearance = await db.prepare("UPDATE merchant SET cart_appearance=?,cart_appearance_revision=? WHERE id=? AND owner_user_id=?")
         .bind(canonicalCartAppearance(savedAppearance.appearance), savedAppearance.revision, merchantId, DEMO_USER_ID).run();
       assert.equal(seededAppearance.meta.changes, 1, "Only the isolated fixture owner's merchant receives a preserved customized appearance");
-      const legacyOrder = checkoutSchema.parse(await api("/api/public/checkout", "POST", { merchantId, installationToken, siteRevision: merchant.siteRevision, publicationRevision: merchant.draftRevision, idempotencyKey: crypto.randomUUID(), items: [{ productId: teaId, quantity: 1 }], customer: { name: "Korunan alıcı", email: "sade-cutover@sepetkit.example", phone: "+905550000002", address: "Korunan yerel adres 12" }, consent: true }));
+      const legacyOrder = await seedHistoricalPaidOrder(db, { merchantId, productId: teaId, quantity: 1, customerEmail: "sade-cutover@sepetkit.example", origin });
       assert.equal(legacyOrder.amountMinor, 12500);
       if (pendingDraft) {
         await api(`${base}/products/${unrelatedId}`, "PATCH", { expectedDraftRevision: merchant.draftRevision, product: { priceMinor: 44444, description: "Yayımlanmamış kullanıcı düzenlemesi" } });
         merchant = await read();
         assert(archivedId);
         await api(`${base}/products/${archivedId}`, "DELETE", { expectedDraftRevision: merchant.draftRevision });
-        await api(`${base}/payments`, "PUT", { mode: "test", checkoutEnabled: false });
+        await db.prepare("UPDATE payment_setting SET checkout_enabled=0 WHERE merchant_id=?").bind(merchantId).run();
       }
       const originalProducts = (await db.prepare("SELECT * FROM catalog_product WHERE merchant_id=? AND channel='draft' ORDER BY id").bind(merchantId).all()).results;
       const originalLive = await read();
@@ -314,8 +306,12 @@ async function checkSadeCutover() {
           assert(mapped);
           return { productId: mapped.id, quantity: 1 };
         });
-        const sadeOrder = checkoutSchema.parse(await api("/api/public/checkout", "POST", { merchantId, installationToken, siteRevision: merchant.siteRevision, publicationRevision: merchant.liveRevision, idempotencyKey: crypto.randomUUID(), items, customer: { name: "Sade alıcı", email: "sade-catalog@sepetkit.example", phone: "+905550000003", address: "Sade yerel adres 12" }, consent: true }));
-        assert.equal(sadeOrder.amountMinor, 479000, "Published four-product cart uses the actual Sade prices");
+        assert.equal(items.reduce((sum, item) => sum + (seeded.find(product => product.id === item.productId)?.priceMinor ?? 0) * item.quantity, 0), 479000, "Published four-product cart retains actual Sade prices");
+        const before = await db.prepare("SELECT COUNT(*) AS count FROM commerce_order WHERE merchant_id=?").bind(merchantId).first();
+        const denied = await worker.fetch(new URL("/api/public/checkout", origin).href, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify({ merchantId, installationToken, siteRevision: merchant.siteRevision, publicationRevision: merchant.liveRevision, idempotencyKey: crypto.randomUUID(), items, customer: { name: "Sade alıcı", email: "sade-catalog@sepetkit.example", phone: "+905550000003", address: "Sade yerel adres 12" }, consent: true }) });
+        assert.equal(denied.status, 503);
+        z.object({ code: z.literal("payments_unavailable") }).parse(await denied.json());
+        assert.deepEqual(await db.prepare("SELECT COUNT(*) AS count FROM commerce_order WHERE merchant_id=?").bind(merchantId).first(), before, "Sade cart payment rejection creates no order");
       }
       const editable = seeded.find(value => value.selector === SADE_PRODUCTS[0]?.selector);
       assert(editable);
@@ -396,8 +392,8 @@ try {
   assert(store && store.status === "live" && store.verifiedAt !== null && store.liveRevision > 0 && stores.onboardingCompletedAt !== null, "Demo is ready through normal merchant APIs");
   assert.equal((await fetch(new URL(`/api/merchants/${store.id}`, host.origin))).status, 401, "Local mode retains authentication");
   const payment = z.object({ mode: z.string(), checkoutEnabled: z.boolean(), livePaymentsAllowed: z.boolean(), readiness: z.boolean() }).parse(await json(`/api/merchants/${store.id}/payments`));
-  assert.deepEqual(payment, { mode: "test", checkoutEnabled: true, livePaymentsAllowed: false, readiness: true });
-  assert.equal((await request(`/api/merchants/${store.id}/payments`, { method: "PUT", body: JSON.stringify({ mode: "live", checkoutEnabled: true }) })).status, 409, "Demo cannot enable live payments");
+  assert.deepEqual(payment, { mode: "test", checkoutEnabled: false, livePaymentsAllowed: false, readiness: false });
+  await paymentsUnavailable(`/api/merchants/${store.id}/payments`, "PUT", { mode: "live", checkoutEnabled: true });
   const details = z.object({ embedCode: z.string() }).parse(await json(`/api/merchants/${store.id}`));
   const token = /data-sepet-token="([0-9a-f]{64})"/.exec(details.embedCode)?.[1];
   assert(token);
@@ -408,15 +404,17 @@ try {
   const configuration = z.object({ siteRevision: z.number(), publicationRevision: z.number(), checkoutEnabled: z.boolean(), live: z.object({ document: z.unknown() }) }).parse(await configurationResponse.json());
   const document = parseStoreDocument(configuration.live.document);
   const product = document.products.find(value => value.status !== "inactive" && value.status !== "archived" && document.bindings.some(binding => binding.kind === "existing" && binding.productId === value.id && binding.target.pathname === "/dev/store"));
-  assert(product && configuration.checkoutEnabled, "Published mapped product admits a checkout");
+  assert(product && !configuration.checkoutEnabled, "Published mapped product remains available to the cart without enabling payment");
   const checkoutBody = { merchantId: store.id, installationToken: token, siteRevision: configuration.siteRevision, publicationRevision: configuration.publicationRevision, idempotencyKey: crypto.randomUUID(), items: [{ productId: product.id, quantity: 2 }], customer: { name: "Deniz Demo", email: "buyer-dev-smoke@sepetkit.example", phone: "+905550000001", address: "Yerel demo adresi 12" }, consent: true };
-  const pending = checkoutSchema.parse(await json("/api/public/checkout", { method: "POST", body: JSON.stringify(checkoutBody) }));
-  assert(pending.isTest && pending.status === "pending" && pending.paymentUrl);
-  assert.equal(pending.amountMinor, product.priceMinor * 2);
-  const oldFrame = await frame(pending.paymentUrl, development.capability);
-  assert.equal((await settle({ ...oldFrame, nonce: "invalid" }, "success")).status, 403, "Wrong frame nonce cannot settle payment");
-  const unpaid = checkoutSchema.omit({ orderAccessToken: true, statusUrl: true }).parse(await json(pending.statusUrl, { headers: { Authorization: `Bearer ${pending.orderAccessToken}` } }));
-  assert.equal(unpaid.status, "pending");
+  const ordersBefore = await json(`/api/merchants/${store.id}/orders`);
+  await paymentsUnavailable("/api/public/checkout", "POST", checkoutBody);
+  await paymentsUnavailable("/api/public/checkout/context", "POST", checkoutBody);
+  await paymentsUnavailable(`/api/merchants/${store.id}/payments/test`);
+  await paymentsUnavailable("/api/public/orders/historical-order/retry");
+  await paymentsUnavailable("/api/dev/payment-frame", "POST", { paymentUrl: "https://www.paytr.com/odeme/guvenli/historical" }, development.capability);
+  await paymentsUnavailable("/dev/payment/historical", "GET");
+  await paymentsUnavailable("/dev/payment/historical");
+  assert.deepEqual(await json(`/api/merchants/${store.id}/orders`), ordersBefore, "Blocked payment routes create no new orders");
   const renamed = "Yerel Demo Korunan Profil";
   await json("/api/account", { method: "PATCH", body: JSON.stringify({ name: renamed }) });
   assert.equal(z.object({ user: z.object({ name: z.string() }) }).parse(await json("/api/account")).user.name, renamed, "Saved profile is visible before restart");
@@ -428,6 +426,10 @@ try {
     assert.equal((await db.prepare("SELECT owner_user_id AS owner FROM merchant WHERE id=?").bind(store.id).first<{ owner: string }>())?.owner, DEMO_USER_ID, "Demo store belongs to the fixed persisted user");
     const cooldownKey = `account-send:${createHash("sha256").update(DEMO_EMAIL).digest("base64url")}`;
     await db.prepare("UPDATE rate_limit SET last_request=? WHERE key=?").bind(Date.now() - 61_000, cooldownKey).run();
+    assert.equal((await db.prepare("SELECT COUNT(*) AS count FROM payment_attempt").first<{ count: number }>())?.count, 0, "Unavailable payments never invoke the simulated provider");
+    assert.equal((await db.prepare("SELECT COUNT(*) AS count FROM checkout_session").first<{ count: number }>())?.count, 0, "Unavailable payments create no checkout session");
+    assert.equal((await db.prepare("SELECT COUNT(*) AS count FROM development_payment").first<{ count: number }>())?.count, 0, "Unavailable payments never reach the simulated provider transport");
+    await seedHistoricalPaidOrder(db, { merchantId: store.id, productId: product.id, quantity: 2, customerEmail: checkoutBody.customer.email, origin });
   });
   host = await startDevelopmentHost({ port: Number(new URL(origin).port), stateDirectory, workerPath });
   assert.equal(host.origin, origin);
@@ -440,22 +442,18 @@ try {
   assert.equal(restoredAccount.user.name, renamed, "Bootstrap updates the old demo address without overwriting the edited profile");
   const retained = storesSchema.parse(await json("/api/merchants"));
   assert.deepEqual(retained.merchants, stores.merchants, "Restart retains merchant identity and revisions without republishing");
-  const restoredFrame = await frame(pending.paymentUrl, restarted.capability);
-  assert.equal((await settle(restoredFrame, "success")).status, 200, "Persisted pending provider token settles after restart");
-  const paid = checkoutSchema.omit({ orderAccessToken: true, statusUrl: true }).parse(await json(pending.statusUrl, { headers: { Authorization: `Bearer ${pending.orderAccessToken}` } }));
-  assert.equal(paid.status, "paid");
-  assert.equal(paid.paymentUrl, null);
-  assert.equal(paid.isTest, true, "Public paid status retains the simulated provider marker");
+  await paymentsUnavailable("/api/public/checkout", "POST", checkoutBody);
+  await paymentsUnavailable("/api/dev/payment-frame", "POST", {}, restarted.capability);
   const list = z.object({ demoMode: z.literal(true), items: z.array(z.object({ id: z.string(), orderPublicId: z.string(), paymentStatus: z.string(), isTest: z.literal(true) })) }).parse(await json(`/api/merchants/${store.id}/orders`));
-  const order = list.items.find(value => value.orderPublicId === pending.orderPublicId);
-  assert(order && order.paymentStatus === "paid");
+  const order = list.items[0];
+  assert(order && order.paymentStatus === "paid", "Historical paid order survives restart and remains readable");
   const overview = z.object({ demoMode: z.literal(true), paidOrders: z.number(), unfulfilledOrders: z.number(), revenue: z.array(z.object({ currency: z.string(), amountMinor: z.number() })) }).parse(await json(`/api/merchants/${store.id}/overview`));
   assert.equal(overview.paidOrders, 1);
   assert.equal(overview.unfulfilledOrders, 1);
-  assert.deepEqual(overview.revenue, [{ currency: "TRY", amountMinor: pending.amountMinor }]);
+  assert.deepEqual(overview.revenue, [{ currency: "TRY", amountMinor: product.priceMinor * 2 }]);
   const sales = z.object({ demoMode: z.literal(true), days: z.array(z.object({ paidOrders: z.number(), revenue: z.array(z.object({ currency: z.string(), amountMinor: z.number() })) })) }).parse(await json(`/api/merchants/${store.id}/overview/sales`));
   assert.equal(sales.days.reduce((sum, day) => sum + day.paidOrders, 0), 1);
-  assert.deepEqual(sales.days.flatMap(day => day.revenue), [{ currency: "TRY", amountMinor: pending.amountMinor }]);
+  assert.deepEqual(sales.days.flatMap(day => day.revenue), [{ currency: "TRY", amountMinor: product.priceMinor * 2 }]);
   const queueSchema = z.object({ demoMode: z.literal(true), items: z.array(z.object({ id: z.string(), isTest: z.literal(true), paymentStatus: z.literal("paid") })) });
   const queue = queueSchema.parse(await json(`/api/merchants/${store.id}/orders?status=awaiting_fulfillment&mode=live`));
   assert.deepEqual(queue.items.map(value => value.id), [order.id], "Simulated paid order participates in the normal work queue without mode filtering");
@@ -488,7 +486,7 @@ try {
     assert.equal((await productionWorker.fetch(new URL("/api/embed/read", host.origin).href, { headers: { "Sec-Fetch-Site": "same-origin" } })).status, 403, "Normal Worker never synthesizes installation Origin");
     for (const path of ["/api/dev/runtime", "/api/dev/session", "/api/dev/demo-code", "/api/dev/payment-frame"]) {
       const response = await productionWorker.fetch(new URL(path, host.origin).href, { method: path.endsWith("runtime") ? "GET" : "POST", headers: { Origin: host.origin, "Content-Type": "application/json", "X-Development-Capability": restarted.capability }, ...(path.endsWith("runtime") ? {} : { body: "{}" }) });
-      assert.equal(response.status, 404, "Production Worker contains no demo authority even with local-shaped flags and URL");
+      assert.equal(response.status, path === "/api/dev/payment-frame" ? 503 : 404, "Production Worker has no demo authority and rejects payment initiation");
       assert.equal(response.headers.get("Set-Cookie"), null);
     }
   } finally { await production.dispose(); }
@@ -526,7 +524,7 @@ try {
   } finally { socket.close(); }
   await checkActiveDemoOtp();
   await checkSadeCutover();
-  console.log("Local development acceptance passed: normal demo OTP request/code/verify and Better Auth session, strict host/origin/capability guards, real Sade publication and four-product cart pricing, interrupted clean/pending source cutovers, retained drafts/appearance/orders/profile/payment settings, complete2 restart idempotence, test-only checkout, nonce-protected signed settlement, simulated paid receipts, and disabled demo endpoints in the normal Worker.");
+  console.log("Local development acceptance passed: normal OTP/session, host/origin/capability guards, Sade publication and cart pricing, source cutovers, retained drafts/appearance/historical orders/profile/payment settings, restart idempotence, explicit unavailable payment/frame/retry routes without new orders/provider calls, historical fulfillment and receipts, production demo isolation.");
 } finally {
   await host.dispose();
   await rm(stateDirectory, { recursive: true, force: true });

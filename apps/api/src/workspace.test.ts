@@ -110,8 +110,9 @@ describe("fresh authenticated workspace bootstrap", () => {
       expect(body.session).toMatchObject({ user: { id: "owner", name: "Store Owner", email: "owner@example.com", image: null } });
       expect(body.account.user).toEqual({ id: "owner", name: "Store Owner", email: "owner@example.com", emailVerified: true, requiresEmailAttachment: false });
       expect(body.stores.merchants.map(store => store.id)).toEqual([firstStore, secondStore]);
-      expect(body.initial).toMatchObject({ merchantId: secondStore, overview: { revenue: [{ currency: "TRY", amountMinor: 1200 }], paidOrders: 1, unfulfilledOrders: 1, products: 1, liveProducts: 1, bindings: 1, recentOrders: [{ id: "paid-order", customerName: "Ada Buyer" }] }, payments: { configured: true, merchantId: "••3456", merchantKey: "••key", merchantSalt: "••salt", readiness: true, readinessReasons: [] } });
-      expect(body.initial?.overview.checklist.every(item => item.complete)).toBe(true);
+      expect(body.initial).toMatchObject({ merchantId: secondStore, overview: { revenue: [{ currency: "TRY", amountMinor: 1200 }], paidOrders: 1, unfulfilledOrders: 1, products: 1, liveProducts: 1, bindings: 1, recentOrders: [{ id: "paid-order", customerName: "Ada Buyer" }] }, payments: { configured: true, merchantId: "••3456", merchantKey: "••key", merchantSalt: "••salt", checkoutEnabled: false, livePaymentsAllowed: false, readiness: false, readinessReasons: ["checkout_disabled"] } });
+      expect(body.initial?.overview.checklist.filter(item => item.id !== "payment").every(item => item.complete)).toBe(true);
+      expect(body.initial?.overview.checklist.find(item => item.id === "payment")?.complete).toBe(false);
       const token = f.sqlite.query<{ token: string }, []>("SELECT token FROM session").get()?.token;
       for (const secret of [f.envelope.ciphertext, f.envelope.iv, "private-provider-key", "private-provider-salt", f.env.BETTER_AUTH_SECRET, "Private Foreign Store", foreignStore, token]) {
         if (secret) expect(text).not.toContain(secret);

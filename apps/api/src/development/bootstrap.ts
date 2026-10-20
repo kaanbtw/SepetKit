@@ -1,6 +1,5 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import { createAuth } from "../auth";
-import type { PaytrCredentials } from "../paytr";
 import type { Binding } from "@sepetkit/contracts/editor-document";
 import { SADE_PRODUCTS } from "./sade-store.ts";
 import { catalogDocument } from "../catalog";
@@ -45,8 +44,8 @@ export async function issueDevelopmentSession(db: DevelopmentDatabase, origin: s
   return createAuth(db, origin, secret).api.issueAccountSession({ body: { userId: DEMO_USER_ID }, headers, asResponse: true });
 }
 
-export async function bootstrapDevelopment(options: { db: DevelopmentDatabase; runtime: DevelopmentWorker; origin: string; secret: string; credentials: PaytrCredentials }): Promise<string> {
-  const { db, runtime, origin, secret, credentials } = options;
+export async function bootstrapDevelopment(options: { db: DevelopmentDatabase; runtime: DevelopmentWorker; origin: string; secret: string }): Promise<string> {
+  const { db, runtime, origin, secret } = options;
   const state = await db.prepare("SELECT merchant_id AS merchantId,complete FROM development_bootstrap WHERE id=1").first<{ merchantId: string | null; complete: number }>();
   if (!state) throw new Error("Missing local bootstrap state");
   await db.prepare("UPDATE user SET email=?,email_verified=1,updated_at=? WHERE id=? AND (email<>? OR email_verified<>1)").bind(DEMO_EMAIL, Date.now(), DEMO_USER_ID, DEMO_EMAIL).run();
@@ -133,11 +132,7 @@ export async function bootstrapDevelopment(options: { db: DevelopmentDatabase; r
       if (verified.verified !== true) throw new Error("Local installation verification failed");
     }
     if (completion === BOOTSTRAP_SADE_AUTO_PUBLISH && merchant.liveRevision !== merchant.draftRevision) await request(`${base}/publish`, "POST", { expectedDraftRevision: integer(merchant.draftRevision), siteRevision: integer(merchant.siteRevision) });
-    const paymentExists = await db.prepare("SELECT merchant_id FROM payment_setting WHERE merchant_id=?").bind(merchantId).first();
-    if (!paymentExists) await request(`${base}/payments`, "PUT", { ...credentials, mode: "test", checkoutEnabled: true });
     await request(`${base}/onboarding/finish`, "POST", { siteRevision: integer(merchant.siteRevision) });
-    const settings = await request(`${base}/payments`, "GET");
-    if (!paymentExists && settings.readiness !== true) throw new Error("Demo merchant was not ready after bootstrap");
     const completed = await db.prepare("UPDATE development_bootstrap SET complete=? WHERE id=1 AND merchant_id=? AND complete=?").bind(BOOTSTRAP_SADE_COMPLETE, merchantId, completion).run();
     if (completed.meta.changes !== 1) throw new Error("Local source cutover state changed before completion");
     return merchantId;

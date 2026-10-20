@@ -414,20 +414,21 @@ code, kbd { border-radius: var(--radius-badge); }
 .merchant-shell [data-slot="input"], .checkout-shell [data-slot="input"], .checkout-shell textarea { min-height:44px; }
 .merchant-shell .merchant-form, .checkout-shell .merchant-form { display:grid; gap:20px; max-width:640px; }
 .ui-loading { display:grid; gap:18px; width:100%; margin-block:20px; }
-.ui-checkout-items { list-style:none; padding:0; margin:20px 0; }
-.ui-checkout-items li { display:flex; justify-content:space-between; gap:16px; padding:12px 0; border-bottom:1px solid var(--merchant-line); }
-.ui-checkout-items li > * { min-width:0; overflow-wrap:anywhere; }
-.ui-checkout-items strong { flex-shrink:0; font-variant-numeric:tabular-nums; }
 .checkout-shell { min-height:100dvh; padding:clamp(16px,4vw,48px); display:flex; justify-content:center; background:var(--merchant-bg); color:var(--merchant-text); }
 .checkout-card { width:100%; max-width:780px; align-self:start; }
 .checkout-card h1 { margin-block:24px 12px; font-size:28px; font-weight:500; }
 .checkout-card p { line-height:1.7; overflow-wrap:anywhere; }
-.checkout-payment-frame { width:100%; min-height:650px; border:0; display:block; background:white; margin-top:24px; border-radius:12px; }
+.payment-unavailable-checkout { max-width: 640px; }
+.payment-unavailable-icon { display: grid; place-items: center; width: 72px; height: 72px; margin-top: 36px; border: 1px solid var(--merchant-line); border-radius: 24px; background: var(--merchant-surface); color: var(--merchant-muted); }
+.payment-unavailable-label { display: block; margin-top: 24px; color: var(--merchant-muted); font-size: 12px; letter-spacing: .04em; }
+.payment-unavailable-note { padding: 20px; border: 1px solid var(--merchant-line); border-radius: 18px; margin-bottom: 24px; }
+.payment-unavailable-note p { margin: 8px 0 0; color: var(--merchant-muted); font-size: 14px; }
+.payment-order-status { border-top: 1px solid var(--merchant-line); padding-top: 24px; margin-block: 24px; }
 .ui-test-badge { color:var(--merchant-accent); font-weight:600; }
 .ui-return-link { display:inline-flex; align-items:center; min-height:44px; color:var(--merchant-ink); text-decoration:underline; text-underline-offset:4px; }
 .ui-legal { border:1px solid var(--merchant-line); border-radius:12px; padding:16px; }
 .ui-legal summary { cursor:pointer; min-height:44px; display:list-item; }
 .ui-legal p { color:var(--merchant-muted); font-size:14px; }
 .merchant-shell:not(:has(> .merchant-layout)) :focus-visible, .checkout-shell :focus-visible { outline:3px solid var(--merchant-accent); outline-offset:3px; }
-@media (max-width:520px) { .ui-checkout-items li { flex-wrap:wrap; } .checkout-shell { padding:12px; } .checkout-card { padding:22px 16px; } }
+@media (max-width:520px) { .checkout-shell { padding:12px; } .checkout-card { padding:22px 16px; } }
 @media (prefers-reduced-motion:reduce) { .merchant-shell:not(:has(> .merchant-layout)) *, .checkout-shell * { animation:none!important; transition:none!important; scroll-behavior:auto!important; } }

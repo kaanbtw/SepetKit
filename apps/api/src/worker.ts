@@ -7,6 +7,7 @@ import { handleCommerceRequest, runCommerceMaintenance, type CommerceHandlers } 
 import type { MailEnv } from "./mailer";
 import { expireEmailDelivery, handleEmailDeliveryRequest } from "./email-delivery";
 import { handleWorkspaceRequest } from "./workspace";
+import { paymentInitiationBoundary } from "./payment-policy";
 
 export interface WorkerEnv extends MailEnv {
   DB: D1Database;
@@ -63,6 +64,8 @@ async function route(request: Request, env: WorkerEnv, ctx: ExecutionContext, co
     return new Response(null, { status: 302, headers: { Location: "/landing/", "Cache-Control": "no-store" } });
   }
   if (url.pathname.startsWith("/api/")) {
+    const unavailable = paymentInitiationBoundary(request);
+    if (unavailable) return await handleCommerceRequest(request, env, ctx) ?? unavailable;
     if (!env.AUTH_ORIGIN || !env.BETTER_AUTH_SECRET || env.BETTER_AUTH_SECRET.length < 32 ||
       !["local", "staging", "production"].includes(env.APP_ENV) ||
       (env.APP_ENV !== "local" && (!env.RESEND_API_KEY || !env.RESEND_FROM_EMAIL ||

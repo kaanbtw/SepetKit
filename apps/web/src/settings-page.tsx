@@ -84,6 +84,7 @@ export function SiteSettings({ data, onRefresh, onComplete }: { data: MerchantRe
   const connected = merchant.verifiedAt !== null && !verificationFailed;
   return <section className="merchant-panel dashboard-page dashboard-install-page" data-onboarding={onComplete ? true : undefined}>
     <div className="merchant-section-heading">{onComplete && <h2>Siteye kurulum</h2>}<p>{onComplete ? 'Kodu sitenize ekleyin, sitenizi açın ve bağlantıyı test ederek kurulumu tamamlayın.' : 'Sitenizi bağlayın, bağlantıyı kontrol edin ve hazır olduğunuzda kataloğunuzu yayınlayın.'} Mevcut ürün düğmeleri ve site tasarımınız korunur.</p></div>
+    <p className="dashboard-install-description">Ödemeler şu anda kullanım dışı. Kurulum için ödeme hesabı gerekmez; katalog yayını tahsilatı açmaz.</p>
     <div className="dashboard-install-grid">
     <section className="dashboard-install-connection" aria-labelledby="installation-connection-title">
       <div className="dashboard-install-heading"><span className="dashboard-install-icon"><HugeiconsIcon icon={connected ? CheckmarkCircle01Icon : CircleIcon} size={22} strokeWidth={1.5} aria-hidden="true" /></span><div><h3 id="installation-connection-title">{connected ? 'Site bağlantısı doğrulandı' : 'Bağlantı doğrulanmadı.'}</h3><p>{merchant.websiteUrl}</p></div></div>

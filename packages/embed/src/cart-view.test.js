@@ -69,15 +69,18 @@ describe('cart controller behavior', () => {
     expect(cartFixture({stored:raw}).controller.getItems()).toEqual([{productId,quantity:99}]);
     expect(fixture.events.every(event => Object.keys(event.detail).sort().join(',') === 'itemCount,quantity')).toBe(true);
   });
-  test('checkout leaves cart intact until authenticated caller confirms purchased snapshot', () => {
+  test('payment cannot launch even with a ready provider and cart remains editable', () => {
     const fixture = cartFixture();
     fixture.controller.addProduct(productId);
-    fixture.button('Ödemeye geç').click();
-    expect(fixture.launched).toEqual([[{productId,quantity:1}]]);
+    const findPayment = node => node.className === 'checkout' ? node : node.children.map(findPayment).find(Boolean);
+    const pay = findPayment(fixture.container.shadowRoot);
+    expect(pay.disabled).toBe(true);
+    pay.click();
+    expect(fixture.launched).toEqual([]);
+    expect(fixture.events.some(event => event.type === 'checkout-start')).toBe(false);
     expect(fixture.controller.getItems()).toEqual([{productId,quantity:1}]);
     fixture.controller.addProduct(productId);
-    fixture.controller.confirmPaid([{productId,quantity:1}]);
-    expect(fixture.controller.getItems()).toEqual([{productId,quantity:1}]);
+    expect(fixture.controller.getItems()).toEqual([{productId,quantity:2}]);
     fixture.button('Sepeti temizle').click();
     expect(fixture.controller.getItems()).toEqual([]);
   });
@@ -85,7 +88,6 @@ describe('cart controller behavior', () => {
     const fixture = cartFixture({unavailable:true,enabled:false});
     fixture.controller.addProduct(productId);
     expect(fixture.controller.getItems()).toEqual([{productId,quantity:1}]);
-    expect(fixture.button('Ödemeye geç')).toBeUndefined();
     fixture.button('Kaldır').click();
     expect(fixture.controller.getItems()).toEqual([]);
     fixture.controller.dispose();
@@ -113,7 +115,7 @@ test('cart keyboard focus stays inside its own panel and Escape restores the act
   let prevented = false;
   fixture.documentEvents.get('keydown')({key:'Tab',shiftKey:true,preventDefault(){prevented=true;}});
   expect(prevented).toBe(true);
-  expect(fixture.container.shadowRoot.activeElement.textContent).toBe('Ödemeye geç');
+  expect(fixture.container.shadowRoot.activeElement.textContent).toBe('Sepeti temizle');
   fixture.documentEvents.get('keydown')({key:'Escape',preventDefault(){}});
   expect(restored).toBe(true);
 });

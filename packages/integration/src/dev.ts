@@ -15,6 +15,7 @@ import { createServer as createViteServer } from "vite";
 import type { ViteDevServer } from "vite";
 import { repositoryPaths } from "./repository-paths";
 import { SADE_SOURCE_URL } from "@sepetkit/api/tooling/sade-store";
+import { paymentInitiationBoundary } from "@sepetkit/api/tooling/payment-policy";
 
 const EMBED_ASSET_PATHS = new Set(["/embed.js", "/cart-appearance.js", "/cart-view.js"]);
 const LOCAL_EMBED_MARKER = "<!-- SEPET_LOCAL_EMBED -->";
@@ -256,7 +257,7 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
     const localProviders = providers;
     await localProviders.initialize();
     const worker = await workerRuntime.getWorker();
-    const merchantId = await bootstrapDevelopment({ db, runtime: worker, origin, secret: keys.authSecret, credentials: localProviders.credentials });
+    const merchantId = await bootstrapDevelopment({ db, runtime: worker, origin, secret: keys.authSecret });
     const storeTemplate = await readFile(new URL(import.meta.resolve("@sepetkit/api/tooling/sade-store.html")), "utf8");
     const storePolicy = `default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline' ${new URL("styles.css", SADE_SOURCE_URL).href} https://fonts.googleapis.com; img-src 'self' ${new URL("images/", SADE_SOURCE_URL).href} data:; font-src 'self' https://fonts.gstatic.com; frame-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'self'`;
     const maintenance = (): Promise<void> => {
@@ -275,6 +276,8 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
         const url = new URL(request.url);
         const publicOrigin = developmentOrigin(request);
         if (url.username || url.password) return safeResponse(new Response("Invalid local authority", { status: 403 }));
+        const unavailable = paymentInitiationBoundary(request);
+        if (unavailable) return safeResponse(unavailable);
         if (frontend && EMBED_ASSET_PATHS.has(url.pathname) && (request.method === "GET" || request.method === "HEAD")) {
           const assetPath = join(repositoryPaths.assetsRoot, url.pathname.slice(1));
           if (request.method === "HEAD") await stat(assetPath);

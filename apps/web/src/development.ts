@@ -65,20 +65,3 @@ export async function initializeDevelopment(): Promise<void> {
   } catch { runtime = null; }
   finally { window.clearTimeout(timeout); initialized = true; for (const listener of runtimeListeners) listener(); }
 }
-
-export async function developmentPaymentFrame(paymentUrl: string, signal: AbortSignal): Promise<string> {
-  if (!runtime) throw new Error("Yerel ödeme ortamı doğrulanamadı.");
-  const response = await fetch("/api/dev/payment-frame", {
-    method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error", signal,
-    headers: { "Content-Type": "application/json", "X-Development-Capability": runtime.capability },
-    body: JSON.stringify({ paymentUrl }),
-  });
-  if (!response.ok) throw new Error("Yerel ödeme ekranı açılamadı. Gerçek ödeme sağlayıcısına yönlendirilmediniz.");
-  const body: unknown = await response.json();
-  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 ||
-    !("frameUrl" in body) || typeof body.frameUrl !== "string") throw new Error("Yerel ödeme adresi doğrulanamadı.");
-  const url = new URL(body.frameUrl);
-  if (url.origin !== runtime.appOrigin || url.href !== body.frameUrl || url.username || url.password ||
-    url.search || url.hash || !/^\/dev\/payment\/[A-Za-z0-9_-]{16,128}$/.test(url.pathname)) throw new Error("Yerel ödeme adresi doğrulanamadı.");
-  return url.href;
-}

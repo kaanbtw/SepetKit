@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { ArrowRight01Icon, CheckmarkCircle02Icon, CreditCardIcon, PackageIcon, RefreshIcon, ShoppingBag01Icon } from "@hugeicons/core-free-icons";
-import type { CommerceCurrency, PaymentSettingsResponse, SalesOverviewResponse } from "@sepetkit/contracts/commerce";
+import type { CommerceCurrency, SalesOverviewResponse } from "@sepetkit/contracts/commerce";
 import type { MerchantView } from "@sepetkit/contracts/merchant";
 import type { OrdersFilter } from "./panel-requests";
 import type { Remote } from "./ui/remote";
@@ -17,7 +17,7 @@ import { parseOverviewResponse, parseSalesOverviewResponse } from "./commerce-re
 import "./components/arc/foundation.css";
 import "./overview.css";
 
-const checklistPanels: Readonly<Record<string, string>> = { site: "site", products: "store", bindings: "editor", publish: "site", payment: "payments" };
+const checklistPanels: Readonly<Record<string, string>> = { site: "site", products: "store", bindings: "editor", publish: "site" };
 const paymentLabels = { pending: "Bekliyor", paid: "Ödendi", failed: "Başarısız", expired: "Süresi doldu" };
 const count = new Intl.NumberFormat("tr-TR");
 const dateLabel = new Intl.DateTimeFormat("tr-TR", { day: "numeric", month: "short", timeZone: "UTC" });
@@ -66,7 +66,7 @@ function SalesChart({ state, currency, onRetry }: { state: Remote<SalesOverviewR
   const liveOnly = state.kind === "ready" && !state.data.demoMode;
   return <section className="overview-card overview-sales" aria-labelledby="overview-sales-title">
     <header className="overview-card-heading">
-      <div><h2 id="overview-sales-title">Satışlara bakış</h2><p>{liveOnly ? "Yalnızca doğrulanmış gerçek ödemeler" : "Doğrulanmış ödemeler"}</p></div>
+      <div><h2 id="overview-sales-title">Satış geçmişi</h2><p>{liveOnly ? "Geçmişte doğrulanmış gerçek ödemeler" : "Geçmişte doğrulanmış ödemeler"}</p></div>
       <div ref={rangesRef} className="overview-ranges" role="group" aria-label="Satış grafiği dönemi">
         <button type="button" aria-pressed={range === 7} onClick={() => setRange(7)}>7 gün</button>
         <button type="button" aria-pressed={range === 30} onClick={() => setRange(30)}>30 gün</button>
@@ -83,7 +83,7 @@ function SalesChart({ state, currency, onRetry }: { state: Remote<SalesOverviewR
   </section>;
 }
 
-export function Overview({ merchant, payments, revision, onNavigate, onOpenOrders }: { merchant: MerchantView; payments: Remote<PaymentSettingsResponse>; revision: number; onNavigate: (panel: string) => void; onOpenOrders: (filter: OrdersFilter) => void }) {
+export function Overview({ merchant, revision, onNavigate, onOpenOrders }: { merchant: MerchantView; revision: number; onNavigate: (panel: string) => void; onOpenOrders: (filter: OrdersFilter) => void }) {
   const [reload, setReload] = useState(0);
   const [minimumRefreshing, setMinimumRefreshing] = useState(false);
   useEffect(() => {
@@ -94,10 +94,9 @@ export function Overview({ merchant, payments, revision, onNavigate, onOpenOrder
   const requestRevision = reload + revision;
   const state = useCommerceResource(storePath(merchant.id, "/overview"), parseOverviewResponse, requestRevision);
   const sales = useCommerceResource(storePath(merchant.id, "/overview/sales"), parseSalesOverviewResponse, requestRevision);
-  const paymentSettings = payments.kind === "ready" ? payments.data : null;
-  const testReady = paymentSettings?.configured && paymentSettings.readiness;
-  const liveReady = testReady && paymentSettings?.mode === "live" && paymentSettings.livePaymentsAllowed;
   const pendingPublication = merchant.status !== "live" || merchant.draftRevision !== merchant.liveRevision;
+  const checklist = state.kind === "ready" ? state.data.checklist.filter(item => item.id !== "payment") : [];
+  const setupComplete = checklist.every(item => item.complete);
   const refreshing = minimumRefreshing || state.kind === "loading" || sales.kind === "loading" || (state.kind === "ready" && state.requestRevision !== requestRevision) || (sales.kind === "ready" && sales.requestRevision !== requestRevision);
   const refresh = () => {
     if (refreshing) return;
@@ -105,9 +104,9 @@ export function Overview({ merchant, payments, revision, onNavigate, onOpenOrder
     setReload(value => value + 1);
   };
   return <section className="merchant-panel dashboard-page dashboard-overview">
-    <div className="overview-intro"><p>Mağazanızın satışları ve sıradaki işler, bir arada.</p><Button variant="secondary" onClick={refresh} disabled={refreshing} aria-busy={refreshing} aria-label="Genel bakış bilgilerini yenile"><HugeiconsIcon icon={RefreshIcon} size={16} className={refreshing ? "animate-spin motion-reduce:animate-none" : undefined} aria-hidden="true" />{refreshing ? "Yükleniyor…" : "Yenile"}</Button></div>
+    <div className="overview-intro"><p>Ödemeler şu anda kullanım dışı. Ürünlerinizi ve geçmiş siparişlerinizi burada inceleyebilirsiniz.</p><Button variant="secondary" onClick={refresh} disabled={refreshing} aria-busy={refreshing} aria-label="Genel bakış bilgilerini yenile"><HugeiconsIcon icon={RefreshIcon} size={16} className={refreshing ? "animate-spin motion-reduce:animate-none" : undefined} aria-hidden="true" />{refreshing ? "Yükleniyor…" : "Yenile"}</Button></div>
     {state.kind === "loading" ? <OverviewSkeleton /> : state.kind === "error" ? <div className="overview-card"><ErrorNotice message={state.message} /><Button variant="outline" onClick={refresh}>Yeniden dene</Button></div> : <>
-      <div className="overview-metrics-heading"><span>Mağaza özeti</span><span>Tüm zamanlar</span></div>
+      <div className="overview-metrics-heading"><span>Geçmiş sipariş özeti</span><span>Tüm zamanlar</span></div>
       <dl className="overview-metrics">
         <div><dt><HugeiconsIcon icon={CreditCardIcon} size={17} aria-hidden="true" />{state.data.demoMode ? "Toplam gelir" : "Toplam canlı gelir"}</dt><dd><button type="button" className="overview-metric-link" aria-label={state.data.demoMode ? "Gelirle ilgili ödenmiş siparişleri gör" : "Canlı gelirle ilgili ödenmiş siparişleri gör"} onClick={() => onOpenOrders("paid")}>{state.data.revenue.length === 0 ? money(0, merchant.currency) : state.data.revenue.map(item => <span key={item.currency}>{money(item.amountMinor, item.currency)}</span>)}</button></dd><p>{state.data.demoMode ? "Doğrulanmış ödemeler" : "Test ödemeleri hariç"}</p></div>
         <div><dt><HugeiconsIcon icon={ShoppingBag01Icon} size={17} aria-hidden="true" />Ödenmiş sipariş</dt><dd><button type="button" className="overview-metric-link" aria-label={`${state.data.paidOrders} ödenmiş ${state.data.demoMode ? "" : "canlı "}siparişi gör`} onClick={() => onOpenOrders("paid")}>{count.format(state.data.paidOrders)}</button></dd><p>{state.data.demoMode ? "Doğrulanmış ödemeler" : "Gerçek ödemeler"}</p></div>
@@ -125,15 +124,15 @@ export function Overview({ merchant, payments, revision, onNavigate, onOpenOrder
       <div className="overview-bottom-grid">
         <section className="overview-card overview-orders" aria-labelledby="overview-orders-title">
           <header className="overview-card-heading"><div><h2 id="overview-orders-title">Son siparişler</h2><p>{state.data.demoMode ? "En yeni beş sipariş" : "En yeni beş sipariş · test dahil"}</p></div><Button variant="ghost" onClick={() => onOpenOrders("")}>Tümünü gör<HugeiconsIcon icon={ArrowRight01Icon} size={16} aria-hidden="true" /></Button></header>
-          {state.data.recentOrders.length === 0 ? <div className="overview-empty"><HugeiconsIcon icon={ShoppingBag01Icon} size={28} strokeWidth={1.3} aria-hidden="true" /><h3>İlk siparişiniz burada görünecek</h3><p>{payments.kind !== "ready" ? "Ödeme durumunu ayarlardan kontrol edebilirsiniz." : state.data.demoMode ? testReady ? "Siteniz ödeme almaya hazır." : "İlk ödemeden önce ödeme ayarlarınızı tamamlayın." : liveReady ? "Siteniz gerçek ödeme almaya hazır." : testReady ? "Ödeme akışını test edebilirsiniz. Test ödemeleri gerçek satış sayılmaz." : "İlk ödemeden önce ödeme ayarlarınızı tamamlayın."}</p><Button variant="outline" onClick={() => onNavigate("payments")}>{testReady && !state.data.demoMode ? "Test ödemesini aç" : "Ödeme ayarlarını aç"}</Button></div> : <div className="overview-orders-scroll"><table className="overview-orders-table"><caption className="sr-only">{state.data.demoMode ? "Son beş sipariş" : "Son beş sipariş, test ödemeleri dahil"}</caption><thead><tr><th scope="col">Müşteri</th><th scope="col">Durum</th><th scope="col">Tutar</th><th scope="col">Tarih</th></tr></thead><tbody>{state.data.recentOrders.map(order => <tr key={order.id}><th scope="row"><span>{order.customerName}</span>{order.isTest && !state.data.demoMode && <small>Test siparişi</small>}</th><td><span className="overview-order-status" data-status={order.paymentStatus}>{paymentLabels[order.paymentStatus]}</span></td><td>{money(order.amountMinor, order.currency)}</td><td><time dateTime={new Date(order.createdAt).toISOString()}>{formatDateTime(order.createdAt, merchant.timeZone)}</time></td></tr>)}</tbody></table></div>}
+          {state.data.recentOrders.length === 0 ? <div className="overview-empty"><HugeiconsIcon icon={ShoppingBag01Icon} size={28} strokeWidth={1.3} aria-hidden="true" /><h3>Henüz sipariş kaydı yok</h3><p>Ödemeler şu anda kullanım dışı. Ürünleri, düğme eşlemelerini ve sepeti inceleyebilirsiniz.</p><Button variant="outline" onClick={() => onNavigate("store")}>Ürünleri incele</Button></div> : <div className="overview-orders-scroll"><table className="overview-orders-table"><caption className="sr-only">{state.data.demoMode ? "Son beş sipariş" : "Son beş sipariş, test ödemeleri dahil"}</caption><thead><tr><th scope="col">Müşteri</th><th scope="col">Durum</th><th scope="col">Tutar</th><th scope="col">Tarih</th></tr></thead><tbody>{state.data.recentOrders.map(order => <tr key={order.id}><th scope="row"><span>{order.customerName}</span>{order.isTest && !state.data.demoMode && <small>Test siparişi</small>}</th><td><span className="overview-order-status" data-status={order.paymentStatus}>{paymentLabels[order.paymentStatus]}</span></td><td>{money(order.amountMinor, order.currency)}</td><td><time dateTime={new Date(order.createdAt).toISOString()}>{formatDateTime(order.createdAt, merchant.timeZone)}</time></td></tr>)}</tbody></table></div>}
         </section>
         <section className="overview-card overview-readiness" aria-labelledby="overview-readiness-title">
           <header className="overview-card-heading"><div><h2 id="overview-readiness-title">Mağaza durumu</h2><p>Yayın, ödeme ve kurulum</p></div></header>
-          <dl className="overview-store-status"><div><dt>Yayın</dt><dd>{merchant.liveRevision === 0 ? "Henüz yayınlanmadı" : pendingPublication ? "Değişiklikler bekliyor" : "Değişiklikler yayında"}</dd></div><div><dt>Ödemeler</dt><dd>{payments.kind === "loading" ? "Yükleniyor…" : payments.kind === "error" ? "Durum alınamadı" : state.data.demoMode && testReady ? "Ödemelere hazır" : liveReady ? "Gerçek ödemelere hazır" : testReady ? "Test ödemesine hazır" : "Hazırlık gerekiyor"}</dd></div></dl>
-          {testReady && !liveReady && !state.data.demoMode && <p className="overview-test-note">Gerçek satış kapalı. Test ödemeleriyle akışı kontrol edebilirsiniz.</p>}
-          <details key={`${merchant.id}:${state.data.checklist.every(item => item.complete)}`} className="overview-setup" open={state.data.checklist.some(item => !item.complete) ? true : undefined}>
-            <summary><HugeiconsIcon icon={CheckmarkCircle02Icon} size={17} aria-hidden="true" /><span>{state.data.checklist.every(item => item.complete) ? "Kurulum tamamlandı" : "Kurulumu tamamlayın"}</span><span>{state.data.checklist.filter(item => item.complete).length}/{state.data.checklist.length}</span></summary>
-            <ul>{state.data.checklist.map(item => <li key={item.id}><span className="overview-step-status" aria-label={item.complete ? "Tamamlandı" : "Bekliyor"}>{item.complete ? "✓" : "○"}</span><span>{item.label}</span>{checklistPanels[item.id] && <Button variant="ghost" aria-label={`${item.label} adımını aç`} onClick={() => onNavigate(checklistPanels[item.id] ?? "site")}>Aç</Button>}</li>)}</ul>
+          <dl className="overview-store-status"><div><dt>Yayın</dt><dd>{merchant.liveRevision === 0 ? "Henüz yayınlanmadı" : pendingPublication ? "Değişiklikler bekliyor" : "Değişiklikler yayında"}</dd></div><div><dt>Ödemeler</dt><dd>Şu anda kullanım dışı</dd></div></dl>
+          <p className="overview-test-note">Kurulum için ödeme bağlantısı gerekmez. Yayın, tahsilatı etkinleştirmez.</p>
+          <details key={`${merchant.id}:${setupComplete}`} className="overview-setup" open={!setupComplete ? true : undefined}>
+            <summary><HugeiconsIcon icon={CheckmarkCircle02Icon} size={17} aria-hidden="true" /><span>{setupComplete ? "Kurulum tamamlandı" : "Kurulumu tamamlayın"}</span><span>{checklist.filter(item => item.complete).length}/{checklist.length}</span></summary>
+            <ul>{checklist.map(item => <li key={item.id}><span className="overview-step-status" aria-label={item.complete ? "Tamamlandı" : "Bekliyor"}>{item.complete ? "✓" : "○"}</span><span>{item.label}</span>{checklistPanels[item.id] && <Button variant="ghost" aria-label={`${item.label} adımını aç`} onClick={() => onNavigate(checklistPanels[item.id] ?? "site")}>Aç</Button>}</li>)}</ul>
           </details>
           <dl className="overview-catalog"><div><dt>Taslak ürün</dt><dd>{count.format(state.data.products)}</dd></div><div><dt>Canlı ürün</dt><dd>{count.format(state.data.liveProducts)}</dd></div><div><dt>Düğme eşlemesi</dt><dd>{count.format(state.data.bindings)}</dd></div></dl>
         </section>

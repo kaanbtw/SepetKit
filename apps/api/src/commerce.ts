@@ -8,7 +8,7 @@ import { paytrPaymentProvider, type PaymentProvider } from "./payment-provider";
 import { signToken, verifyToken } from "./token";
 import { sendEmail, type MailEnv } from "./mailer";
 import { consumeOutbox } from "./outbox";
-import { livePaymentsAllowed } from "./payment-policy";
+import { livePaymentsAllowed, paymentInitiationBoundary, PAYMENTS_ENABLED } from "./payment-policy";
 
 export interface CommerceEnv extends MailEnv {
   DB: D1Database; AUTH_ORIGIN: string; BETTER_AUTH_SECRET: string; APP_ENV: string;
@@ -259,12 +259,12 @@ function summary(order: OrderRow): OrderSummary {
 function paymentSettings(env: CommerceReadEnv, store: PaymentStore): PaymentSettingsResponse {
   const reasons: PaymentReadinessReason[] = [];
   if (!store.savedCredentialId) reasons.push("payment_credentials");
-  if (!store.checkoutEnabled) reasons.push("checkout_disabled");
+  if (!PAYMENTS_ENABLED || !store.checkoutEnabled) reasons.push("checkout_disabled");
   if (!store.verifiedAt) reasons.push("site_unverified");
   if (!store.emailVerified) reasons.push("owner_email_unverified");
   if (store.status !== "live" || store.liveRevision < 1 || store.siteRevision !== store.liveSiteRevision) reasons.push("publication_required");
   if (store.mode === "live" && !livePaymentsAllowed(env)) reasons.push("live_payments_disabled");
-  return { configured: Boolean(store.savedCredentialId), merchantId: store.maskedMerchantId, merchantKey: store.maskedMerchantKey, merchantSalt: store.maskedMerchantSalt, currency: store.currency, mode: store.mode, checkoutEnabled: Boolean(store.checkoutEnabled), livePaymentsAllowed: livePaymentsAllowed(env), readiness: reasons.length === 0, readinessReasons: reasons, callbackUrl: new URL("/api/payments/paytr/callback", env.AUTH_ORIGIN).href, credentialVersion: store.credentialVersionId };
+  return { configured: Boolean(store.savedCredentialId), merchantId: store.maskedMerchantId, merchantKey: store.maskedMerchantKey, merchantSalt: store.maskedMerchantSalt, currency: store.currency, mode: store.mode, checkoutEnabled: PAYMENTS_ENABLED && Boolean(store.checkoutEnabled), livePaymentsAllowed: PAYMENTS_ENABLED && livePaymentsAllowed(env), readiness: reasons.length === 0, readinessReasons: reasons, callbackUrl: new URL("/api/payments/paytr/callback", env.AUTH_ORIGIN).href, credentialVersion: store.credentialVersionId };
 }
 async function settings(env: CommerceEnv, auth: Authority): Promise<PaymentSettingsResponse> {
   const selection = ownedMerchantQuery(auth);
@@ -502,5 +502,9 @@ export function createCommerceHandlers(dependencies: Dependencies): CommerceHand
 }
 
 const runtimeCommerce = createCommerceHandlers({ provider: paytrPaymentProvider, sendEmail });
-export const handleCommerceRequest = runtimeCommerce.handleCommerceRequest;
+export async function handleCommerceRequest(request: Request, env: CommerceEnv, ctx: Context): Promise<Response | null> {
+  const unavailable = paymentInitiationBoundary(request);
+  if (unavailable) return new URL(request.url).pathname.startsWith("/api/public/") ? cors(request, env, unavailable) : unavailable;
+  return runtimeCommerce.handleCommerceRequest(request, env, ctx);
+}
 export const runCommerceMaintenance = runtimeCommerce.runCommerceMaintenance;

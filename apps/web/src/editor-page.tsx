@@ -23,7 +23,7 @@ export function EditorPage({ merchant, relay, state, published, hidden, disabled
         {state.kind !== "idle" && <Button variant="outline" disabled={disabled || state.kind === "publishing"} onClick={() => relay.stop()}>Düzenlemeyi bitir</Button>}
       </div>
       {(status !== null || published !== null) && <div className="dashboard-editor-connection" role="status" aria-live="polite">{status !== null && <StatusBadge verified={connected} label={status} />}{published !== null && <span>Sürüm {published} yayınlandı.</span>}</div>}
-      <p className="dashboard-editor-window-note">Site ayrı pencerede açılır. Bağlantı için bu paneli açık tutun.</p>
+      <p className="dashboard-editor-window-note">Site ayrı pencerede açılır. Bağlantı için bu paneli açık tutun. Ödemeler şu anda kullanım dışı. Eşlemeleri yayınlamak tahsilatı açmaz.</p>
       {state.kind === "error" && <div className="dashboard-editor-error"><ErrorNotice message={guidance[state.reason] ?? "Editör bağlantısı kurulamadı. Oturumu, site kurulumunu ve açılır pencere izinlerini kontrol edip yeniden açın."} /></div>}
     </div>
     <ol className="dashboard-editor-workflow" aria-label="Site düzenleme akışı">

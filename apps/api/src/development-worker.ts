@@ -9,6 +9,7 @@ import { DevelopmentProviders } from "./development/providers";
 import { randomCapability, sameSecret } from "./development/crypto";
 import { SADE_SOURCE_URL } from "./development/sade-store";
 import storeTemplate from "./development/sade-store.html";
+import { paymentInitiationBoundary } from "./payment-policy";
 
 export interface HostedDevelopmentEnv extends WorkerEnv { HOSTED_DEMO: string }
 type PaymentFrame = { providerToken: string; nonce: string; expiresAt: number };
@@ -68,6 +69,8 @@ export default {
     if (!validConfiguration(env)) return response("Hosted demo configuration denied", 503);
     const url = new URL(request.url);
     if (url.origin !== env.AUTH_ORIGIN || url.username || url.password) return response("Hosted demo authority denied", 403);
+    const unavailable = paymentInitiationBoundary(request);
+    if (unavailable) return unavailable;
     const developmentRoute = url.pathname.startsWith("/api/dev/") || url.pathname === "/dev" || url.pathname.startsWith("/dev/");
     const privateRoute = /^\/api\/(?:account|auth|merchants|workspace)(?:\/|$)/.test(url.pathname);
     try {
@@ -110,7 +113,7 @@ export default {
           await providers.initialize();
           await env.DB.exec("CREATE TABLE IF NOT EXISTS development_frame (id TEXT PRIMARY KEY,provider_token TEXT NOT NULL,nonce TEXT NOT NULL,expires_at INTEGER NOT NULL,claim TEXT)");
           const runtime = { fetch: (input: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => worker.fetch(new Request(input, init), injectedEnv, ctx) };
-          const merchantId = await bootstrapDevelopment({ db: env.DB, runtime, origin: env.AUTH_ORIGIN, secret: env.BETTER_AUTH_SECRET, credentials: providers.credentials });
+          const merchantId = await bootstrapDevelopment({ db: env.DB, runtime, origin: env.AUTH_ORIGIN, secret: env.BETTER_AUTH_SECRET });
           return json({ merchantId });
         } finally { await env.DB.prepare("DELETE FROM development_bootstrap_lease WHERE id=1 AND token=?").bind(lease).run(); }
       }

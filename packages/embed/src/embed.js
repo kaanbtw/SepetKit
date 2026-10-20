@@ -8,8 +8,7 @@
   let parseAppearanceSnapshot;
   let mountCart;
   let parseStoredCart;
-  let checkoutHandoff;
-  const modulesReady = modules.then(([appearance, view]) => { parseAppearanceSnapshot = appearance.parseAppearanceSnapshot; mountCart = view.mountCart; parseStoredCart = view.parseStoredCart; checkoutHandoff = view.checkoutHandoff; });
+  const modulesReady = modules.then(([appearance, view]) => { parseAppearanceSnapshot = appearance.parseAppearanceSnapshot; mountCart = view.mountCart; parseStoredCart = view.parseStoredCart; });
   modulesReady.catch(() => notice("SepetKit arayüzü yüklenemedi. Sayfayı yeniden yükleyin."));
   function appearanceValid(value) { try { return parseAppearanceSnapshot(value).merchantId === merchantId; } catch { return false; } }
   const publicBody = `${merchantId}:${publicToken}`;
@@ -188,7 +187,7 @@
     host.style.setProperty("--sepet-cart-layer", String(cartLayer));
     document.body.append(host);
     const cart = mountCart({ container: host, document: doc, appearance, active,
-      ...(publicConfig ? { persistence: { key: cartKey, siteRevision: publicConfig.live.siteRevision, ...(publicCartMemory?.siteRevision === publicConfig.live.siteRevision ? { initialItems: publicCartMemory.items } : {}) }, checkout: { enabled: publicConfig.checkoutEnabled, providerReady: publicConfig.providerReady, launch: (items) => launchCheckout(publicConfig, items) }, onEvent: (type, detail) => window.dispatchEvent(new CustomEvent(`sepetkit:${type}`, { detail: { merchantId, ...detail } })) } : {}) });
+      ...(publicConfig ? { persistence: { key: cartKey, siteRevision: publicConfig.live.siteRevision, ...(publicCartMemory?.siteRevision === publicConfig.live.siteRevision ? { initialItems: publicCartMemory.items } : {}) }, checkout: { enabled: false, providerReady: false }, onEvent: (type, detail) => window.dispatchEvent(new CustomEvent(`sepetkit:${type}`, { detail: { merchantId, ...detail } })) } : {}) });
     if (publicConfig) publicCart = cart;
     onCart?.(cart, host);
     let noticeHost;
@@ -253,56 +252,11 @@
   const cartKey = `sepetkit:cart:v1:${merchantId}`;
   let publicCart = null;
   let publicCartMemory = null;
-  const checkoutWindows = new Map();
   function readCartIds() {
     if (publicCart) return publicCart.getItems().map(item => item.productId);
     if (publicCartMemory) return publicCartMemory.items.map(item => item.productId);
     try { return parseStoredCart(localStorage.getItem(cartKey)).map(item => item.productId); } catch { return []; }
   }
-  function launchCheckout(config, items) {
-    if (config.mode !== "live" || !config.checkoutEnabled || !config.providerReady) throw new Error("checkout_unavailable");
-    const fingerprint = JSON.stringify([config.live.siteRevision, config.publicationRevision, [...items].sort((a, b) => a.productId.localeCompare(b.productId))]);
-    let idempotencyKey = crypto.randomUUID();
-    try {
-      const raw = localStorage.getItem(`${cartKey}:checkout`);
-      const saved = raw && raw.length <= 12000 ? JSON.parse(raw) : null;
-      if (saved && saved.fingerprint === fingerprint && uuid.test(saved.idempotencyKey)) idempotencyKey = saved.idempotencyKey;
-      localStorage.setItem(`${cartKey}:checkout`, JSON.stringify({ fingerprint, idempotencyKey }));
-    } catch {}
-    const previous = checkoutWindows.get(idempotencyKey);
-    if (previous && !previous.window.closed) { previous.window.focus(); return; }
-    const payload = checkoutHandoff({ merchantId, installationToken: publicToken, siteRevision: config.live.siteRevision, publicationRevision: config.publicationRevision }, items, idempotencyKey, location.origin);
-    const bytes = new TextEncoder().encode(JSON.stringify(payload));
-    const encoded = btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-    const popup = window.open(`${dashboardOrigin}/checkout#${encoded}`, `sepetkit-checkout-${merchantId}-${idempotencyKey}`, "popup,width=540,height=780");
-    if (!popup) throw new Error("popup_blocked");
-    for (const [nonce, entry] of checkoutWindows) if (entry.window.closed) checkoutWindows.delete(nonce);
-    checkoutWindows.set(idempotencyKey, { window: popup, items: clone(items), siteRevision: config.live.siteRevision, confirming: false });
-  }
-  window.addEventListener("message", async (event) => {
-    const value = event.data;
-    if (event.origin !== dashboardOrigin || !keys(value, ["type", "version", "action", "merchantId", "idempotencyKey", "orderPublicId", "orderAccessToken", "statusUrl"]) || value.type !== "sepet-checkout" || value.version !== 1 || value.action !== "paid" || value.merchantId !== merchantId || !text(value.orderPublicId, 120) || !text(value.orderAccessToken, 4096)) return;
-    const entry = checkoutWindows.get(value.idempotencyKey);
-    if (!entry || entry.confirming || event.source !== entry.window) return;
-    const statusUrl = `${dashboardOrigin}/api/public/orders/${encodeURIComponent(value.orderPublicId)}/status`;
-    if (value.statusUrl !== statusUrl && value.statusUrl !== new URL(statusUrl).pathname) return;
-    entry.confirming = true;
-    try {
-      const response = await fetch(statusUrl, { headers: { Authorization: `Bearer ${value.orderAccessToken}` }, mode: "cors", credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", signal: AbortSignal.timeout(15000) });
-      const result = response.ok ? await response.json() : null;
-      if (result?.status !== "paid" || result.orderPublicId !== value.orderPublicId) return;
-      if (publicCart && currentPublicSiteRevision === entry.siteRevision) publicCart.confirmPaid(entry.items);
-      else {
-        const stored = parseStoredCart(localStorage.getItem(cartKey), entry.siteRevision);
-        const purchased = new Map(entry.items.map(item => [item.productId, item.quantity]));
-        const remaining = stored.map(item => ({ productId: item.productId, quantity: Math.max(0, item.quantity - (purchased.get(item.productId) || 0)) })).filter(item => item.quantity);
-        localStorage.setItem(cartKey, JSON.stringify({ version: 1, siteRevision: entry.siteRevision, items: remaining }));
-      }
-      checkoutWindows.delete(value.idempotencyKey);
-      try { localStorage.removeItem(`${cartKey}:checkout`); } catch {}
-      entry.window.postMessage({ type: "sepet-checkout", version: 1, action: "cleared", merchantId, idempotencyKey: value.idempotencyKey }, dashboardOrigin);
-    } catch {} finally { entry.confirming = false; }
-  });
   let currentPublicSiteRevision = 0;
   let publicPathname = location.pathname;
   let publicRequest;

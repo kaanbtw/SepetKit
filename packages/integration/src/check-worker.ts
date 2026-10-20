@@ -4,8 +4,11 @@ import { mkdir, mkdtemp, readdir, readFile, writeFile, rm } from "node:fs/promis
 import { createHash, createHmac } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CommerceFixture, runCommerceAcceptance } from "./commerce-acceptance.ts";
+import { CommerceFixture, runInjectedCommerceAcceptance } from "./commerce-acceptance.ts";
 import { repositoryPaths } from "./repository-paths";
+import { createCommerceHandlers, type CommerceEnv } from "../../../apps/api/src/commerce";
+import { createPaytrPaymentProvider } from "../../../apps/api/src/payment-provider";
+import { sendEmail } from "@sepetkit/api/tooling/mailer";
 
 const scriptPath = process.argv[2];
 assert(scriptPath, "Pass the compiled Worker path from wrangler deploy --dry-run");
@@ -23,6 +26,27 @@ let unexpectedOutboundCalls = 0;
 const d1Directory = await mkdtemp(join(tmpdir(), "sepetkit-native-d1-"));
 const firstMasterKey = Buffer.alloc(32, 7).toString("base64");
 const emailWebhookKey = Buffer.alloc(24, 11);
+let commerceKeyVersion: "1" | "2" = "1";
+let commercePolicy: Readonly<{ appEnv: string; allowLivePayments: string | undefined }> = { appEnv: "production", allowLivePayments: "1" };
+const injectedCommerce = createCommerceHandlers({ provider: createPaytrPaymentProvider(request => fixture.handle(request)), sendEmail });
+async function injectedPaymentRequest(request: Request): Promise<Response> {
+  const env: CommerceEnv = {
+    DB: await runtime.getD1Database("DB"), AUTH_ORIGIN: origin, APP_ENV: commercePolicy.appEnv,
+    ...(commercePolicy.allowLivePayments === undefined ? {} : { ALLOW_LIVE_PAYMENTS: commercePolicy.allowLivePayments }),
+    BETTER_AUTH_SECRET: "isolated-worker-smoke-auth-secret-not-production",
+    PAYMENT_CREDENTIALS_ENCRYPTION_KEY: commerceKeyVersion === "1" ? firstMasterKey : Buffer.alloc(32, 9).toString("base64"),
+    PAYMENT_CREDENTIALS_KEY_VERSION: commerceKeyVersion,
+    PAYMENT_CREDENTIALS_PREVIOUS_KEYS: commerceKeyVersion === "1" ? "{}" : JSON.stringify({ "1": firstMasterKey }),
+    CHECKOUT_RATE_LIMIT: { limit: async () => ({ success: true }) }, ORDER_STATUS_RATE_LIMIT: { limit: async () => ({ success: true }) },
+    RESEND_API_KEY: "isolated-provider-fixture", RESEND_FROM_EMAIL: "signin@sepetkit.example", RESEND_FROM_NAME: "SepetKit Native Acceptance",
+    PROVIDER_TRANSPORT: async request => fixture.receipt(request, await request.clone().json()),
+  };
+  const pending: Promise<unknown>[] = [];
+  const response = await injectedCommerce.handleCommerceRequest(request, env, { waitUntil(promise) { pending.push(promise); } });
+  await Promise.all(pending);
+  assert(response, "Injected payment handler recognizes its low-level test route");
+  return response;
+}
 
 function runtimeOptions(keyVersion: "1" | "2", paymentPolicy: Readonly<{ appEnv: string; allowLivePayments: string | undefined }> = { appEnv: serve ? "local" : "production", allowLivePayments: serve ? "0" : "1" }): MiniflareOptions {
   return convertV4MiniflareOptions({
@@ -215,7 +239,11 @@ try {
   const rotatedReplay = await jsonRequest("/api/account/otp/verify", "POST", { email, otp: rotatedOtp });
   assert(rotatedReplay.status === 400, "The newly consumed rotated code cannot be replayed");
   console.log("Worker OTP smoke passed: normalization, wrong code, session, name, consumed code, CSRF, removed password login, provider-idempotent resend rotation.");
-  await runCommerceAcceptance({ runtime, origin, ownerCookie: cookies, ownerEmail: email, fixture, fixtureOtp: otpMessages, rotateEncryptionKey: () => runtime.setOptions(runtimeOptions("2")), setPaymentPolicy: (appEnv, allowLivePayments) => runtime.setOptions(runtimeOptions("2", { appEnv, allowLivePayments })) });
+  await runInjectedCommerceAcceptance({
+    runtime, origin, ownerCookie: cookies, ownerEmail: email, fixture, fixtureOtp: otpMessages, injectedPaymentRequest,
+    rotateEncryptionKey: async () => { commerceKeyVersion = "2"; await runtime.setOptions(runtimeOptions("2")); },
+    setPaymentPolicy: async (appEnv, allowLivePayments) => { commercePolicy = { appEnv, allowLivePayments }; await runtime.setOptions(runtimeOptions("2", commercePolicy)); },
+  });
   const deliveryDb = await runtime.getD1Database("DB");
   const notification = await deliveryDb.prepare("SELECT n.provider_message_id AS messageId,n.order_id AS orderId,o.merchant_id AS merchantId FROM notification_outbox n JOIN commerce_order o ON o.id=n.order_id JOIN merchant m ON m.id=o.merchant_id JOIN user u ON u.id=m.owner_user_id WHERE n.status='sent' AND n.kind='customer_paid' AND u.email=? LIMIT 1").bind(email).first<{ messageId: string; orderId: string; merchantId: string }>();
   assert(notification, "Actual paid outbox records a Resend provider message identity");
