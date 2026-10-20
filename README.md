@@ -106,7 +106,7 @@ Eski yerel demo kurulumu ilk yeniden başlatmada Sade kataloğuna geçirilir. Es
 
 Demo vitrininin **Sepetim** düğmesini kullanmak için **Siteyi düzenle → Butonları eşle → Sepet butonu seç** akışını tamamlayın ve taslağı yayınlayın. Mevcut demo mağazalarının sepet eşlemeleri kendiliğinden oluşturulmaz veya yayınlanmaz. Eski veri geçişi ve sonraki yeniden başlatmalar kaydedilmiş sepet butonu eşlemelerini korur.
 
-Demo girişi e-postayı ve kodu normal OTP uçlarıyla doğrular. Yazım zamanlayıcısı veya zorunlu bir saniyelik spinner beklemesi yoktur; buton yalnızca gerçek işlem boyunca meşguldür. Azaltılmış hareket tercihinde doğrulama ekranının geçiş animasyonu çalışmaz.
+Demo girişi önce e-postayı karakter başına 30–54 ms aralıklarla yazar, ardından e-postayı ve kodu normal OTP uçlarıyla doğrular. Buton yazım ve ağ işlemi boyunca meşguldür; sayfadan çıkıldığında yazım iptal edilir. Azaltılmış hareket tercihinde e-posta anında doldurulur ve doğrulama ekranının geçiş animasyonu çalışmaz.
 
 Dashboard UI, aynı portta Vite geliştirme middleware'i üzerinden kaynak dosyalardan sunulur. CSS değişiklikleri HMR ile, TS/TSX değişiklikleri uygun component sınırlarında React Fast Refresh ile uygulanır; giriş modülü gibi sınırların dışında tarayıcı otomatik yenilenir. UI düzenlerken yeniden build veya sunucu restart gerekmez. Demo API, oturum ve veritabanı aynı çalışan Worker üzerinde korunur. Worker/backend kodu veya demo host betikleri değiştiğinde `bun run dev` sürecini yeniden başlatın; `dev:strict` derlenmiş frontend kullanmaya devam eder.
 
@@ -135,11 +135,11 @@ Eski hesap taşımasını denemek için yalnızca manuel yerel modda `LOCAL_TEST
 ## Giriş ve hesap
 
 - Altı rakamlı OTP beş dakika geçerlidir; en fazla üç yanlış deneme ve 60 saniye yeniden gönderim beklemesi vardır. E-posta trim edilip küçük harfe çevrilir.
-- Ad soyad yalnızca hesap oluşturma akışında sorulur; giriş ve giriş kodu doğrulama ekranlarında gösterilmez. Yeni kullanıcı 2–80 karakterlik adını verir. Hesap varlığı, geçerli mailbox kodu kanıtlanmadan eksik-ad hatasıyla açığa çıkarılmaz. Başarılı kod tüketilir; yeni gönderim eski kodu ve issuance kimliğini döndürür.
-- Challenge ve isim sayfa yenilemesinde süreli sessionStorage kaydından devam eder. Başarılı girişte challenge oturum yenilenmeden önce silinir.
+- Giriş ve kayıt tek `/login` ekranıdır; `/register` aynı ekrana yönlenir. Kullanıcı e-postasını ve altı haneli kodunu girer; mevcut hesap doğrudan giriş yapar. Yalnızca yeni kullanıcıya doğru kod doğrulandıktan sonra ad soyad sorulur. Hesap ve oturum yeni kullanıcının 2–80 karakterlik adıyla son kod doğrulamasında oluşturulur. Hesap varlığı, geçerli mailbox kodu kanıtlanmadan eksik-ad hatasıyla açığa çıkarılmaz; kodun süre ve deneme sınırları korunur.
+- Süreli e-posta challenge'ı sessionStorage içinde saklanır; ad ve doğrulanmış kod yalnızca bellekte tutulur. Ad adımında sayfa yenilenirse kod yeniden girilir; süre dolarsa yeni kod istenir. Başarılı girişte challenge oturum yenilenmeden önce silinir.
 - D1 oturumları yedi günlüktür. Cookie `HttpOnly`, `SameSite=Lax`, HTTPS üzerinde `Secure`; cookie cache kapalıdır. Oturum token'ı localStorage'a yazılmaz.
 - Eski `@accounts.invalid` hesapları otomatik birleştirilmez. Eski kullanıcı adı/parolasıyla taze sahiplik kanıtı ve yeni mailbox OTP gerekir. Kullanıcı kimliği ve mağazaları korunur; başka hesaba ait e-posta devralınmaz.
-- Giriş ve kayıt ekranlarında eski kullanıcı adı hesabını taşıma seçeneği yoktur. Bu ekranlar yalnızca e-posta OTP akışını kullanır. Hesap ayarlarındaki eski hesaba e-posta bağlama işlemi korunur.
+- Ortak giriş ekranında eski kullanıcı adı hesabını taşıma seçeneği yoktur; yalnızca e-posta OTP akışı kullanılır. Hesap ayarlarındaki eski hesaba e-posta bağlama işlemi korunur.
 - Normal e-posta değişikliği mevcut ve yeni adresin kodlarını gerektirir. Mevcut kod request adımından da yeniden gönderilebilir. Yeni enrollment eskisini geçersiz kılar; SQL admission aynı aktif grant'i atomik denetler. Başarılı değişiklik eski oturumları ve editör yetkilerini iptal eder.
 - E-posta değişikliği isteği reddedildiğinde alanlar düzeltilebilir kalır, fakat yeniden gönderim 60 saniye bekler. Bu bekleme, hemen düzeltilen isteğin sunucu throttle'ına takılıp teslim edilmemiş bir kod adımına ilerlemesini engeller.
 - Raw Better Auth HTTP yüzeyi yalnızca `get-session` ve `sign-out` ile sınırlıdır. Genel password login/register endpoint'i yoktur.

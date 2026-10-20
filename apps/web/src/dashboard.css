@@ -286,7 +286,7 @@
   & .merchant-layout[data-collapsed="true"] .merchant-sidebar--desktop .merchant-logo { display: none; }
   & .merchant-layout[data-collapsed="true"] .merchant-sidebar--desktop .merchant-logo-mark { display: block; }
   & .dashboard-store-switcher { min-width: 0; width: 100%; }
-  & .dashboard-store-trigger { display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; min-width: 0; height: auto; min-height: 44px; padding: 10px 12px; border: 1px solid var(--dashboard-border); border-radius: 14px; background: var(--dashboard-bg); text-align: left; color: var(--dashboard-fg); font-size: 14px; cursor: pointer; }
+  & .dashboard-store-trigger { display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; min-width: 0; height: auto; min-height: 44px; padding: 10px 12px; border: 1px solid var(--dashboard-border); border-radius: 18px; background: var(--dashboard-bg); text-align: left; color: var(--dashboard-fg); font-size: 14px; cursor: pointer; }
   & .dashboard-store-trigger:focus-visible { outline: 2px solid var(--dashboard-fg); outline-offset: 3px; }
   & .dashboard-store-trigger:is(:active, [data-pressed="true"]) { transform: none; }
   & .dashboard-store-trigger[aria-expanded="true"] { background: var(--dashboard-muted-surface); border-color: var(--dashboard-border-strong); }

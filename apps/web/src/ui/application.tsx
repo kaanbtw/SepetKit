@@ -7,6 +7,8 @@ import { Input } from "../components/ui/input";
 import { Field, FieldLabel } from "../components/ui/field";
 import type { CheckoutCustomer } from "@sepetkit/contracts/commerce";
 import { localDevelopment } from "../development";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { Loading03Icon } from "@hugeicons/core-free-icons";
 
 export type CustomerErrors = Partial<Record<keyof CheckoutCustomer, string>>;
 const customerFields = [
@@ -68,7 +70,7 @@ export function Confirmation({ open, title, children, onClose, onConfirm, busy, 
     attempted.current = true;
     onConfirm();
   }, [open, busy, autoConfirm, onConfirm]);
-  return <Modal isOpen={open} onOpenChange={value => { if (!value && !busy) onClose(); }}><Modal.Backdrop isDismissable={!busy} isKeyboardDismissDisabled={busy}><Modal.Container><Modal.Dialog><Modal.Header><Modal.Heading>{title}</Modal.Heading></Modal.Header><Modal.Body style={{ color: "var(--merchant-muted)" }}>{children}</Modal.Body><Modal.Footer style={{ flexWrap: "wrap" }}><Button autoFocus variant="outline" style={{ maxWidth: "100%", whiteSpace: "normal", overflowWrap: "anywhere" }} disabled={busy} onClick={() => { if (!busy) onClose(); }}>Vazgeç</Button><Button style={{ maxWidth: "100%", whiteSpace: "normal", overflowWrap: "anywhere" }} disabled={busy} onClick={() => { if (!busy) onConfirm(); }}>{busy ? "İşleniyor…" : confirmLabel}</Button></Modal.Footer></Modal.Dialog></Modal.Container></Modal.Backdrop></Modal>;
+  return <Modal isOpen={open} onOpenChange={value => { if (!value && !busy) onClose(); }}><Modal.Backdrop isDismissable={!busy} isKeyboardDismissDisabled={busy}><Modal.Container><Modal.Dialog><Modal.Header><Modal.Heading>{title}</Modal.Heading></Modal.Header><Modal.Body style={{ color: "var(--merchant-muted)" }}>{children}</Modal.Body><Modal.Footer style={{ flexWrap: "wrap" }}><Button autoFocus variant="outline" style={{ maxWidth: "100%", whiteSpace: "normal", overflowWrap: "anywhere" }} disabled={busy} onClick={() => { if (!busy) onClose(); }}>Vazgeç</Button><Button aria-label={busy ? "İşleniyor…" : confirmLabel} isPending={busy} style={{ position: "relative", maxWidth: "100%", whiteSpace: "normal", overflowWrap: "anywhere" }} disabled={busy} onClick={() => { if (!busy) onConfirm(); }}><span aria-hidden={busy} style={{ visibility: busy ? "hidden" : undefined }}>{confirmLabel}</span>{busy && <span style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center" }}><HugeiconsIcon icon={Loading03Icon} className="animate-spin" size={18} aria-hidden="true" /></span>}</Button></Modal.Footer></Modal.Dialog></Modal.Container></Modal.Backdrop></Modal>;
 }
 const dirtyOwners = new Set<symbol>();
 const pendingOwners = new Set<symbol>();

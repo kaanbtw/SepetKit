@@ -1,10 +1,11 @@
 (() => {
+  if (location.pathname === "/register") history.replaceState(null, "", `/login${location.search}${location.hash}`);
   let current = null;
 
   function refresh() {
     current?.controller.abort();
     const controller = new AbortController();
-    const merchant = location.pathname === "/login" || location.pathname === "/register" ? null : new URLSearchParams(location.search).get("merchant");
+    const merchant = location.pathname === "/login" ? null : new URLSearchParams(location.search).get("merchant");
     const path = merchant === null ? "/api/workspace" : `/api/workspace?merchant=${encodeURIComponent(merchant)}`;
     const promise = fetch(path, { credentials: "same-origin", cache: "no-store", signal: controller.signal })
       .then(async response => {

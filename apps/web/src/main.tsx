@@ -17,7 +17,7 @@ const loadWorkspace = () => import("./workspace");
 const Workspace = lazy(() => loadWorkspace().then(module => ({ default: module.Workspace })));
 const EmailAttachmentGate = lazy(() => loadWorkspace().then(module => ({ default: module.EmailAttachmentGate })));
 const CheckoutPage = lazy(() => import("./checkout-page").then(module => ({ default: module.CheckoutPage })));
-const prefetchWorkspace = () => { void loadWorkspace().then(module => module.preloadWorkspace(location.pathname === "/login" || location.pathname === "/register" ? "dashboard" : undefined)).catch(() => {}); };
+const prefetchWorkspace = () => { void loadWorkspace().then(module => module.preloadWorkspace(location.pathname === "/login" ? "dashboard" : undefined)).catch(() => {}); };
 type AuthenticatedWorkspace = Extract<WorkspaceResponse, { kind: "authenticated" }>;
 type BootstrapState = { kind: "loading" } | { kind: "error" } | { kind: "ready"; data: WorkspaceResponse; refreshFailed: boolean };
 
@@ -54,7 +54,7 @@ function SessionApp() {
       const payload = await pending;
       if (request.current !== pending) return;
       const data = parseWorkspaceResponse(payload);
-      if (data.kind === "authenticated" && (location.pathname === "/login" || location.pathname === "/register")) history.replaceState(null, "", "/");
+      if (data.kind === "authenticated" && location.pathname === "/login") history.replaceState(null, "", "/");
       if (data.kind === "authenticated") prefetchWorkspace();
       setBootstrap({ kind: "ready", data, refreshFailed: false });
     } catch {
@@ -64,18 +64,18 @@ function SessionApp() {
   }, []);
   const refreshSession = useCallback(() => load(refreshWorkspace()), [load]);
   useEffect(() => {
-    if (location.search && location.pathname !== "/login" && location.pathname !== "/register") prefetchWorkspace();
+    if (location.search && location.pathname !== "/login") prefetchWorkspace();
     void load(readWorkspace());
     const restore = (event: PageTransitionEvent) => { if (event.persisted) void refreshSession(); };
     window.addEventListener("pageshow", restore);
     return () => { request.current = null; window.removeEventListener("pageshow", restore); };
   }, [load, refreshSession]);
-  const authRoute = location.pathname === "/login" || location.pathname === "/register";
+  const authRoute = location.pathname === "/login";
   const anonymous = bootstrap.kind === "ready" && bootstrap.data.kind === "anonymous";
   useEffect(() => {
     if (anonymous && !authRoute) location.replace(location.pathname === "/" && !location.search ? "/landing/" : "/login");
   }, [anonymous, authRoute]);
-  if (authRoute && (bootstrap.kind !== "ready" || bootstrap.data.kind === "anonymous")) return <Suspense fallback={<main className="session-state"><Loading /></main>}><AuthScreen page={location.pathname === "/register" ? "register" : "login"} refreshSession={refreshSession} prefetchWorkspace={prefetchWorkspace} sessionCheck={bootstrap.kind === "loading" ? { kind: "checking" } : bootstrap.kind === "error" || bootstrap.refreshFailed ? { kind: "error", retry: () => void refreshSession() } : { kind: "ready" }} /></Suspense>;
+  if (authRoute && (bootstrap.kind !== "ready" || bootstrap.data.kind === "anonymous")) return <Suspense fallback={<main className="session-state"><Loading /></main>}><AuthScreen refreshSession={refreshSession} prefetchWorkspace={prefetchWorkspace} sessionCheck={bootstrap.kind === "loading" ? { kind: "checking" } : bootstrap.kind === "error" || bootstrap.refreshFailed ? { kind: "error", retry: () => void refreshSession() } : { kind: "ready" }} /></Suspense>;
   if (bootstrap.kind === "error") return <main className="session-state"><ErrorNotice message="Oturum kontrol edilemedi. Lütfen tekrar deneyin." /><Button onClick={() => void refreshSession()}>Tekrar dene</Button></main>;
   if (bootstrap.kind !== "ready" || bootstrap.data.kind === "anonymous") return <main className="session-state"><Loading /></main>;
   return <>{bootstrap.refreshFailed && <div role="alert"><ErrorNotice message="Oturum kontrol edilemedi. Girdileriniz korunur; tekrar deneyin." /><Button onClick={() => void refreshSession()}>Tekrar dene</Button></div>}<WorkspaceScope key={bootstrap.data.session.session.id} workspace={bootstrap.data} refreshSession={refreshSession} /></>;

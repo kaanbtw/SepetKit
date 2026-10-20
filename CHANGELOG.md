@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Remove the trailing bracket from the sidebar collapse/expand tooltip labels without changing toggle behavior.
+- Slightly soften the store-switcher trigger corners from 14px to 18px without changing its dimensions, dropdown or interaction.
+- Keep confirmation button dimensions stable while showing a centered pending spinner. Hold logout feedback for 750ms before sign-out, retain the pending state through the login redirect, and restore retry controls only when sign-out fails.
+- Show only the centered spinner in the auth submit button while loading; retain its waiting label for screen readers.
+- Keep automatic demo login on the email screen instead of briefly flashing the OTP form. After email typing, retain the button loading state for at least one second before verification; preserve normal email-to-code entry and abort pending delay on navigation.
+- Balance OTP resend and change-email actions in equal-width columns with 44px minimum height, 12px/14px inner padding and a 10px gap; preserve cooldown, disabled states and mobile wrapping.
+- Show the local demo card and its reserved layout space only on the email entry step; hide both during OTP and name entry, including restored challenges.
+- Require explicit confirmation for profile-menu logout in the local demo. Opening or cancelling the dialog leaves the session active; only confirmation sends the sign-out request.
+- Center the OTP heading, six code slots and secondary actions. Reveal a rounded, surface-backed mail emblem near the form center, pause, then slowly lift it while the verification form slides/fades upward; focus the code after its entrance and skip motion for reduced-motion preferences.
+- Type the demo email character by character at 30–54ms intervals before normal OTP login. Cancel typing on navigation/unmount, prevent duplicate starts and fill immediately for reduced-motion preferences.
+- Center the login form without demo-specific bottom padding, with a restrained 24px upward optical adjustment on tall desktop screens; keep the animated side panel full-height. Place the demo card inline on screens at most 850px tall or 840px wide to prevent overlap.
+- Split signup into email, OTP and name steps. Show the name form only after the existing server verifies mailbox ownership; create the account/session only on the final name submission with OTP revalidation. Keep existing-account login direct, retain expiry/resend guards and store neither names nor verified codes in sessionStorage.
+- Unify login and registration into one email-first screen at /login, redirect /register to it, and point landing actions at the shared entry. Retain the centered welcome logo/design, smooth email/code/name transitions, and verified new-account onboarding; remove the login/signup switch and explanatory footer.
 - Narrow the product sorting control to 220px on desktop and reduce Add product to the adjacent controls' 44px height; retain full-width stacked controls on mobile.
 - Remove the overview sales chart's empty-period message while retaining the chart, date range and loading/error feedback.
 - Give the overview refresh button a visible secondary background and restore its full desktop padding; keep symmetric mobile padding so the label remains inset and both button edges stay visible.
