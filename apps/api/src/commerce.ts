@@ -289,7 +289,7 @@ async function saveSettings(request: Request, env: CommerceEnv, auth: Authority)
   }
   if (input.checkoutEnabled && !versionId) throw new CommerceError(409, "payment_credentials_required");
   statements.push(env.DB.prepare(`INSERT INTO payment_setting(merchant_id,credential_version_id,mode,checkout_enabled,updated_at) SELECT merchant.id,?,?,?,? FROM merchant WHERE merchant.id=? AND ${ownerGuard} AND (? IS NULL OR EXISTS(SELECT 1 FROM payment_credential_version WHERE id=? AND merchant_id=merchant.id)) ON CONFLICT(merchant_id) DO UPDATE SET credential_version_id=excluded.credential_version_id,mode=excluded.mode,checkout_enabled=excluded.checkout_enabled,updated_at=excluded.updated_at`).bind(versionId, input.mode, input.checkoutEnabled ? 1 : 0, now, auth.merchantId, auth.userId, auth.sessionId, versionId, versionId));
-  statements.push(env.DB.prepare(`INSERT INTO commerce_audit(id,merchant_id,actor_user_id,action,created_at) SELECT ?,merchant.id,?,'payment_settings_changed',? FROM merchant WHERE merchant.id=? AND ${ownerGuard}`).bind(crypto.randomUUID(), auth.userId, now, auth.merchantId, auth.userId, auth.sessionId));
+  statements.push(env.DB.prepare(`INSERT INTO commerce_audit(id,merchant_id,actor_user_id,action,created_at) SELECT ?,merchant.id,?,'payment_settings_changed',? FROM merchant WHERE changes()=1 AND merchant.id=? AND ${ownerGuard}`).bind(crypto.randomUUID(), auth.userId, now, auth.merchantId, auth.userId, auth.sessionId));
   const results = await env.DB.batch(statements);
   if (!results[credentialsProvided ? 1 : 0]?.meta.changes) throw new CommerceError(409, "authority_changed");
   return settings(env, auth);

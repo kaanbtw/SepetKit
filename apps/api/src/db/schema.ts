@@ -218,7 +218,23 @@ export const notificationOutbox = sqliteTable("notification_outbox",{
 ]);
 export const commerceAudit = sqliteTable("commerce_audit",{
  id:text("id").primaryKey(),merchantId:text("merchant_id").notNull().references(()=>merchant.id),orderId:text("order_id"),actorUserId:text("actor_user_id"),action:text("action").notNull(),createdAt:integer("created_at").notNull(),
-});
+}, table => [index("commerce_audit_store_page").on(table.merchantId, sql`${table.createdAt} DESC`, sql`${table.id} DESC`)]);
+
+export const merchantActivity = sqliteTable("merchant_activity", {
+ id: text("id").primaryKey(),
+ merchantId: text("merchant_id").notNull().references(() => merchant.id, { onDelete: "cascade" }),
+ actorUserId: text("actor_user_id").references(() => user.id, { onDelete: "set null" }),
+ kind: text("kind", { enum: ["merchant.created", "merchant.updated", "site.verified", "product.created", "product.updated", "product.archived", "bindings.updated", "catalog.published", "catalog.rolled_back"] }).notNull(),
+ category: text("category", { enum: ["catalog", "site", "store"] }).notNull(),
+ subject: text("subject"), revision: integer("revision"), createdAt: integer("created_at").notNull(),
+}, table => [
+ index("merchant_activity_page").on(table.merchantId, sql`${table.createdAt} DESC`, sql`${table.id} DESC`),
+ index("merchant_activity_category_page").on(table.merchantId, table.category, sql`${table.createdAt} DESC`, sql`${table.id} DESC`),
+ check("merchant_activity_kind", sql`${table.kind} IN ('merchant.created','merchant.updated','site.verified','product.created','product.updated','product.archived','bindings.updated','catalog.published','catalog.rolled_back')`),
+ check("merchant_activity_category", sql`${table.category} IN ('catalog','site','store')`),
+ check("merchant_activity_revision", sql`${table.revision} IS NULL OR ${table.revision}>=1`),
+ check("merchant_activity_created_at", sql`${table.createdAt}>=0`),
+]);
 
 export const merchantMembership = sqliteTable("merchant_membership", {
   merchantId: text("merchant_id").notNull().references(() => merchant.id, { onDelete: "cascade" }),

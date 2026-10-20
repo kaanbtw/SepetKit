@@ -1,0 +1,83 @@
+.activities-page { width: 100%; min-width: 0; }
+.activities-intro { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; margin-bottom: 28px; }
+.activities-intro > p { max-width: 64ch; margin: 0; color: var(--dashboard-secondary); font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; }
+.activities-intro > [data-slot="button"] { flex-shrink: 0; }
+.activities-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; min-width: 0; }
+.activities-filters { display: flex; flex-wrap: wrap; gap: 4px; max-width: 100%; padding: 4px; border: 1px solid var(--dashboard-border); border-radius: 20px; background: var(--dashboard-muted-surface); }
+.activities-filters > button { min-height: 44px; min-width: 0; padding: 10px 16px; border: 1px solid transparent; border-radius: 15px; background: transparent; color: var(--dashboard-secondary); font: 500 13px/1.5 var(--dashboard-body); cursor: pointer; transition: color 160ms var(--dashboard-ease), background-color 160ms var(--dashboard-ease), border-color 160ms var(--dashboard-ease); }
+.activities-filters > button:hover { color: var(--dashboard-fg); }
+.activities-filters > button[aria-pressed="true"] { border-color: var(--dashboard-border-strong); background: var(--dashboard-surface); color: var(--dashboard-fg); }
+.activities-filters > button:focus-visible { outline: 2px solid var(--dashboard-fg); outline-offset: 2px; }
+.activities-timezone { margin: 0; color: var(--dashboard-secondary); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.activities-timezone > span { margin-inline: 4px; }
+.activities-feed { min-width: 0; border: 1px solid var(--dashboard-border); border-radius: 24px; background: var(--dashboard-surface); }
+.activities-day { min-width: 0; padding: 24px; }
+.activities-day + .activities-day { border-top: 1px solid var(--dashboard-border); }
+.merchant-shell:has(> .merchant-layout) .activities-page .activities-day-heading { display: flex; align-items: center; gap: 16px; margin: 0 0 24px; color: var(--dashboard-secondary); font: 500 13px/1.6 var(--dashboard-body); letter-spacing: 0; }
+.activities-day-heading::after { content: ""; flex: 1; min-width: 16px; height: 1px; background: var(--dashboard-border); }
+.activities-timeline { display: grid; margin: 0; padding: 0; list-style: none; }
+.activities-row { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: start; gap: 16px; min-width: 0; padding-bottom: 18px; }
+.activities-row:last-child { padding-bottom: 0; }
+.activities-row:not(:last-child)::before { content: ""; position: absolute; top: 44px; bottom: 0; left: 21px; width: 1px; background: var(--dashboard-border); }
+.activities-event-icon { position: relative; display: grid; place-items: center; width: 44px; height: 44px; margin-top: 2px; border: 1px solid var(--dashboard-border); border-radius: 15px; background: var(--dashboard-surface); color: var(--dashboard-secondary); }
+.activities-event { min-width: 0; padding: 16px 18px; border: 1px solid var(--dashboard-border-subtle); border-radius: 18px; background: color-mix(in oklab, var(--dashboard-muted-surface) 35%, var(--dashboard-surface)); }
+.activities-event-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 20px; }
+.merchant-shell:has(> .merchant-layout) .activities-page .activities-event h3 { margin: 0; color: var(--dashboard-fg); font: 500 14px/1.6 var(--dashboard-body); letter-spacing: -.01em; }
+.activities-event time { flex-shrink: 0; color: var(--dashboard-secondary); font-size: 12px; line-height: 1.6; font-variant-numeric: tabular-nums; }
+.activities-subject { margin: 6px 0 0; color: var(--dashboard-fg); font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+.activities-event-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; color: var(--dashboard-secondary); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+.activities-event-meta > span { min-width: 0; }
+.activities-actor { font-weight: 500; }
+.activities-category { padding-left: 12px; border-left: 1px solid var(--dashboard-border-strong); }
+.activities-test { padding: 1px 7px; border: 1px solid var(--dashboard-border-strong); border-radius: 6px; color: var(--dashboard-fg); font-size: 10px; font-weight: 600; letter-spacing: .04em; }
+.activities-state { display: grid; justify-items: center; align-content: center; gap: 16px; min-height: 300px; padding: 48px 24px; text-align: center; }
+.activities-state-icon { display: grid; place-items: center; width: 60px; height: 60px; margin-bottom: 4px; border: 1px solid var(--dashboard-border); border-radius: 20px; background: var(--dashboard-muted-surface); color: var(--dashboard-secondary); }
+.merchant-shell:has(> .merchant-layout) .activities-page .activities-state h2 { margin: 0; font: 500 18px/1.5 var(--dashboard-display); letter-spacing: -.02em; }
+.activities-state > p { max-width: 48ch; margin: 0; color: var(--dashboard-secondary); font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; }
+.activities-state > .merchant-error { color: var(--dashboard-fg); }
+.activities-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-top: 20px; }
+.activities-pagination > p { margin: 0; color: var(--dashboard-secondary); font-size: 12px; line-height: 1.6; }
+.activities-pagination > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.activities-loading { display: grid; gap: 24px; padding: 28px 24px; }
+.activities-loading-date { width: min(200px, 70%); height: 16px; border-radius: 6px; background: var(--dashboard-muted-surface); }
+.activities-loading-row { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 16px; }
+.activities-loading-row > span { width: 44px; height: 44px; border-radius: 15px; background: var(--dashboard-muted-surface); }
+.activities-loading-row > div { display: grid; gap: 16px; padding: 18px; border: 1px solid var(--dashboard-border-subtle); border-radius: 18px; }
+.activities-loading-row > div > span { width: min(280px, 80%); height: 14px; border-radius: 5px; background: var(--dashboard-muted-surface); }
+.activities-loading-row > div > span + span { width: min(180px, 60%); height: 12px; }
+.activities-loading [aria-hidden="true"] { animation: activities-pulse 1.6s ease-in-out infinite alternate; }
+.activities-refreshing { animation: activities-spin 1s linear infinite; }
+@keyframes activities-pulse { to { opacity: .45; } }
+@keyframes activities-spin { to { transform: rotate(360deg); } }
+@media (max-width: 640px) {
+  .activities-intro { gap: 16px; }
+  .activities-intro > p { font-size: 14px; }
+  .activities-toolbar { gap: 12px; }
+  .activities-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+  .activities-filters > button { padding-inline: 8px; }
+  .activities-feed { border-radius: 20px; }
+  .activities-day { padding: 20px 16px; }
+  .merchant-shell:has(> .merchant-layout) .activities-page .activities-day-heading { gap: 10px; margin-bottom: 20px; font-size: 12px; }
+  .activities-row { grid-template-columns: 32px minmax(0, 1fr); gap: 10px; padding-bottom: 14px; }
+  .activities-row:not(:last-child)::before { left: 15px; top: 34px; }
+  .activities-event-icon { width: 32px; height: 32px; border-radius: 11px; }
+  .activities-event-icon > svg { width: 16px; height: 16px; }
+  .activities-event { padding: 12px; border-radius: 14px; }
+  .activities-event-heading { flex-wrap: wrap; gap: 4px 12px; }
+  .activities-event-meta { gap: 6px 10px; }
+  .activities-loading { padding: 24px 16px; }
+  .activities-loading-row { grid-template-columns: 32px minmax(0, 1fr); gap: 10px; }
+  .activities-loading-row > span { width: 32px; height: 32px; border-radius: 11px; }
+  .activities-pagination { flex-direction: column; align-items: stretch; }
+  .activities-pagination > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 380px) {
+  .activities-intro { flex-wrap: wrap; }
+  .activities-day { padding-inline: 12px; }
+  .activities-row { gap: 8px; }
+  .activities-event { padding-inline: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .activities-filters > button { transition: none; }
+  .activities-loading [aria-hidden="true"], .activities-refreshing { animation: none; }
+}

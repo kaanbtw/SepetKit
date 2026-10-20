@@ -2,6 +2,7 @@ import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types"
 import { isUuid, type Binding, type CartBinding, type Product, type StoreDocument, type DraftSummary } from "@sepetkit/contracts/editor-document";
 import type { ProductPage, ProductCommandResponse } from "@sepetkit/contracts/catalog";
 import { inputJson, json, ownerGuard, record, revision, sqlNow, type Authority } from "./contracts";
+import { gatedActivity } from "./activity";
 
 export type CatalogRow = {
   id: string;
@@ -313,6 +314,9 @@ export async function handleProducts(
         extra_json=excluded.extra_json,updated_at=excluded.updated_at`)
       .bind(authority.merchantId, id, product.name, product.priceMinor, product.imageUrl ?? null,
         product.status ?? "active", JSON.stringify(product.metadata ?? {}), JSON.stringify(extra), current?.createdAt ?? Date.now(), gate),
+    ...(request.method === "DELETE" && current?.status === "archived" ? [] : [
+      gatedActivity(db, authority, gate, !current ? "product.created" : product.status === "archived" && current.status !== "archived" ? "product.archived" : "product.updated", product.name, expected + 1),
+    ]),
   ]);
   if (!saved) {
     const active = await db.prepare(`SELECT id FROM merchant WHERE id=? AND ${ownerGuard}`)
@@ -351,6 +355,7 @@ export async function saveMapping(
       FROM json_each(?) WHERE EXISTS(SELECT 1 FROM catalog_write_gate WHERE id=?)`).bind(authority.merchantId, products, gate),
     db.prepare(`UPDATE catalog_state SET metadata_json=json_set(metadata_json,'$.cartBindings',json(?)) WHERE merchant_id=? AND channel='draft'
       AND EXISTS(SELECT 1 FROM catalog_write_gate WHERE id=?)`).bind(encodedCarts, authority.merchantId, gate),
+    gatedActivity(db, authority, gate, "bindings.updated", null, expected + 1),
   ], `${extra} AND NOT EXISTS(SELECT 1 FROM json_each(?) b WHERE NOT EXISTS(
       SELECT 1 FROM catalog_product p WHERE p.merchant_id=merchant.id AND p.channel='draft'
         AND p.status!='archived' AND p.id=json_extract(b.value,'$.productId')))
@@ -417,6 +422,7 @@ export async function publishCatalog(
     db.prepare(`DELETE FROM catalog_publication WHERE merchant_id=? AND revision NOT IN(
       SELECT revision FROM catalog_publication WHERE merchant_id=? ORDER BY published_at DESC,revision DESC LIMIT 3)
       AND ${admittedGate}`).bind(authority.merchantId, authority.merchantId, gate),
+    gatedActivity(db, authority, gate, rollbackRevision === undefined ? "catalog.published" : "catalog.rolled_back", null, rollbackRevision === undefined ? expected : expected + 1),
     db.prepare("DELETE FROM catalog_write_gate WHERE id=?").bind(gate),
   );
   const result = await db.batch([admit, ...writes]);

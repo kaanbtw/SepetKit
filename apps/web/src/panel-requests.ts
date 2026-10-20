@@ -1,5 +1,6 @@
 import { createElement, useEffect, useSyncExternalStore } from "react";
 import type { ComponentType } from "react";
+import type { ActivityCategory } from "@sepetkit/contracts/activity";
 import { storePath } from "./ui/remote";
 import { Loading } from "./ui/loading";
 
@@ -19,6 +20,13 @@ export function ordersPath(merchantId: string, { search = '', status = '', mode 
   if (from) params.set('from', from);
   if (to) params.set('to', to);
   return storePath(merchantId, `/orders?${params}`);
+}
+
+export function activitiesPath(merchantId: string, { category = '', cursor = '' }: { category?: ActivityCategory | ''; cursor?: string } = {}): string {
+  const params = new URLSearchParams({ limit: '25' });
+  if (category) params.set('category', category);
+  if (cursor) params.set('cursor', cursor);
+  return storePath(merchantId, `/activities?${params}`);
 }
 
 type PanelModuleState<Module> = { kind: 'loading' } | { kind: 'ready'; module: Module } | { kind: 'error'; error: unknown };

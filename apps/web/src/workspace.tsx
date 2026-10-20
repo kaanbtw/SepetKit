@@ -13,7 +13,7 @@ import { Confirmation, clearDirtyChanges, hasPendingChanges, usePendingChanges }
 import { ErrorNotice, Loading } from "./ui/loading";
 import { disposeRemoteScopes, errorText, invalidateMerchantReads, storePath, useRemote, useRemotePrefetch } from "./ui/remote";
 import type { Remote } from "./ui/remote";
-import { createPanelModule, initialOrdersMode, ordersPath, productsPath } from "./panel-requests";
+import { activitiesPath, createPanelModule, initialOrdersMode, ordersPath, productsPath } from "./panel-requests";
 import type { OrdersFilter } from "./panel-requests";
 import type { RelayState } from "./editor-relay";
 import { createLazyEditorRelay } from "./lazy-editor-relay";
@@ -24,6 +24,7 @@ import brandMark from "./assets/brand-mark.webp";
 
 const catalogModule = createPanelModule(() => import('./product-catalog'));
 const ordersModule = createPanelModule(() => import('./orders-page'));
+const activitiesModule = createPanelModule(() => import('./activities-page'));
 const overviewModule = createPanelModule(() => import('./overview-page'));
 const paymentModule = createPanelModule(() => import('./payment-page'));
 const accountModule = createPanelModule(() => import('./account-page'));
@@ -31,6 +32,7 @@ const settingsModule = createPanelModule(() => import('./settings-page'));
 const editorModule = createPanelModule(() => import('./editor-page'));
 const ProductCatalog = catalogModule.component(module => module.ProductCatalog);
 const OrdersPage = ordersModule.component(module => module.OrdersPage);
+const ActivitiesPage = activitiesModule.component(module => module.ActivitiesPage);
 const Overview = overviewModule.component(module => module.Overview);
 const PaymentPage = paymentModule.component(module => module.PaymentPage);
 const AccountPage = accountModule.component(module => module.AccountPage);
@@ -42,6 +44,7 @@ export function preloadWorkspace(panel = new URLSearchParams(location.search).ge
   switch (panel) {
     case 'dashboard': return overviewModule.load();
     case 'orders': return ordersModule.load();
+    case 'activities': return activitiesModule.load();
     case 'store': return catalogModule.load();
     case 'general': case 'site': case 'create': return settingsModule.load();
     case 'payments': return paymentModule.load();
@@ -151,6 +154,7 @@ export function Workspace({ username, email, avatarSrc, refreshSession, stores, 
         case 'dashboard': void prefetch(storePath(id, '/overview')); void prefetch(storePath(id, '/overview/sales')); break;
         case 'store': void prefetch(productsPath(id)); break;
         case 'orders': void prefetch(ordersPath(id, { status: filter, mode: initialOrdersMode(filter) })); break;
+        case 'activities': void prefetch(activitiesPath(id)); break;
         case 'site': void prefetch(storePath(id)); break;
       }
     }
@@ -256,6 +260,7 @@ export function Workspace({ username, email, avatarSrc, refreshSession, stores, 
       {panel === 'dashboard' && <Overview merchant={activeMerchant} revision={reload} onNavigate={navigate} onOpenOrders={filter => navigate('orders', selected, filter)} />}
       {panel === 'store' && <ProductCatalog merchant={activeMerchant} disabled={loggingOut || intent !== null} onPendingChange={setPending} onSaved={() => setReload(value => value + 1)} />}
       {panel === 'orders' && <OrdersPage key={`${selected}:${ordersFilter}`} merchantId={selected} timeZone={activeMerchant.timeZone} initialFilter={ordersFilter} />}
+      {panel === 'activities' && <ActivitiesPage key={selected} merchantId={selected} timeZone={activeMerchant.timeZone} revision={reload} />}
       {panel === 'payments' && <PaymentPage onNavigate={navigate} />}
       {panel === 'general' && <MerchantSettings key={activeMerchant.siteRevision} merchant={activeMerchant} onSaved={saved} disabled={loggingOut || intent !== null} onPendingChange={setPending} />}
       {panel === 'site' && (detail.kind === 'ready' ? <SiteSettings data={detail.data} onRefresh={() => setReload(value => value + 1)} /> : detail.kind === 'error' ? <><ErrorNotice message={detail.message} /><Button onClick={() => setReload(value => value + 1)}>Mağazayı yeniden yükle</Button></> : <Loading />)}

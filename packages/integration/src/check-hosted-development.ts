@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { z } from "zod";
 import { signToken } from "@sepetkit/api/tooling/token";
+import { activityCategories, activityKinds } from "@sepetkit/contracts/activity";
 import { DEMO_EMAIL, DEMO_USER_ID } from "@sepetkit/api/tooling/development-bootstrap";
 import { applyDevelopmentMigrations } from "./development-migrations";
 import { repositoryPaths } from "./repository-paths";
@@ -19,6 +20,14 @@ const secret = "native-hosted-demo-acceptance-secret-at-least-32";
 const stateDirectory = await mkdtemp(join(tmpdir(), "sepet-hosted-demo-proof-"));
 const bindings = { HOSTED_DEMO: "1", AUTH_ORIGIN: origin, APP_ENV: "staging", ALLOW_LIVE_PAYMENTS: "0", BETTER_AUTH_SECRET: secret, RESEND_API_KEY: "local_dummy_hosted_demo", RESEND_FROM_EMAIL: "demo@sepetkit.example", RESEND_FROM_NAME: "SepetKit Hosted Demo", PAYMENT_CREDENTIALS_ENCRYPTION_KEY: Buffer.alloc(32, 37).toString("base64"), PAYMENT_CREDENTIALS_KEY_VERSION: "hosted-demo-1", PAYMENT_CREDENTIALS_PREVIOUS_KEYS: "{}" };
 const runtimeSchema = z.strictObject({ kind: z.literal("local-demo"), version: z.literal(1), appOrigin: z.literal(origin), capability: z.string().regex(/^[0-9a-f]{64}$/), demoEmail: z.literal(DEMO_EMAIL), storeUrl: z.literal("/dev/store"), inboxUrl: z.literal("/dev/inbox"), autoConfirm: z.literal(true) });
+const activitiesSchema = z.strictObject({
+  items: z.array(z.strictObject({
+    id: z.string(), kind: z.enum(activityKinds), category: z.enum(activityCategories),
+    createdAt: z.number().int().nonnegative(), actorName: z.string().nullable(),
+    subject: z.string().nullable(), revision: z.number().int().nonnegative().nullable(), isTest: z.boolean(),
+  })),
+  nextCursor: z.string().nullable(),
+});
 let outboundRequests = 0;
 function createRuntime(scriptPath = hostedPath, overrides: Record<string, string> = {}, persistent = true) {
   return new Miniflare({ ...convertV4MiniflareOptions({
@@ -161,7 +170,7 @@ try {
   await paymentsUnavailable(`/api/public/orders/${historical.orderPublicId}/retry`);
   const inbox = await (await request("/dev/inbox")).text();
   assert(inbox.includes(checkoutBody.customer.email) && inbox.includes(DEMO_EMAIL));
-  const persistedDb = await runtime.getD1Database("DB");
+  let persistedDb = await runtime.getD1Database("DB");
   const queue = z.object({ demoMode: z.literal(true), items: z.array(z.object({ id: z.string(), orderPublicId: z.string(), isTest: z.literal(true) })) }).parse(await json(`/api/merchants/${seeded.merchantId}/orders?status=awaiting_fulfillment`));
   assert.equal(queue.items.length, 1);
   const paidOrder = queue.items[0]; assert(paidOrder);
@@ -171,6 +180,37 @@ try {
   const fulfilled = fulfilledSchema.parse(await json(`/api/merchants/${seeded.merchantId}/orders/${paidOrder.id}/fulfill`, { method: "POST", body: "{}" }));
   assert.deepEqual(fulfilledSchema.parse(await json(`/api/merchants/${seeded.merchantId}/orders/${paidOrder.id}/fulfill`, { method: "POST", body: "{}" })), fulfilled);
   assert.equal((await persistedDb.prepare("SELECT COUNT(*) AS count FROM commerce_audit WHERE order_id=? AND action='order_fulfilled'").bind(paidOrder.id).first<{ count: number }>())?.count, 1);
+  const activityPath = `/api/merchants/${seeded.merchantId}/activities`;
+  const orderHistory = activitiesSchema.parse(await json(`${activityPath}?category=orders`));
+  assert.equal(orderHistory.items.filter(item => item.kind === "order.fulfilled" && item.subject === historical.orderPublicId).length, 1, "Repeated fulfillment produces one real activity");
+  assert(!JSON.stringify(orderHistory).includes(checkoutBody.customer.email), "Activity responses exclude customer email");
+  const productPage = z.object({ revision: z.number() }).parse(await json(`/api/merchants/${seeded.merchantId}/products`));
+  const activityProductName = "Native activity proof";
+  const addedResponse = await request(`/api/merchants/${seeded.merchantId}/products`, { method: "POST", body: JSON.stringify({ expectedDraftRevision: productPage.revision, product: { name: activityProductName, priceMinor: 1234, status: "active" } }) });
+  assert.equal(addedResponse.status, 201);
+  const activityProduct = z.object({ item: z.object({ id: z.string() }), revision: z.number() }).parse(await addedResponse.json());
+  const productCommandPath = `/api/merchants/${seeded.merchantId}/products/${activityProduct.item.id}`;
+  const updatedProduct = z.object({ revision: z.number() }).parse(await json(productCommandPath, { method: "PATCH", body: JSON.stringify({ expectedDraftRevision: activityProduct.revision, product: { priceMinor: 2345 } }) }));
+  assert.equal((await request(productCommandPath, { method: "DELETE", body: JSON.stringify({ expectedDraftRevision: activityProduct.revision }) })).status, 409);
+  const beforeArchive = activitiesSchema.parse(await json(`${activityPath}?category=catalog`));
+  assert.equal(beforeArchive.items.filter(item => item.kind === "product.archived" && item.subject === activityProductName).length, 0, "Rejected stale archive has no success activity");
+  await json(productCommandPath, { method: "DELETE", body: JSON.stringify({ expectedDraftRevision: updatedProduct.revision }) });
+  const catalogHistory = activitiesSchema.parse(await json(`${activityPath}?category=catalog`));
+  assert.deepEqual(catalogHistory.items.filter(item => item.subject === activityProductName).map(item => item.kind).sort(), ["product.archived", "product.created", "product.updated"], "Compiled Worker records the three committed catalog transitions");
+  const firstActivities = activitiesSchema.parse(await json(`${activityPath}?category=catalog&limit=1`));
+  assert(firstActivities.nextCursor);
+  const secondActivities = activitiesSchema.parse(await json(`${activityPath}?category=catalog&limit=1&cursor=${encodeURIComponent(firstActivities.nextCursor)}`));
+  assert.notEqual(firstActivities.items[0]?.id, secondActivities.items[0]?.id, "Keyset pages do not repeat boundary events");
+  assert.equal((await request(`${activityPath}?category=invalid`)).status, 400);
+  const savedCookie = cookie;
+  cookie = "";
+  assert.equal((await request(activityPath)).status, 401, "Activities require a current session");
+  cookie = savedCookie;
+  await runtime.dispose();
+  runtime = createRuntime(); worker = await runtime.getWorker();
+  const durableHistory = activitiesSchema.parse(await json(`${activityPath}?category=catalog`));
+  assert.deepEqual(durableHistory, catalogHistory, "Activity history survives isolate replacement");
+  persistedDb = await runtime.getD1Database("DB");
   const notifications = (await persistedDb.prepare("SELECT kind,status FROM notification_outbox ORDER BY kind").all<{ kind: string; status: string }>()).results;
   assert.deepEqual(notifications.map(item => `${item.kind}:${item.status}`), ["customer_paid:sent", "merchant_paid:sent"], "Real outbox receipts use injected mail transport");
   await paymentsUnavailable("/api/public/checkout", "POST", { ...checkoutBody, idempotencyKey: crypto.randomUUID() });
