@@ -200,12 +200,22 @@
     let disposed = false;
     let scheduled;
     let pathname = location.pathname;
+    let hoverAnchor = null;
+    function dismissHover() { hoverAnchor = null; cart.dismissPreview(); }
+    function cartTarget(node) {
+      if (!eligible(node)) return false;
+      const candidates = bindingTargets(doc).filter(entry => entry.node === node);
+      return candidates.length === 1 && !candidates[0].issue && candidates[0].binding.kind === "cart";
+    }
     function reconcile() {
       scheduled = undefined;
-      if (disposed || !active()) return;
+      if (disposed) return;
+      if (!active() || pathname !== location.pathname) { dismissHover(); cart.close(); }
       pathname = location.pathname;
+      if (!active()) return;
+      const resolved = bindingTargets(doc);
+      if (hoverAnchor && !cartTarget(hoverAnchor)) dismissHover();
       if (onIssues) {
-        const resolved = bindingTargets(doc);
         onIssues(resolved.filter(entry => entry.issue && !entry.away).map(entry => `${entry.binding.id}: ${entry.issue}`));
       }
     }
@@ -214,7 +224,9 @@
       scheduled = setTimeout(reconcile, 100);
     }
     document.addEventListener("click", (event) => {
-      if (!active() || disposed || event.defaultPrevented || pathname !== location.pathname) return;
+      if (disposed) return;
+      if (!active() || pathname !== location.pathname) { dismissHover(); cart.close(); return; }
+      if (event.defaultPrevented) return;
       const node = event.composedPath().find(candidate => candidate instanceof HTMLElement && candidate.matches("button,a[href],input[type=button],input[type=submit]"));
       if (!node || !eligible(node)) return;
       const candidates = bindingTargets(doc).filter(entry => entry.node === node);
@@ -225,15 +237,32 @@
       if (binding.kind === "cart") cart.open(node);
       else cart.addProduct(binding.productId);
     }, { capture: true, signal: listeners.signal });
+    document.addEventListener("pointerover", event => {
+      if (disposed || !active() || pathname !== location.pathname) { dismissHover(); cart.close(); return; }
+      if (event.pointerType !== "mouse" || !window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
+      const node = event.composedPath().find(candidate => candidate instanceof HTMLElement && candidate.matches("button,a[href],input[type=button],input[type=submit]"));
+      if (!node || (event.relatedTarget instanceof Node && node.contains(event.relatedTarget)) || !cartTarget(node)) return;
+      hoverAnchor = node;
+      cart.preview(node);
+    }, { capture: true, signal: listeners.signal });
+    document.addEventListener("pointerout", event => {
+      if (disposed || !active() || pathname !== location.pathname) { dismissHover(); cart.close(); return; }
+      const node = event.composedPath().find(candidate => candidate === hoverAnchor);
+      if (!node || (event.relatedTarget instanceof Node && node.contains(event.relatedTarget))) return;
+      if (!cartTarget(node)) { dismissHover(); return; }
+      cart.leavePreview(node, event.relatedTarget);
+    }, { capture: true, signal: listeners.signal });
+    const targetAttributes = new Set(["id", "class", "disabled", "aria-disabled", "href", "type", "role", "contenteditable"]);
     const observer = new MutationObserver((records) => {
-      if (records.some(record => !isOwned(record.target))) schedule();
+      if (records.some(record => !isOwned(record.target) && (record.type === "childList" || targetAttributes.has(record.attributeName) || record.attributeName?.startsWith("data-")))) schedule();
     });
-    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["id", "class", "disabled", "aria-disabled"] });
-    const pathTimer = setInterval(() => { if (pathname !== location.pathname) schedule(); }, 500);
-    window.addEventListener("popstate", schedule, { signal: listeners.signal });
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true });
+    const pathTimer = setInterval(() => { if (pathname !== location.pathname || !active()) { dismissHover(); cart.close(); schedule(); } }, 500);
+    window.addEventListener("popstate", () => { if (pathname !== location.pathname) { dismissHover(); cart.close(); } schedule(); }, { signal: listeners.signal });
     reconcile();
     return () => {
       disposed = true;
+      dismissHover();
       observer.disconnect();
       clearTimeout(scheduled);
       clearInterval(pathTimer);
@@ -565,31 +594,36 @@
     let cancelPick = null;
     const editorPath = location.pathname;
     let catalogItems = [];
+    let catalogQuery = "";
     let nextCursor = null;
     let searching = false;
     let searchGeneration = 0;
-    const { host, root } = shadowHost("position:fixed;left:50%;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:2147483647;width:min(440px,calc(100vw - 24px));pointer-events:none");
+    let catalogLoaded = false;
+    let selectedProductId = null;
+    let completed = null;
+    const { host, root } = shadowHost("position:fixed;inset:0;z-index:2147483647;pointer-events:none");
     root.append(element("style", `
-      .editor{max-height:calc(100dvh - 112px - env(safe-area-inset-bottom) - env(safe-area-inset-top));overflow:auto;overscroll-behavior:contain;margin-bottom:10px;pointer-events:auto}
+      .editor{position:absolute;right:max(16px,env(safe-area-inset-right));top:max(16px,env(safe-area-inset-top));width:min(368px,calc(100vw - 32px));max-height:calc(100dvh - 104px - env(safe-area-inset-top));overflow:auto;overscroll-behavior:contain;pointer-events:auto;padding:20px}
       .tools{border-top:2px solid var(--accent);padding-top:12px;margin-top:12px}.issues{max-height:100px;overflow:auto}.summary{color:var(--muted);font-size:12px;letter-spacing:.08em;text-transform:uppercase}
-      .dock{position:relative;isolation:isolate;display:flex;flex-wrap:nowrap;align-items:center;gap:4px;padding:5px;margin-inline:auto;width:max-content;max-width:100%;border:1px solid color-mix(in oklab,var(--ink) 12%,transparent);border-radius:16px;background:var(--paper);color:var(--muted);box-shadow:0 2px 5px #0003,0 12px 40px #0004;pointer-events:auto;-webkit-tap-highlight-color:transparent}
+      .dock{position:absolute;bottom:max(12px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);isolation:isolate;display:flex;align-items:center;gap:4px;padding:5px;width:max-content;max-width:calc(100vw - 24px);border:1px solid var(--line);border-radius:16px;background:var(--paper);box-shadow:0 2px 5px #0003,0 12px 40px #0004;pointer-events:auto}
       .dock button{flex:none;min-height:44px;padding:0 14px;border:0;border-radius:10px;background:transparent;color:var(--muted);font-size:13px;white-space:nowrap;transition:color .15s ease}
       .dock button:hover,.dock button:focus-visible,.dock button[aria-pressed=true]{color:var(--ink)}
       .dock button[aria-pressed=true]{background:color-mix(in oklab,var(--accent) 12%,transparent)}
       .dock button.save{background:#3782ee;color:#fff}.dock button.save:hover,.dock button.save:focus-visible{background:#246dd5;color:#fff}
-      .dock button:active:not(:disabled){transform:none}.dock button:focus-visible{outline:none}
+      .dock button:active:not(:disabled){transform:none}.dock button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
       .dock-label{position:relative;z-index:2;font-weight:500}
       .dock-highlight{position:absolute;z-index:1;left:0;top:0;border-radius:10px;background:color-mix(in oklab,var(--ink) 9%,transparent);pointer-events:none;opacity:0;transition:transform .28s cubic-bezier(.22,1,.36,1),width .28s cubic-bezier(.22,1,.36,1),height .28s cubic-bezier(.22,1,.36,1),opacity .15s ease,background-color .12s ease}
       .dock-highlight[data-pressing]{background:color-mix(in oklab,var(--ink) 15%,transparent)}
       .dock-separator{flex:none;width:1px;height:20px;margin-inline:2px;background:color-mix(in oklab,var(--ink) 12%,transparent)}
       .panel-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
-      @media(max-width:480px){.box{padding:16px}.dock{padding:4px;gap:3px}.dock button{padding-inline:10px;font-size:12px}}
+      .catalog{max-height:260px;overflow:auto;margin:12px 0}.product-row{display:flex;align-items:center;gap:10px;margin:0;padding:12px 4px;border-bottom:1px solid var(--line);cursor:pointer}.product-row:has(input:checked){background:color-mix(in oklab,var(--accent) 10%,transparent)}.product-row input{width:18px;min-height:18px;flex:none;accent-color:var(--accent)}.product-name{flex:1}.product-price{white-space:nowrap;color:var(--muted)}.continue{width:100%;margin-top:8px}.secondary{background:transparent;font-size:13px}.search-row{display:flex;gap:8px}.search-row input{flex:1}.search-label{margin:12px 0 6px}.mapping-details{border-top:1px solid var(--line);margin-top:16px;padding-top:14px}summary{cursor:pointer;min-height:44px;display:flex;align-items:center}.entry details{font-size:12px}.entry .row button{font-size:12px}.picker{top:auto;bottom:calc(78px + env(safe-area-inset-bottom));padding:16px}.picker .row{margin-top:10px}
+      .search-row input{background:var(--default);border-color:var(--line)}
+      @media(max-width:600px){.editor{top:auto;bottom:calc(78px + env(safe-area-inset-bottom));right:12px;width:calc(100vw - 24px);max-height:calc(100dvh - 112px - env(safe-area-inset-bottom) - env(safe-area-inset-top));padding:16px}.catalog{max-height:28dvh}.dock{padding:4px;gap:3px}.dock button{padding-inline:10px;font-size:12px}}
       @media(prefers-reduced-motion:reduce){.dock-highlight{transition:opacity .09s linear,background-color .09s linear}.dock button{transition:none}}
     `));
-    root.append(element("style", "@media(max-width:960px){.editor{margin-bottom:112px;max-height:calc(100dvh - 224px - env(safe-area-inset-bottom) - env(safe-area-inset-top))}}"));
     const panel = element("section", undefined, "box editor");
     panel.setAttribute("aria-label", "SepetKit mağaza düzenleyicisi");
-    const title = element("h2", "Mağaza düzenleyicisi");
+    const title = element("h2", "Buton eşle");
     const status = element("p", "", "status");
     status.setAttribute("aria-live", "polite");
     const message = element("p", "", "error");
@@ -598,43 +632,68 @@
     const searchInput = element("input");
     searchInput.maxLength = 120;
     const searchLabel = element("label", "Ürün ara");
-    searchLabel.append(searchInput);
+    searchLabel.className = "search-label";
+    searchLabel.htmlFor = "sepet-product-search";
+    searchInput.id = "sepet-product-search";
     const searchForm = element("form");
     const searchButton = element("button", "Ara");
     searchButton.type = "submit";
     const moreProducts = button("Sonraki ürünler", () => void searchProducts(true).catch(showError));
     moreProducts.hidden = true;
-    searchForm.append(searchLabel, searchButton, moreProducts);
-    const selectedProduct = element("select");
-    const selectLabel = element("label", "Eşlenecek ürün");
-    selectLabel.append(selectedProduct);
+    const searchRow = element("div", undefined, "search-row");
+    searchRow.append(searchInput, searchButton);
+    searchForm.append(searchLabel, searchRow);
+    const productStep = element("div");
+    const productChoices = element("fieldset", undefined, "catalog");
+    productChoices.setAttribute("aria-label", "Eşlenecek ürün");
+    const continuePick = button("Sayfadaki butonu seç", () => pick("existing"));
+    continuePick.className = "primary continue";
+    const cartPick = button("Sepet butonunu eşle", () => pick("cart"));
+    cartPick.className = "secondary";
+    productStep.append(element("h3", "1. Ürünü seç"), searchForm, productChoices, moreProducts, continuePick, cartPick);
+    const successStep = element("div");
+    const successTitle = element("h3");
+    successTitle.tabIndex = -1;
+    const successText = element("p", "", "small");
+    const another = button("Başka ürün eşle", () => { completed = null; selectedProductId = null; renderLists(); searchInput.focus(); });
+    another.className = "primary continue";
+    successStep.append(successTitle, successText, another);
     const pickStatus = element("p", "", "notice small");
     pickStatus.hidden = true;
     const focused = button("Odaktaki öğeyi seç");
     focused.hidden = true;
-    const pickCancel = button("Seçimi iptal et", () => cancelPick?.());
+    const pickCancel = button("Geri", () => cancelPick?.());
     pickCancel.hidden = true;
-    const pickerToolbar = element("section", undefined, "box editor");
+    const pickerToolbar = element("section", undefined, "box editor picker");
     pickerToolbar.setAttribute("aria-label", "Sayfa hedefi seçimi");
     pickerToolbar.hidden = true;
-    pickerToolbar.append(pickStatus, focused, pickCancel);
+    const pickerMessage = element("p", "", "error small");
+    pickerMessage.setAttribute("aria-live", "polite");
+    const pickerActions = element("div", undefined, "row");
+    pickerActions.append(focused, pickCancel);
+    pickerToolbar.append(element("strong", "2. Sayfadaki butonu seç"), pickStatus, pickerMessage, pickerActions);
     const bindings = element("div");
+    const mappings = element("details", undefined, "mapping-details");
+    const mappingsSummary = element("summary");
+    mappings.append(mappingsSummary, bindings);
     const issues = element("p", "", "error small issues");
     const controls = element("div", undefined, "row tools");
     const save = button("Değişiklikleri kaydet", () => void saveDraft().catch(showError));
     save.className = "save";
-    const publish = button("Değişiklikleri yayınla", () => void publishChanges().catch(showError));
-    publish.className = "primary";
+    const publish = button("Yayın onayı iste", () => void publishChanges().catch(showError));
+    publish.className = "secondary";
     const reload = button("Sunucu taslağını yeniden yükle", () => void reloadDraft().catch(showError));
     reload.hidden = true;
     controls.append(publish, reload);
-    body.append(element("h3", "Buton eşlemeleri"), element("p", "Ürün eklemek veya sepeti açmak için sitenizdeki mevcut butonları eşleyin. Ürünleri kontrol panelinden yönetin.", "small"), searchForm, selectLabel, button("Ürün butonu seç", () => pick("existing")), button("Sepet butonu seç", () => pick("cart")), bindings, issues);
+    body.append(productStep, successStep, mappings, issues);
     const mappingHead = element("div", undefined, "panel-head");
-    mappingHead.append(title, button("Daralt", () => setTool("none")));
+    mappingHead.append(title, button("Kapat", () => setTool("none")));
     panel.id = "sepet-mapping-panel";
-    panel.append(element("p", "SEPETKIT / ÖZEL TASLAK", "summary"), mappingHead, element("p", "Eşlemeler sadece bu pencerede görünür. Yayın için kontrol panelindeki açık onay gerekir.", "small"), status, message, body, controls, element("p", "Eşlemeler tam sayfa yoluna bağlıdır; sorgu ve hash ayrılmaz. iframe, gölge DOM ve iç içe etkileşimli hedefler desteklenmez.", "small"));
+    const technical = element("details");
+    technical.append(element("summary", "Teknik bilgiler"), element("p", "Eşlemeler tam sayfa yoluna bağlıdır; sorgu ve hash ayrılmaz. iframe, gölge DOM ve iç içe etkileşimli hedefler desteklenmez. Ürünleri kontrol panelinden yönetin.", "small"));
+    panel.append(mappingHead, message, body, status, controls, technical);
     const dock = element("div", undefined, "dock"); dock.setAttribute("aria-label", "Mağaza düzenleme araçları");
-    const mappingTool = button("Butonları eşle", () => setTool(activeTool === "mapping" ? "none" : "mapping"));
+    const mappingTool = button("Buton eşle", () => setTool(activeTool === "mapping" ? "none" : "mapping"));
     mappingTool.setAttribute("aria-controls", panel.id);
     const separator = element("span", undefined, "dock-separator"); separator.setAttribute("role", "separator"); separator.setAttribute("aria-orientation", "vertical");
     dock.append(mappingTool, separator, save);
@@ -646,6 +705,7 @@
       panel.hidden = tool !== "mapping";
       mappingTool.setAttribute("aria-expanded", String(tool === "mapping"));
       mappingTool.setAttribute("aria-pressed", String(tool === "mapping"));
+      if (tool === "mapping" && !catalogLoaded && !searching) void searchProducts(false).catch(showError);
       if (restoreFocus) {
         if (tool === "none") mappingTool.focus();
         else panel.querySelector("button,input,select")?.focus();
@@ -663,6 +723,7 @@
     function showError(error) {
       if (disposed) return;
       message.textContent = errorMessages[error.code] || error.message;
+      if (cancelPick) pickerMessage.textContent = message.textContent;
       renderState();
     }
     function renderState() {
@@ -672,6 +733,7 @@
       body.disabled = publishing || reading || location.pathname !== editorPath;
       searchButton.disabled = searching;
       moreProducts.disabled = searching;
+      continuePick.disabled = searching || !selectedProductId;
       save.disabled = mutationBusy() || conflict;
       save.hidden = !dirty;
       separator.hidden = !dirty;
@@ -680,28 +742,76 @@
       reload.hidden = !conflict;
       reload.disabled = mutationBusy();
     }
+    const bindingHealth = new Map();
+    function refreshHealth() {
+      const targets = bindingTargets(working);
+      const count = targets.filter(entry => entry.issue && !entry.away).length;
+      mappingsSummary.textContent = `Mevcut eşlemeler · ${working.bindings.length}${count ? ` · ${count} uyarı` : ""}`;
+      for (const entry of targets) {
+        const label = bindingHealth.get(entry.binding.id);
+        if (!label) continue;
+        label.textContent = entry.issue || "";
+        label.hidden = !entry.issue;
+        label.className = entry.away ? "small" : "error small";
+      }
+    }
     function preview() {
       draftDispose?.();
-      draftDispose = mountDocument(working, data.cartAppearance.appearance, "", () => !disposed && !cancelPick && authorized(), (items) => { issues.textContent = items.length ? "Hedef uyarıları: " + items.join(" · ") : ""; }, 2147483646, undefined, (_cart, cartHost) => {
-        cartHost.style.setProperty("--sepet-editor-dock-offset", "88px");
-      });
+      draftDispose = mountDocument(working, data.cartAppearance.appearance, "", () => !disposed && !cancelPick && authorized(), (items) => {
+        issues.textContent = items.length ? `${items.length} hedef uyarısı var. Ayrıntılar mevcut eşlemelerde.` : "";
+        refreshHealth();
+      }, 2147483646);
     }
     function renderLists() {
-      const pickerProducts = new Map([...working.products, ...catalogItems].map(product => [product.id, product]));
-      const previous = selectedProduct.value;
-      selectedProduct.replaceChildren();
-      for (const product of pickerProducts.values()) {
-        const option = element("option", product.name); option.value = product.id; selectedProduct.append(option);
+      const query = catalogQuery.toLocaleLowerCase("tr-TR");
+      const pickerProducts = new Map([...working.products.filter(product => product.name.toLocaleLowerCase("tr-TR").includes(query)), ...catalogItems].map(product => [product.id, product]));
+      const money = new Intl.NumberFormat("tr-TR", { style: "currency", currency: working.currency });
+      if (!pickerProducts.has(selectedProductId)) selectedProductId = null;
+      productStep.hidden = !!completed;
+      successStep.hidden = !completed;
+      if (completed) {
+        successTitle.textContent = `${completed.name} eşlendi`;
+        successText.textContent = completed.kind === "cart" ? "Bu sayfadaki mevcut buton sepeti açacak." : "Bu sayfadaki mevcut buton ürünü sepete ekleyecek.";
       }
-      if (pickerProducts.has(previous)) selectedProduct.value = previous;
+      productChoices.replaceChildren(element("legend", "Eşlenecek ürün"));
+      if (searching) productChoices.append(element("p", "Ürünler yükleniyor…", "small"));
+      else if (!pickerProducts.size) productChoices.append(element("p", catalogLoaded ? "Ürün bulunamadı. Aramayı değiştirin. Ürünlerinizi kontrol panelinden yönetin." : "Ürünler panel açıldığında yüklenir.", "small"));
+      else for (const product of pickerProducts.values()) {
+        const row = element("label", undefined, "product-row");
+        const radio = element("input");
+        radio.type = "radio"; radio.name = "sepet-product"; radio.value = product.id; radio.checked = product.id === selectedProductId;
+        radio.addEventListener("change", () => { selectedProductId = product.id; renderState(); });
+        row.append(radio, element("span", product.name, "product-name"), element("span", money.format(product.priceMinor / 100), "product-price"));
+        productChoices.append(row);
+      }
+      const resolved = bindingTargets(working);
+      const issueCount = resolved.filter(entry => entry.issue && !entry.away).length;
+      mappingsSummary.textContent = `Mevcut eşlemeler · ${working.bindings.length}${issueCount ? ` · ${issueCount} uyarı` : ""}`;
       bindings.replaceChildren();
+      bindingHealth.clear();
       for (const binding of working.bindings) {
         const target = binding.target;
         const product = binding.kind === "existing" ? working.products.find((item) => item.id === binding.productId) : null;
         const row = element("div", undefined, "entry");
-        row.append(element("strong", binding.kind === "cart" ? "Sepeti aç" : product.name), element("p", `Mevcut buton/link · ${target.pathname} · ${target.selector}`, "small"), button("Başka buton seç", () => pick(binding.kind, binding)), button("Eşlemeyi kaldır", () => change(() => { working.bindings = working.bindings.filter((item) => item.id !== binding.id); })));
+        const health = resolved.find(entry => entry.binding.id === binding.id);
+        const details = element("details");
+        const technicalTarget = element("details");
+        technicalTarget.append(element("summary", "Teknik hedef"), element("p", target.selector, "small"));
+        const remapButton = button("Başka buton seç", () => pick(binding.kind, binding));
+        remapButton.disabled = target.pathname !== editorPath;
+        const actions = element("div", undefined, "row");
+        actions.append(remapButton, button("Eşlemeyi kaldır", () => change(() => { working.bindings = working.bindings.filter((item) => item.id !== binding.id); completed = null; })));
+        details.append(element("summary", "Düzenle"), technicalTarget, actions);
+        row.append(element("strong", binding.kind === "cart" ? "Sepeti aç" : product.name), element("p", `Mevcut buton veya link · ${target.pathname}`, "small"));
+        const healthLabel = element("p", health?.issue || "", health?.away ? "small" : "error small");
+        healthLabel.hidden = !health?.issue;
+        bindingHealth.set(binding.id, healthLabel);
+        row.append(healthLabel);
+        if (target.pathname !== editorPath) row.append(element("p", "Başka buton seçmek için bu sayfada düzenleyiciyi açın.", "small"));
+        row.append(details);
         bindings.append(row);
       }
+      renderState();
     }
     function change(action) {
       if (disposed || publishing || reading || !authorized()) return;
@@ -717,32 +827,47 @@
       if (searching || disposed || !authorized()) return;
       searching = true;
       const generation = ++searchGeneration;
+      const query = more ? catalogQuery : searchInput.value.trim();
       renderState();
+      renderLists();
       try {
-        const page = await request("products", { q: searchInput.value.trim(), limit: 50, ...(more && nextCursor ? { cursor: nextCursor } : {}) });
+        const page = await request("products", { q: query, limit: 50, ...(more && nextCursor ? { cursor: nextCursor } : {}) });
         if (disposed || generation !== searchGeneration) return;
         if (page.siteRevision !== saved.siteRevision) throw new Error("Site adresi değişti.");
         if (page.revision !== saved.revision) { conflict = true; throw new Error("Ürün kataloğu değişti. Sunucu taslağını yeniden yükleyin."); }
         catalogItems = page.items;
+        catalogQuery = query;
+        catalogLoaded = true;
         nextCursor = page.nextCursor;
         moreProducts.hidden = !nextCursor;
         renderLists();
-      } finally { searching = false; renderState(); }
+      } finally { searching = false; renderLists(); renderState(); }
     }
     function pick(kind, remap = null) {
       if (publishing || reading || !authorized() || location.pathname !== editorPath || (remap && remap.target.pathname !== editorPath)) return;
       cancelPick?.();
-      const productId = kind === "existing" ? (remap ? remap.productId : selectedProduct.value) : null;
+      const productId = kind === "existing" ? (remap ? remap.productId : selectedProductId) : null;
       const product = kind === "existing" ? [...working.products, ...catalogItems].find(item => item.id === productId) : null;
       if (kind === "existing" && !product) { showError(new Error("Kontrol panelinde ürün oluşturun, sonra burada arayıp seçin.")); return; }
+      const origin = root.activeElement;
+      pickerMessage.textContent = "";
+      message.textContent = "";
       const abort = new AbortController();
       let candidate = document.activeElement;
       const highlight = element("div");
       owned.add(highlight);
       highlight.style.cssText = "position:fixed;pointer-events:none;border:3px solid #0485f7;border-radius:12px;background:#0485f71f;z-index:2147483645";
       document.body.append(highlight);
+      function placeHighlight(node) {
+        highlight.hidden = !eligible(node);
+        if (highlight.hidden) return;
+        const rect = node.getBoundingClientRect();
+        highlight.style.left = rect.left + "px"; highlight.style.top = rect.top + "px"; highlight.style.width = rect.width + "px"; highlight.style.height = rect.height + "px";
+      }
+      placeHighlight(candidate);
       function cleanup() {
         abort.abort(); highlight.remove(); focused.hidden = true; pickCancel.hidden = true; pickStatus.hidden = true; pickerToolbar.hidden = true; panel.hidden = activeTool !== "mapping"; cancelPick = null;
+        if (!disposed && origin?.isConnected && !origin.disabled) origin.focus();
       }
       cancelPick = cleanup;
       pickStatus.hidden = false;
@@ -750,7 +875,7 @@
       pickCancel.hidden = false;
       panel.hidden = true;
       pickerToolbar.hidden = false;
-      pickStatus.textContent = "Sayfadaki hedefe tıklayın veya Tab ile odaklanıp Enter / Odaktaki öğeyi seç kullanın. Escape iptal eder.";
+      pickStatus.textContent = kind === "cart" ? "Sepeti açacak mevcut butona tıklayın. Tab ve Enter ile de seçebilirsiniz." : `${product.name} için mevcut butona tıklayın. Tab ve Enter ile de seçebilirsiniz.`;
       function choose(node) {
         if (!authorized() || publishing || reading || location.pathname !== editorPath) { cleanup(); return; }
         try {
@@ -764,7 +889,9 @@
           const issue = bindingTargets(next).find((item) => item.binding.id === binding.id)?.issue;
           if (issue) throw new Error(issue);
           cleanup();
+          completed = { kind, name: kind === "cart" ? "Sepet butonu" : product.name };
           change(() => { working = next; });
+          successTitle.focus();
           if (selection.structural) message.textContent = "Yapısal seçici kullanıldı. Sayfanın DOM yapısı değişirse eşleme çalışmayabilir; benzersiz id tercih edin.";
         } catch (error) { showError(error); }
       }
@@ -773,11 +900,13 @@
         const raw = event.composedPath()[0];
         if (!(raw instanceof HTMLElement) || isOwned(event.target) || raw.getRootNode() !== document) return;
         const node = raw.closest("button,a[href],input[type=button],input[type=submit]");
-        if (!eligible(node)) return;
-        const rect = node.getBoundingClientRect();
-        highlight.style.left = rect.left + "px"; highlight.style.top = rect.top + "px"; highlight.style.width = rect.width + "px"; highlight.style.height = rect.height + "px";
+        placeHighlight(node);
       }, { capture: true, signal: abort.signal });
-      document.addEventListener("focusin", (event) => { if (!isOwned(event.target)) candidate = event.composedPath()[0]; }, { capture: true, signal: abort.signal });
+      document.addEventListener("focusin", (event) => {
+        if (isOwned(event.target)) return;
+        candidate = event.composedPath()[0];
+        placeHighlight(candidate);
+      }, { capture: true, signal: abort.signal });
       document.addEventListener("click", (event) => {
         if (isOwned(event.target)) return;
         event.preventDefault(); event.stopImmediatePropagation();
@@ -852,7 +981,8 @@
         const current = await readCurrent();
         if (disposed) return;
         data.cartAppearance = current.cartAppearance;
-        saved = clone(current.draft); working = clone(saved.document); conflict = false; catalogItems = []; nextCursor = null; message.textContent = "Sunucu taslağı yüklendi."; renderLists(); preview();
+        saved = clone(current.draft); working = clone(saved.document); conflict = false; catalogItems = []; catalogQuery = ""; searchInput.value = ""; nextCursor = null; catalogLoaded = false; selectedProductId = null; completed = null; moreProducts.hidden = true; message.textContent = "Sunucu taslağı yüklendi."; renderLists(); preview();
+        if (activeTool === "mapping") void searchProducts(false).catch(showError);
       } finally { reading = false; renderState(); }
     }
     panel.hidden = true;
