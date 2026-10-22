@@ -202,8 +202,6 @@
   & .merchant-workspace [id] { scroll-margin-top: 96px; }
   & .merchant-workspace { width: 100%; min-width: 0; padding: 36px 48px 64px; }
   & .merchant-workspace { view-transition-name: dashboard-page; }
-  & .merchant-workspace .ui-loading { min-height: 300px; align-content: start; gap: 20px; }
-  & .merchant-workspace .ui-loading > :nth-child(2) { height: 260px; border-radius: 18px; background: repeating-linear-gradient(to bottom, var(--dashboard-muted-surface) 0 46px, transparent 46px 58px); }
   & .dashboard-page > :is(.ui-table-wrap, .dashboard-payment-summary, .dashboard-section, .overview-metrics, .overview-chart-grid, .overview-bottom-grid) { animation: dashboard-content-reveal 360ms cubic-bezier(.22, 1, .36, 1) both; }
   & .dashboard-page > .overview-chart-grid { animation-delay: 35ms; }
   & .dashboard-page > .overview-bottom-grid { animation-delay: 70ms; }
@@ -317,6 +315,8 @@
   & .merchant-store-popover[data-exiting="true"] { animation: store-menu-exit 130ms var(--dashboard-ease) both; pointer-events: none; }
   & .merchant-store-popover .dropdown__menu { position: relative; z-index: 1; padding: 0; outline: none; }
   & .merchant-store-popover .menu-item { position: relative; min-height: 44px; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 14px; background: transparent; font-size: 14px; }
+  & .merchant-store-popover .menu-item:not([aria-disabled="true"], [data-disabled="true"]) { cursor: pointer; }
+  & .merchant-store-popover .menu-item:is([aria-disabled="true"], [data-disabled="true"]) { cursor: not-allowed; }
   & .merchant-store-popover .menu-item:is(:hover, [data-hovered="true"], [data-focused="true"]) { background: transparent; }
   & .merchant-store-popover .menu-item { outline: none; }
   & .merchant-store-popover .menu-item[data-focus-visible="true"] { outline: 2px solid var(--dashboard-fg); outline-offset: -2px; }

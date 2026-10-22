@@ -38,16 +38,7 @@
 .activities-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-top: 20px; }
 .activities-pagination > p { margin: 0; color: var(--dashboard-secondary); font-size: 12px; line-height: 1.6; }
 .activities-pagination > div { display: flex; flex-wrap: wrap; gap: 8px; }
-.activities-loading { display: grid; gap: 24px; padding: 28px 24px; }
-.activities-loading-date { width: min(200px, 70%); height: 16px; border-radius: 6px; background: var(--dashboard-muted-surface); }
-.activities-loading-row { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 16px; }
-.activities-loading-row > span { width: 44px; height: 44px; border-radius: 15px; background: var(--dashboard-muted-surface); }
-.activities-loading-row > div { display: grid; gap: 16px; padding: 18px; border: 1px solid var(--dashboard-border-subtle); border-radius: 18px; }
-.activities-loading-row > div > span { width: min(280px, 80%); height: 14px; border-radius: 5px; background: var(--dashboard-muted-surface); }
-.activities-loading-row > div > span + span { width: min(180px, 60%); height: 12px; }
-.activities-loading [aria-hidden="true"] { animation: activities-pulse 1.6s ease-in-out infinite alternate; }
 .activities-refreshing { animation: activities-spin 1s linear infinite; }
-@keyframes activities-pulse { to { opacity: .45; } }
 @keyframes activities-spin { to { transform: rotate(360deg); } }
 @media (max-width: 640px) {
   .activities-intro { gap: 16px; }
@@ -65,9 +56,6 @@
   .activities-event { padding: 12px; border-radius: 14px; }
   .activities-event-heading { flex-wrap: wrap; gap: 4px 12px; }
   .activities-event-meta { gap: 6px 10px; }
-  .activities-loading { padding: 24px 16px; }
-  .activities-loading-row { grid-template-columns: 32px minmax(0, 1fr); gap: 10px; }
-  .activities-loading-row > span { width: 32px; height: 32px; border-radius: 11px; }
   .activities-pagination { flex-direction: column; align-items: stretch; }
   .activities-pagination > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -79,5 +67,5 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .activities-filters > button { transition: none; }
-  .activities-loading [aria-hidden="true"], .activities-refreshing { animation: none; }
+  .activities-refreshing { animation: none; }
 }

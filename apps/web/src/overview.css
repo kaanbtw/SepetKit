@@ -88,11 +88,7 @@
   & .overview-catalog dt { color: var(--dashboard-muted); font-size: 10px; line-height: 1.7; }
   & .overview-catalog dd { margin: 6px 0 0; color: var(--dashboard-fg); font-size: 17px; font-weight: 500; font-variant-numeric: tabular-nums; }
   & .overview-chart-error { display: grid; align-content: center; justify-items: start; gap: 16px; min-height: 300px; }
-  & .overview-skeleton { display: grid; gap: 24px; }
-  & .overview-skeleton-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
-  & .overview-skeleton-metrics > span { display: block; height: 120px; border-radius: 16px; background: var(--dashboard-muted-surface); }
-  & .overview-skeleton-chart { height: 370px; border-radius: 22px; background: var(--dashboard-muted-surface); }
-  & .overview-number-skeleton { display: block; width: 144px; height: 36px; border-radius: 8px; background: var(--dashboard-muted-surface); }
+  & .overview-number-loading { display: flex; align-items: center; min-height: 36px; color: var(--dashboard-secondary); font-size: 13px; }
 }
 
 :root[data-theme="light"] .dashboard-overview {
@@ -148,7 +144,6 @@
     & .overview-orders-table tbody th { max-width: 110px; }
     & .overview-orders-table { font-size: 11px; }
     & .overview-order-status { padding: 3px 5px; font-size: 9px; }
-    & .overview-skeleton-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
 }
 

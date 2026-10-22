@@ -14,6 +14,9 @@ const requiredFiles = [
   "fonts/inter-latin-400-normal.woff2", "fonts/inter-latin-500-normal.woff2",
   "fonts/inter-latin-ext-400-normal.woff2", "fonts/inter-latin-ext-500-normal.woff2",
   "fonts/LICENSE", "fonts/GEIST-OFL.txt",
+  "demo-store/styles.css", "demo-store/images/living-room.jpg",
+  "demo-store/images/chair.jpg", "demo-store/images/lamp.jpg",
+  "demo-store/images/ceramics.jpg", "demo-store/images/cup.jpg",
 ];
 const names = new Set<string>();
 const files = new Map<string, string>();

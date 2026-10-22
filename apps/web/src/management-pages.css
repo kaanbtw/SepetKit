@@ -4,6 +4,8 @@
 .dashboard-settings-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 24px; }
 .dashboard-settings-group > p { max-width: 65ch; color: var(--dashboard-secondary); font-size: 13px; line-height: 1.7; margin: 0 0 20px; }
 .dashboard-settings-fields [data-slot="field"] p { color: var(--dashboard-secondary); font-size: 12px; line-height: 1.6; }
+.dashboard-time-zone-field { min-width: 0; }
+.dashboard-time-zone-field > p { margin: 8px 0 0; color: var(--dashboard-secondary); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .dashboard-settings-save { display: grid; justify-items: start; gap: 16px; }
 .dashboard-install-page { width: 100%; max-width: none; min-width: 0; }
 .dashboard-install-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 20px; align-items: stretch; }

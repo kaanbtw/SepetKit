@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { EMBED_SCRIPT_VERSION, type MerchantResponse, type MerchantView, type OnboardingFinishResponse, type PreviewResponse } from "@sepetkit/contracts/merchant";
 import { Button } from "./components/ui/button";
@@ -14,9 +14,21 @@ import "./management-pages.css";
 
 const policyFields = [{ key: "privacyUrl", label: "Gizlilik politikası" }, { key: "termsUrl", label: "Satış / kullanım koşulları" }, { key: "refundPolicyUrl", label: "İptal ve iade koşulları" }] as const;
 
+function timeZoneLabel(zone: string): string {
+  if (zone === DEFAULT_TIME_ZONE) return "İstanbul · Türkiye saati";
+  if (zone === "UTC") return "UTC · Evrensel saat";
+  return zone.split("/").reverse().join(" · ").replaceAll("_", " ");
+}
+
+const availableTimeZones = [DEFAULT_TIME_ZONE, "UTC", ...Intl.supportedValuesOf("timeZone").filter(zone => zone !== DEFAULT_TIME_ZONE)]
+  .map(id => ({ id, label: timeZoneLabel(id) }));
+
 export function MerchantSettings({ merchant, onSaved, disabled = false, onPendingChange, onboarding = false }: { merchant: MerchantView | null; onSaved: (data: MerchantResponse) => void; disabled?: boolean; onPendingChange: (pending: boolean) => void; onboarding?: boolean }) {
   const [name, setName] = useState(merchant?.name ?? ''); const [website, setWebsite] = useState(merchant?.websiteUrl ?? ''); const [currency, setCurrency] = useState(merchant?.currency ?? 'TRY'); const [pending, setPending] = useState(false); const [error, setError] = useState('');
   const [timeZone, setTimeZone] = useState(merchant?.timeZone ?? DEFAULT_TIME_ZONE);
+  const timeZoneOptions = useMemo(() => availableTimeZones.some(option => option.id === timeZone)
+    ? availableTimeZones
+    : [...availableTimeZones, { id: timeZone, label: timeZoneLabel(timeZone) }], [timeZone]);
   const [policies, setPolicies] = useState({ privacyUrl: merchant?.privacyUrl ?? "", termsUrl: merchant?.termsUrl ?? "", refundPolicyUrl: merchant?.refundPolicyUrl ?? "" });
   const [confirmOrigin, setConfirmOrigin] = useState(false);
   const busy = useRef(false);
@@ -48,7 +60,7 @@ export function MerchantSettings({ merchant, onSaved, disabled = false, onPendin
         <legend><HugeiconsIcon icon={Settings01Icon} size={20} strokeWidth={1.5} aria-hidden="true" />Bölgesel ayarlar</legend>
         <div className="dashboard-settings-fields">
           <Choice label="Para birimi" value={currency} disabled={controlsDisabled} onChange={value => setCurrency(value === 'USD' ? 'USD' : value === 'EUR' ? 'EUR' : 'TRY')} options={[{ id: 'TRY', label: 'Türk lirası · TRY' }, { id: 'USD', label: 'ABD doları · USD' }, { id: 'EUR', label: 'Euro · EUR' }]} />
-          {!onboarding && <Field><FieldLabel htmlFor="merchant-time-zone">Saat dilimi (IANA)</FieldLabel><Input id="merchant-time-zone" required maxLength={80} placeholder={DEFAULT_TIME_ZONE} value={timeZone} disabled={controlsDisabled} onChange={event => setTimeZone(event.target.value)} /><p>Sipariş tarihleri ve gün filtreleri bu saat dilimini kullanır; kayıtlar UTC olarak saklanır.</p></Field>}
+          {!onboarding && <div className="dashboard-time-zone-field"><Choice id="merchant-time-zone" label="Mağazanın saat dilimi" value={timeZone} disabled={controlsDisabled} onChange={setTimeZone} options={timeZoneOptions} /><p>Sipariş saatleri, tarih filtreleri ve günlük satışlar bu saate göre gösterilir.</p></div>}
         </div>
       </fieldset>
       {!onboarding && <fieldset className="dashboard-settings-group">

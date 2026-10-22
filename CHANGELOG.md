@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Replace generic page skeletons and overview/activity placeholder blocks with a compact, content-local loading indicator. Keep dashboard navigation and headings visible, suppress brief loader flashes without delaying ready content, and respect reduced motion. Use the login background while its module loads, then reveal the real form with a short fade; preserve editable email entry and session-gated submission.
+- Move the login demo action directly below “Devam Et” as a full-width secondary button with matching height and no explanatory notice. Remove the detached demo card and obsolete layout modifier; preserve the demo OTP flow and busy guards.
+- Replace the store settings' technical IANA time-zone text input with validated city-based choices, including “İstanbul · Türkiye saati”. Explain its effect on order times, date filters and daily sales with compact, muted, wrapping helper text; omit the Turkey-specific instruction and retain existing saved zones and UTC storage.
+- Use a pointer cursor for enabled store-switcher menu items, including “Yeni mağaza”; retain the blocked cursor for disabled items.
+- Serve the Sade storefront snapshot's original stylesheet and five images from bundled same-origin assets instead of depending on the external demo Worker. Preserve the layout and existing product buttons, include the assets in local and hosted builds, and verify rendering with a cold cache and external services blocked.
 - Make payments unavailable across settings, onboarding, landing, cart and checkout without demo/portfolio messaging. Block real, test and simulated initiation, retries and credential changes at runtime with `503 payments_unavailable`; preserve integration/provider code, signed callbacks and historical order access. Keep catalog publication and editable persistent carts independent of payment setup.
 - Remove the trailing bracket from the sidebar collapse/expand tooltip labels without changing toggle behavior.
 - Slightly soften the store-switcher trigger corners from 14px to 18px without changing its dimensions, dropdown or interaction.

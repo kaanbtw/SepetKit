@@ -307,7 +307,7 @@ code, kbd { border-radius: var(--radius-badge); }
 .merchant-stepper > .merchant-navigation { justify-content: flex-end; gap: 12px; margin-top: 24px; padding: 0 8px; border: 0; border-radius: 0; background: transparent; }
 
 .auth-shell { width: 100%; display: flex; flex-direction: column; }
-.auth-layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; flex: 1; min-height: 100dvh; overflow: clip; }
+.auth-layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; flex: 1; min-height: 100dvh; overflow: clip; animation: auth-reveal .18s ease-out; }
 .auth-intro, .auth-card { padding: clamp(32px, 6vh, 64px) max(32px, calc((100vw - 960px) / 4)); }
 .auth-intro { position: relative; isolation: isolate; min-width: 0; align-self: stretch; display: flex; flex-direction: column; align-items: flex-start; gap: 64px; padding-inline: 24px; }
 .auth-intro > .merchant-brand { position: relative; top: calc(24px - clamp(32px, 6vh, 64px)); }
@@ -327,11 +327,9 @@ code, kbd { border-radius: var(--radius-badge); }
 .auth-card .merchant-form { margin-top: 24px; }
 .auth-card .merchant-actions > [data-variant="default"] { flex: 1; }
 .auth-card a:not(.merchant-button) { text-underline-offset: 4px; }
-.auth-demo-card { position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); z-index: 10; display: grid; gap: 6px; width: 264px; max-width: calc(100vw - 32px); padding: 14px; border: 1px solid var(--merchant-line); border-radius: var(--radius-surface); corner-shape: squircle; background: var(--merchant-surface); color: var(--merchant-text); box-shadow: var(--merchant-shadow); font-size: 12px; line-height: 1.5; }
-.auth-demo-label { color: var(--merchant-muted); font-size: 11px; }
-.auth-demo-email { min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
-.auth-demo-card p { margin: 0; color: var(--merchant-muted); }
-.auth-demo-card .auth-demo-button { width: 100%; margin-top: 4px; font-size: 13px; }
+.auth-demo-inline { display: grid; justify-items: center; gap: 4px; padding-top: 4px; text-align: center; }
+.auth-demo-inline .auth-demo-button { width: 100%; min-height: 48px; padding-inline: 16px; font-size: 14px; }
+.auth-demo-inline p { margin: 0; color: var(--merchant-muted); font-size: 12px; line-height: 1.5; }
 .auth-demo-status:empty { display: none; }
 .auth-code-step { width: 100%; max-width: 400px; margin-inline: auto; text-align: center; }
 .auth-code-emblem { display: grid; place-items: center; width: 80px; height: 80px; margin: 0 auto 24px; border: 1px solid var(--merchant-line); border-radius: 26px; background: var(--merchant-surface); color: var(--merchant-ink); }
@@ -348,13 +346,11 @@ code, kbd { border-radius: var(--radius-badge); }
 .auth-code-actions .auth-code-action { width: 100%; min-width: 0; min-height: 44px; padding: 12px 14px; border-radius: var(--radius-control); font-size: 12px; line-height: 20px; white-space: normal; text-align: center; color: var(--merchant-muted); }
 @media (prefers-reduced-motion: reduce) { .auth-otp [data-slot="input-otp-caret"] { animation: none; } }
 
-@media (max-width: 840px), (max-height: 850px) {
-  .auth-demo-card { position: static; width: 100%; max-width: 320px; margin: 24px 0 0 auto; }
-}
 .session-state { min-height: 100dvh; width: 100%; max-width: 1200px; margin: 0 auto; padding: clamp(32px, 7vw, 96px) clamp(16px, 4vw, 56px); display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 20px; color: var(--merchant-muted); }
 .session-state > * { max-width: 100%; }
 
 @keyframes surface-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes auth-reveal { from { opacity: 0; } to { opacity: 1; } }
 
 @media (max-width: 840px) {
   .merchant-content { padding: 16px; }
@@ -362,7 +358,7 @@ code, kbd { border-radius: var(--radius-badge); }
   .auth-intro { min-height: 420px; padding: 32px 24px; gap: 28px; }
   .auth-intro > .merchant-brand { left: -8px; top: -12px; }
   .auth-pattern { right: 0; }
-  .auth-card, .auth-shell-demo .auth-card { padding: 8px 24px 40px; }
+  .auth-card { padding: 8px 24px 40px; }
 }
 
 @media (max-width: 640px) {
@@ -381,7 +377,7 @@ code, kbd { border-radius: var(--radius-badge); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .merchant-panel, .auth-card { animation: none; }
+  .merchant-panel, .auth-card, .auth-layout { animation: none; }
   [data-slot="button"], [data-slot="input"], [data-slot="native-select"], [data-slot="tabs-trigger"], [data-slot="badge"] { transition: none; }
   .merchant-stepper-nav::after, .merchant-step-indicator { transition: none; }
   .merchant-step-content[data-state] { animation: none; }
@@ -413,7 +409,11 @@ code, kbd { border-radius: var(--radius-badge); }
 .merchant-shell [data-slot="button"], .checkout-shell [data-slot="button"] { min-height:44px; white-space:normal; overflow-wrap:anywhere; }
 .merchant-shell [data-slot="input"], .checkout-shell [data-slot="input"], .checkout-shell textarea { min-height:44px; }
 .merchant-shell .merchant-form, .checkout-shell .merchant-form { display:grid; gap:20px; max-width:640px; }
-.ui-loading { display:grid; gap:18px; width:100%; margin-block:20px; }
+.ui-loading { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 96px; margin-block: 20px; color: var(--merchant-muted); font-size: 13px; animation: loading-appear .16s ease-out .12s both; }
+.ui-loading-indicator { width: 16px; height: 16px; flex-shrink: 0; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; corner-shape: round; animation: loading-spin .8s linear infinite; }
+@keyframes loading-appear { from { opacity: 0; } to { opacity: 1; } }
+@keyframes loading-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ui-loading, .ui-loading-indicator { animation: none; } }
 .checkout-shell { min-height:100dvh; padding:clamp(16px,4vw,48px); display:flex; justify-content:center; background:var(--merchant-bg); color:var(--merchant-text); }
 .checkout-card { width:100%; max-width:780px; align-self:start; }
 .checkout-card h1 { margin-block:24px 12px; font-size:28px; font-weight:500; }

@@ -10,7 +10,7 @@ import { Button } from "./components/ui/button";
 import { DonutChart } from "./components/arc/donut-chart/donut-chart";
 import { LineChart } from "./components/arc/line-chart/line-chart";
 import { money } from "./ui/application";
-import { ErrorNotice } from "./ui/loading";
+import { ErrorNotice, Loading } from "./ui/loading";
 import { storePath } from "./ui/remote";
 import { useCommerceResource } from "./commerce-resource";
 import { parseOverviewResponse, parseSalesOverviewResponse } from "./commerce-response";
@@ -26,13 +26,6 @@ const compact = new Intl.NumberFormat("tr-TR", { notation: "compact", maximumFra
 const liveSalesSeries = [{ key: "revenue", label: "Gerçek ödeme geliri", color: "var(--overview-positive)", area: true }];
 const demoSalesSeries = [{ key: "revenue", label: "Ödeme geliri", color: "var(--overview-positive)", area: true }];
 
-function OverviewSkeleton() {
-  return <div className="overview-skeleton" role="status" aria-label="Mağaza özeti yükleniyor">
-    <span className="sr-only">Mağaza özeti yükleniyor.</span>
-    <div className="overview-skeleton-metrics" aria-hidden="true">{[0, 1, 2, 3].map(item => <span key={item} />)}</div>
-    <div className="overview-skeleton-chart" aria-hidden="true" />
-  </div>;
-}
 
 function SalesChart({ state, currency, onRetry }: { state: Remote<SalesOverviewResponse>; currency: CommerceCurrency; onRetry: () => void }) {
   const [range, setRange] = useState<7 | 30>(30);
@@ -74,7 +67,7 @@ function SalesChart({ state, currency, onRetry }: { state: Remote<SalesOverviewR
     </header>
     {state.kind === "error" ? <div className="overview-chart-error"><ErrorNotice message={state.message} /><Button variant="outline" onClick={onRetry}>Grafiği yeniden yükle</Button></div> : <>
       <div className="overview-sales-reading">
-        <div>{state.kind === "loading" ? <span className="overview-number-skeleton" aria-label="Gelir yükleniyor" /> : <strong>{money(total, currentCurrency)}</strong>}<span>Son {range} günün geliri</span></div>
+        <div>{state.kind === "loading" ? <span className="overview-number-loading" role="status">Yükleniyor…</span> : <strong>{money(total, currentCurrency)}</strong>}<span>Son {range} günün geliri</span></div>
         {currencies.length > 1 && <label className="overview-currency">Para birimi<select value={currentCurrency} onChange={event => { const next = currencies.find(item => item === event.target.value); if (next) setSelectedCurrency(next); }}>{currencies.map(item => <option key={item} value={item}>{item}</option>)}</select></label>}
       </div>
       <LineChart data={state.kind === "loading" || !hasSales ? [] : points} series={liveOnly ? liveSalesSeries : demoSalesSeries} label={`${currentCurrency} günlük ${liveOnly ? "gerçek ödeme" : "ödeme"} geliri`} categoryLabel="Tarih" height={224} loading={state.kind === "loading"} emptyLabel="" formatValue={value => money(Math.round(value * 100), currentCurrency)} formatTick={value => compact.format(value)} />
@@ -105,7 +98,7 @@ export function Overview({ merchant, revision, onNavigate, onOpenOrders }: { mer
   };
   return <section className="merchant-panel dashboard-page dashboard-overview">
     <div className="overview-intro"><p>Ödemeler şu anda kullanım dışı. Ürünlerinizi ve geçmiş siparişlerinizi burada inceleyebilirsiniz.</p><Button variant="secondary" onClick={refresh} disabled={refreshing} aria-busy={refreshing} aria-label="Genel bakış bilgilerini yenile"><HugeiconsIcon icon={RefreshIcon} size={16} className={refreshing ? "animate-spin motion-reduce:animate-none" : undefined} aria-hidden="true" />{refreshing ? "Yükleniyor…" : "Yenile"}</Button></div>
-    {state.kind === "loading" ? <OverviewSkeleton /> : state.kind === "error" ? <div className="overview-card"><ErrorNotice message={state.message} /><Button variant="outline" onClick={refresh}>Yeniden dene</Button></div> : <>
+    {state.kind === "loading" ? <Loading /> : state.kind === "error" ? <div className="overview-card"><ErrorNotice message={state.message} /><Button variant="outline" onClick={refresh}>Yeniden dene</Button></div> : <>
       <div className="overview-metrics-heading"><span>Geçmiş sipariş özeti</span><span>Tüm zamanlar</span></div>
       <dl className="overview-metrics">
         <div><dt><HugeiconsIcon icon={CreditCardIcon} size={17} aria-hidden="true" />{state.data.demoMode ? "Toplam gelir" : "Toplam canlı gelir"}</dt><dd><button type="button" className="overview-metric-link" aria-label={state.data.demoMode ? "Gelirle ilgili ödenmiş siparişleri gör" : "Canlı gelirle ilgili ödenmiş siparişleri gör"} onClick={() => onOpenOrders("paid")}>{state.data.revenue.length === 0 ? money(0, merchant.currency) : state.data.revenue.map(item => <span key={item.currency}>{money(item.amountMinor, item.currency)}</span>)}</button></dd><p>{state.data.demoMode ? "Doğrulanmış ödemeler" : "Test ödemeleri hariç"}</p></div>

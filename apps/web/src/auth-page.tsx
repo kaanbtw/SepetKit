@@ -11,10 +11,10 @@ import brandLogo from "./assets/brand-logo.webp";
 const PatternWaves = lazy(() => import("./components/PatternWaves/PatternWaves"));
 const AuthCodeInput = lazy(() => import("./auth-code-input").then(module => ({ default: module.AuthCodeInput })));
 
-export function AuthLayout({ children, labelledBy, demoSpace = false }: PropsWithChildren<{ labelledBy?: string; demoSpace?: boolean }>) {
+export function AuthLayout({ children, labelledBy }: PropsWithChildren<{ labelledBy?: string }>) {
   const reduced = useReducedMotion();
   return (
-    <main className={demoSpace ? "auth-shell auth-shell-demo" : "auth-shell"}>
+    <main className="auth-shell">
       <div className="auth-layout">
         <aside className="auth-intro">
           <div className="auth-pattern" aria-hidden="true">
@@ -233,7 +233,7 @@ export function AuthScreen({ refreshSession, prefetchWorkspace, sessionCheck }: 
   }
 
   return (
-    <AuthLayout labelledBy="auth-title" demoSpace={runtime !== null && !challenge}>
+    <AuthLayout labelledBy="auth-title">
       <AnimatePresence mode="wait" initial={false}>
       <motion.div key={challenge ? verification.kind : "email"} className={challenge && verification.kind === "code" ? "auth-step auth-code-step" : "auth-step"}
         initial="enter" animate="visible" exit="exit"
@@ -284,6 +284,10 @@ export function AuthScreen({ refreshSession, prefetchWorkspace, sessionCheck }: 
               {busy && <HugeiconsIcon icon={Loading03Icon} data-icon="inline-start" className="animate-spin" aria-hidden="true" />}
               {busy ? <span className="sr-only">Bekleyin…</span> : challenge ? verification.kind === "name" ? "Hesabı oluştur" : "Kodu doğrula" : "Devam Et"}
             </Button>
+            {development && !challenge && <div className="auth-demo-inline">
+              <Button type="button" variant="link" className="auth-demo-button" disabled={!sessionReady || pending || remaining > 0} aria-busy={demoPhase.kind !== "idle"} onClick={startDemo}>Demoyu dene</Button>
+              <p className="auth-demo-status" role="status" aria-live="polite">{demoStatus(demoPhase)}</p>
+            </div>}
             {challenge && (verification.kind === "code" || expired) && <div className="auth-code-actions">
               <Button type="button" variant="link" disabled={!sessionReady || pending || remaining > 0} onClick={resendCode} className="auth-code-action">{remaining > 0 ? `Yeniden gönder (${remaining} sn)` : "Yeni kod gönder"}</Button>
               <Button type="button" variant="link" disabled={pending} onClick={() => { if (operation.current) return; setChallenge(null); setOtp(""); setName(""); setVerification({ kind: "code" }); setError(""); }} className="auth-code-action">E-postayı değiştir</Button>
@@ -294,13 +298,6 @@ export function AuthScreen({ refreshSession, prefetchWorkspace, sessionCheck }: 
       </motion.div>
       </motion.div>
       </AnimatePresence>
-      {development && !challenge && <aside className="auth-demo-card" aria-label="Yerel demo">
-        <span className="auth-demo-label">Yerel demo</span>
-        <span className="auth-demo-email">{development.demoEmail}</span>
-        <p>Gerçek e-posta gönderilmez, ödeme alınmaz.</p>
-        <Button type="button" variant="outline" className="auth-demo-button" disabled={!sessionReady || pending || remaining > 0} aria-busy={demoPhase.kind !== "idle"} onClick={startDemo}>Demoyu dene</Button>
-        <p className="auth-demo-status" role="status" aria-live="polite">{demoStatus(demoPhase)}</p>
-      </aside>}
     </AuthLayout>
   );
 }

@@ -5,7 +5,7 @@ import { activityCategories } from "@sepetkit/contracts/activity";
 import type { ActivityCategory, ActivityEntry, ActivityKind } from "@sepetkit/contracts/activity";
 import { formatDateTime } from "@sepetkit/contracts/date-time";
 import { Button } from "./components/ui/button";
-import { ErrorNotice } from "./ui/loading";
+import { ErrorNotice, Loading } from "./ui/loading";
 import { useCommerceResource } from "./commerce-resource";
 import { parseActivitiesResponse } from "./activities-response";
 import { activitiesPath } from "./panel-requests";
@@ -85,11 +85,7 @@ export function ActivitiesPage({ merchantId, timeZone, revision = 0 }: { merchan
       <p className="activities-timezone">En yeni önce <span aria-hidden="true">·</span> {timeZone}</p>
     </div>
     <div className="activities-feed" aria-busy={loading}>
-      {loading ? <div className="activities-loading" role="status">
-        <span className="sr-only">İşlem geçmişi yükleniyor.</span>
-        <div aria-hidden="true" className="activities-loading-date" />
-        {[0, 1, 2, 3].map(item => <div key={item} className="activities-loading-row" aria-hidden="true"><span /><div><span /><span /></div></div>)}
-      </div> : state.kind === "error" ? <div className="activities-state">
+      {loading ? <Loading /> : state.kind === "error" ? <div className="activities-state">
         <span className="activities-state-icon"><HugeiconsIcon icon={Activity01Icon} size={26} strokeWidth={1.5} aria-hidden="true" /></span>
         <h2>İşlem geçmişi yüklenemedi</h2>
         <ErrorNotice message={state.message} />
