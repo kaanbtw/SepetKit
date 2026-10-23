@@ -44,7 +44,7 @@ export function TeamPage({ merchant, disabled, onPendingChange }: { merchant: Wo
   return <section className="merchant-panel dashboard-page" aria-label="Ekip">
     <div className="merchant-section-heading"><p>Personel günlük operasyonları görüntüleyebilir, taslak ürünleri düzenleyebilir ve uygun siparişleri tamamlayabilir. Ekip, ayarlar, site düzenleyici, yayın ve ödemeler yalnızca mağaza sahibine açıktır.</p></div>
     <div className="merchant-actions"><Button disabled={blocked} onClick={() => { setError(""); setOpen(true); }}>Personel davet et</Button><Button variant="outline" disabled={blocked} onClick={() => setRevision(value => value + 1)}>Yenile</Button></div>
-    <ErrorNotice message={error} />{notice && <p role="status">{notice}</p>}
+    <ErrorNotice message={error} />{notice && <p className="team-notice" role="status">{notice}</p>}
     {state.kind === "loading" ? <Loading /> : state.kind === "error" ? <ErrorNotice message={state.message} /> : <>
       <section className="dashboard-section">
       <h2>Ekip üyeleri</h2><div className="ui-table-wrap"><table className="ui-table"><caption className="sr-only">Mağaza ekibi</caption><thead><tr><th scope="col">Ad</th><th scope="col">E-posta</th><th scope="col">Rol</th><th scope="col">Katılma</th><th scope="col">İşlem</th></tr></thead><tbody>{state.data.members.map(member => <tr key={member.userId}><th scope="row">{member.name}</th><td>{member.email}</td><td>{member.role === "owner" ? "Mağaza sahibi" : "Personel"}</td><td>{formatDateTime(member.joinedAt, merchant.timeZone)}</td><td>{member.role === "staff" && <Button variant="outline" disabled={blocked} onClick={() => setConfirm({ kind: "remove", member })}>Erişimi kaldır</Button>}</td></tr>)}</tbody></table></div>
