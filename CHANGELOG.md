@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Replace both theme logos with `güncel siyah.png` and `güncel beyaz.png`, preserving their updated mascot-to-wordmark proportions. Regenerate compact mascots and replace previous source and build artwork.
 - Replace the light-theme logo and compact mascot with `siyah logo yeni.png`, preserving the white eyes and leaving the dark-theme white artwork unchanged.
 - Update both theme logos from the replacement `siyah logo.png` and `beyaz logo.png` artwork. Regenerate compact mascots, share the hashed mascot asset on login, and delete the five obsolete public logo/mascot files.
 - Replace the old branding with the supplied glossy SepetKit mascot and wordmark across landing, login, dashboard and checkout. Use the original white artwork in dark mode and black artwork in light mode without inverting the glossy highlights; use cropped mascot assets for compact navigation and the login welcome.
