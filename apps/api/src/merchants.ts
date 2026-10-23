@@ -1,10 +1,10 @@
 import type { D1Database, D1Result } from "@cloudflare/workers-types";
 import { createAuth } from "./auth";
-import { inputJson,json,ownerGuard,sessionGuard,revision,sqlNow,type Authority,type MerchantEnv,type MerchantContext,type SessionAuthority,type OwnedMerchantQuery } from "./contracts";
+import { inputJson,json,ownerGuard,operationalGuard,sessionGuard,revision,sqlNow,type Authority,type MerchantEnv,type MerchantContext,type SessionAuthority,type MerchantSelection } from "./contracts";
 import { catalogDocument,clearDraftMappings,draftSummary,guardedBatch,handleProducts,pathname,publishCatalog } from "./catalog";
 import { appearanceSnapshot,editorColumns,handleEditorRequest,livePublication,type AppearanceRow,type LiveDocumentRow } from "./editor";
 import { isUuid,type StoreDocument } from "@sepetkit/contracts/editor-document";
-import { EMBED_SCRIPT_VERSION, type MerchantView, type MerchantsResponse, type OnboardingFinishResponse } from "@sepetkit/contracts/merchant";
+import { EMBED_SCRIPT_VERSION, type MerchantView, type WorkspaceMerchant, type MerchantsResponse, type OnboardingFinishResponse } from "@sepetkit/contracts/merchant";
 import { signToken,verifyToken } from "./token";
 import { normalizeTimeZone } from "@sepetkit/contracts/date-time";
 import { livePaymentsAllowed, PAYMENTS_ENABLED } from "./payment-policy";
@@ -34,20 +34,20 @@ function merchantView(row:MerchantRow):MerchantView {const{id,name,websiteUrl,cu
 export type WorkspaceUserRow = {
  id:string;name:string;email:string;image:string|null;emailVerified:number;onboardingCompletedAt:number|null;
 };
-export type MerchantReadResults = [D1Result<WorkspaceUserRow>,D1Result<MerchantRow>];
+export type MerchantReadResults = [D1Result<WorkspaceUserRow>,D1Result<MerchantRow & { role: "owner" | "staff" }>];
 export function merchantReadStatements(db:D1Database,auth:SessionAuthority) {
  return [
   db.prepare(`SELECT id,name,email,image,email_verified AS emailVerified,onboarding_completed_at AS onboardingCompletedAt FROM user WHERE id=? AND ${sessionGuard}`).bind(auth.userId,auth.sessionId,auth.userId),
-  db.prepare(`SELECT ${columns} FROM merchant WHERE ${ownerGuard} ORDER BY created_at,id`).bind(auth.userId,auth.sessionId)
+  db.prepare(`SELECT ${columns},CASE WHEN EXISTS(SELECT 1 FROM merchant_membership mm WHERE mm.merchant_id=merchant.id AND mm.user_id=? AND mm.role='owner') THEN 'owner' ELSE 'staff' END AS role FROM merchant WHERE ${operationalGuard} ORDER BY created_at,id`).bind(auth.userId,auth.userId,auth.sessionId)
  ];
 }
 export function merchantsResponse(results:MerchantReadResults):MerchantsResponse|null {
  const account=results[0].results[0];
- return account?{merchants:results[1].results.map(merchantView),onboardingCompletedAt:account.onboardingCompletedAt}:null;
+ return account?{merchants:results[1].results.map((row):WorkspaceMerchant=>({...merchantView(row),role:row.role})),onboardingCompletedAt:account.onboardingCompletedAt}:null;
 }
-export function workspaceMerchantQuery(auth:SessionAuthority,requestedMerchantId:string|null):OwnedMerchantQuery {
+export function workspaceMerchantQuery(auth:SessionAuthority,requestedMerchantId:string|null):MerchantSelection {
  return {
-  sql:`SELECT merchant.id FROM merchant WHERE ${ownerGuard} AND EXISTS(SELECT 1 FROM user WHERE user.id=? AND user.email_verified=1 AND user.email NOT LIKE '%.invalid' AND user.onboarding_completed_at IS NOT NULL) ORDER BY (merchant.id=?) DESC,merchant.created_at,merchant.id LIMIT 1`,
+  sql:`SELECT merchant.id FROM merchant WHERE ${operationalGuard} AND EXISTS(SELECT 1 FROM user WHERE user.id=? AND user.email_verified=1 AND user.email NOT LIKE '%.invalid' AND (user.onboarding_completed_at IS NOT NULL OR NOT EXISTS(SELECT 1 FROM merchant_membership mm WHERE mm.merchant_id=merchant.id AND mm.user_id=user.id AND mm.role='owner'))) ORDER BY (merchant.id=?) DESC,merchant.created_at,merchant.id LIMIT 1`,
   bindings:[auth.userId,auth.sessionId,auth.userId,requestedMerchantId]
  };
 }
@@ -131,19 +131,18 @@ export async function handleMerchantRequest(request:Request,env:MerchantEnv,_ctx
  }
  if(!isUuid(merchantId))return json({error:'not_found'},404);const a:Authority={merchantId,userId:session.user.id,sessionId:session.session.id};
  if(action==='activities')return request.method==='GET'?await handleActivities(env.DB,a,url.searchParams):json({error:'not_found'},404);
- if(request.method==='GET'&&(action==='products'||action.startsWith('products/')))return await handleProducts(request,env.DB,a,action==='products'?undefined:action.slice(9));
+ if(action==='products'||action.startsWith('products/'))return await handleProducts(request,env.DB,a,action==='products'?undefined:action.slice(9));
  if(!action&&request.method==='GET'){
  const row=await env.DB.prepare(`SELECT ${columns} FROM merchant WHERE id=? AND ${ownerGuard}`).bind(merchantId,a.userId,a.sessionId).first<MerchantRow>();
  if(!row)return json({error:'merchant_forbidden'},403);
  return response(row,env);
  }
  const row=await env.DB.prepare(`SELECT ${columns} FROM merchant WHERE id=? AND ${ownerGuard}`).bind(merchantId,a.userId,a.sessionId).first<MerchantRow>();if(!row)return json({error:'merchant_forbidden'},403);
- if(action==='products'||action.startsWith('products/'))return await handleProducts(request,env.DB,a,action==='products'?undefined:action.slice(9));
  if(action==='editor-session')return await handleEditorRequest(request,env,merchantId,'session');if(action.startsWith('editor/'))return await handleEditorRequest(request,env,merchantId,action.slice(7));
  if(!action&&request.method==='PATCH'){
  const b=await inputJson(request,8192),d=merchantDetails({...row,...b},env),expected=revision(b.expectedDraftRevision);const changedSite=d.siteOrigin!==row.siteOrigin;
  const changedDetails=d.name!==row.name||d.websiteUrl!==row.websiteUrl||d.currency!==row.currency||d.timeZone!==row.timeZone||d.privacyUrl!==row.privacyUrl||d.termsUrl!==row.termsUrl||d.refundPolicyUrl!==row.refundPolicyUrl;
- const saved=await guardedBatch(env.DB,a,expected,g=>[env.DB.prepare(`UPDATE merchant SET name=?,website_url=?,currency=?,time_zone=?,privacy_url=?,terms_url=?,refund_policy_url=?,site_revision=site_revision+?,site_origin=?,last_seen_at=CASE WHEN ? THEN NULL ELSE last_seen_at END,last_seen_script_version=CASE WHEN ? THEN NULL ELSE last_seen_script_version END,verified_at=CASE WHEN ? THEN NULL ELSE verified_at END,status=CASE WHEN ? THEN 'draft' ELSE status END,published_at=CASE WHEN ? THEN NULL ELSE published_at END WHERE id=? AND EXISTS(SELECT 1 FROM catalog_write_gate WHERE id=?)`).bind(d.name,d.websiteUrl,d.currency,d.timeZone,d.privacyUrl,d.termsUrl,d.refundPolicyUrl,changedSite?1:0,d.siteOrigin,changedSite?1:0,changedSite?1:0,changedSite?1:0,changedSite?1:0,changedSite?1:0,merchantId,g),env.DB.prepare("UPDATE catalog_state SET store_name=?,currency=? WHERE merchant_id=? AND channel='draft' AND EXISTS(SELECT 1 FROM catalog_write_gate WHERE id=?)").bind(d.name,d.currency,merchantId,g),...(changedSite?clearDraftMappings(env.DB,merchantId,g):[]),...(changedDetails?[gatedActivity(env.DB,a,g,'merchant.updated',d.name,expected+1)]:[])]);if(!saved)return json({error:'stale_draft'},409);
+ const saved=await guardedBatch(env.DB, a, "owner", expected, g=>[env.DB.prepare(`UPDATE merchant SET name=?,website_url=?,currency=?,time_zone=?,privacy_url=?,terms_url=?,refund_policy_url=?,site_revision=site_revision+?,site_origin=?,last_seen_at=CASE WHEN ? THEN NULL ELSE last_seen_at END,last_seen_script_version=CASE WHEN ? THEN NULL ELSE last_seen_script_version END,verified_at=CASE WHEN ? THEN NULL ELSE verified_at END,status=CASE WHEN ? THEN 'draft' ELSE status END,published_at=CASE WHEN ? THEN NULL ELSE published_at END WHERE id=? AND EXISTS(SELECT 1 FROM catalog_write_gate WHERE id=?)`).bind(d.name,d.websiteUrl,d.currency,d.timeZone,d.privacyUrl,d.termsUrl,d.refundPolicyUrl,changedSite?1:0,d.siteOrigin,changedSite?1:0,changedSite?1:0,changedSite?1:0,changedSite?1:0,changedSite?1:0,merchantId,g),env.DB.prepare("UPDATE catalog_state SET store_name=?,currency=? WHERE merchant_id=? AND channel='draft' AND EXISTS(SELECT 1 FROM catalog_write_gate WHERE id=?)").bind(d.name,d.currency,merchantId,g),...(changedSite?clearDraftMappings(env.DB,merchantId,g):[]),...(changedDetails?[gatedActivity(env.DB,a,g,'merchant.updated',d.name,expected+1)]:[])]);if(!saved)return json({error:'stale_draft'},409);
  const updated=await env.DB.prepare(`SELECT ${columns} FROM merchant WHERE id=? AND ${ownerGuard}`).bind(merchantId,a.userId,a.sessionId).first<MerchantRow>();return updated?response(updated,env):json({error:'merchant_forbidden'},403);
  }
  if(request.method==='GET'&&action==='publications'){const publications=await env.DB.prepare('SELECT revision,site_revision AS siteRevision,published_at AS publishedAt FROM catalog_publication WHERE merchant_id=? ORDER BY published_at DESC,revision DESC LIMIT 3').bind(merchantId).all();return json({publications:publications.results});}

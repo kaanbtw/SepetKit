@@ -1,7 +1,8 @@
 import type { WorkspaceResponse } from "@sepetkit/contracts/workspace";
-import type { MerchantView } from "@sepetkit/contracts/merchant";
+import type { WorkspaceMerchant } from "@sepetkit/contracts/merchant";
 import type { PaymentSettingsResponse } from "@sepetkit/contracts/commerce";
 import { parseOverviewResponse } from "./commerce-response";
+import { parseInvitationInboxResponse } from "./team-response";
 
 function invalid(): never { throw new Error("Oturum yanıtı doğrulanamadı. Lütfen tekrar deneyin."); }
 function record(value: unknown): Record<string, unknown> {
@@ -19,9 +20,10 @@ function choice<const T extends string>(value: unknown, choices: readonly T[]): 
 }
 function currency(value: unknown) { return choice(value, ["TRY", "USD", "EUR"]); }
 
-function merchant(input: unknown): MerchantView {
+function merchant(input: unknown): WorkspaceMerchant {
   const value = record(input);
   return {
+    role: choice(value.role, ["owner", "staff"]),
     id: text(value.id), name: text(value.name), websiteUrl: text(value.websiteUrl),
     currency: currency(value.currency), timeZone: text(value.timeZone),
     privacyUrl: nullable(value.privacyUrl, text), termsUrl: nullable(value.termsUrl, text), refundPolicyUrl: nullable(value.refundPolicyUrl, text),
@@ -50,6 +52,10 @@ export function parseWorkspaceResponse(input: unknown): WorkspaceResponse {
   const accountUser = record(record(value.account).user);
   const stores = record(value.stores);
   const initial = value.initial === null ? null : record(value.initial);
+  if (initial && initial.role !== "owner" && initial.role !== "staff") return invalid();
+  if (initial?.role === "staff" && Object.keys(initial).some(key => !["role", "merchantId", "overview"].includes(key))) return invalid();
+  const merchants = list(stores.merchants, merchant);
+  if (initial && !merchants.some(store => store.id === initial.merchantId && store.role === initial.role)) return invalid();
   return {
     kind: "authenticated",
     session: {
@@ -57,7 +63,10 @@ export function parseWorkspaceResponse(input: unknown): WorkspaceResponse {
       session: { id: text(sessionIdentity.id) },
     },
     account: { user: { id: text(accountUser.id), name: text(accountUser.name), email: text(accountUser.email), emailVerified: flag(accountUser.emailVerified), requiresEmailAttachment: flag(accountUser.requiresEmailAttachment) } },
-    stores: { merchants: list(stores.merchants, merchant), onboardingCompletedAt: nullable(stores.onboardingCompletedAt, numeric) },
-    initial: initial === null ? null : { merchantId: text(initial.merchantId), overview: parseOverviewResponse(initial.overview), payments: payments(initial.payments) },
+    stores: { merchants, onboardingCompletedAt: nullable(stores.onboardingCompletedAt, numeric) },
+    invitations: parseInvitationInboxResponse({ invitations: value.invitations }).invitations,
+    initial: initial === null ? null : initial.role === "owner"
+      ? { role: "owner", merchantId: text(initial.merchantId), overview: parseOverviewResponse(initial.overview), payments: payments(initial.payments) }
+      : { role: "staff", merchantId: text(initial.merchantId), overview: parseOverviewResponse(initial.overview) },
   };
 }

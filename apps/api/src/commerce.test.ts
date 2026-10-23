@@ -40,6 +40,7 @@ async function fixture(provider?: PaymentProvider) {
   sqlite.exec(await Bun.file(new URL("0010_email_delivery.sql", migrationsRoot)).text());
   sqlite.exec("INSERT INTO user(id,email,email_verified,name,created_at,updated_at) VALUES('owner','owner@example.com',1,'Store Owner',1,1); INSERT INTO merchant_membership VALUES('store-a','owner','owner'); INSERT INTO merchant_membership VALUES('store-b','owner','owner'); INSERT INTO merchant VALUES('store-a','owner','Store','https://merchant.example','live',1,1,2,1); INSERT INTO merchant VALUES('store-b','owner','Other','https://other.example','live',1,1,2,1); INSERT INTO catalog_state VALUES('store-a','live','Store','TRY'); INSERT INTO catalog_state VALUES('store-b','live','Other','TRY'); INSERT INTO catalog_product VALUES('store-a','live','product-a','Published product',12345,'','active');");
   sqlite.exec(await Bun.file(new URL("0013_merchant_settings.sql", migrationsRoot)).text());
+  sqlite.exec(await Bun.file(new URL("0016_merchant_staff.sql", migrationsRoot)).text());
   const envelope = await encryptCredentials(master, "store-a", "1", credentials);
   sqlite.query("INSERT INTO payment_credential_version VALUES(?,?,?,?,?,?,?,?,?)").run("credential-1", "store-a", envelope.keyVersion, envelope.iv, envelope.ciphertext, "••3456", "••key", "••salt", Date.now());
   sqlite.exec("INSERT INTO payment_setting VALUES('store-a','credential-1','test',1,1)");

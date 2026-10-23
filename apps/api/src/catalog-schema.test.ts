@@ -41,13 +41,40 @@ describe("normalized migration",()=>{
  test("preserves independent draft/live values and all metadata",()=>{ const db=migratedFixture(); expect(db.query("SELECT price_minor FROM catalog_product WHERE channel='live' AND id=?").get(id)).toEqual({price_minor:999}); expect(db.query("SELECT metadata_json FROM catalog_product WHERE channel='draft' AND id=?").get(id)).toEqual({metadata_json:'{"sku":"sku-a"}'}); expect(db.query("SELECT id FROM catalog_product WHERE channel='live' AND id=?").get(liveOnlyId)).toEqual({id:liveOnlyId}); expect(db.query("SELECT store_name,currency FROM catalog_state WHERE channel='live'").get()).toEqual({store_name:"Live name",currency:"EUR"}); expect(db.query("SELECT draft_revision,live_revision,cart_appearance_revision FROM merchant").get()).toEqual({draft_revision:7,live_revision:4,cart_appearance_revision:9}); expect(db.query("SELECT id,metadata_json FROM catalog_binding WHERE channel='draft'").get()).toEqual({id:draftBindingId,metadata_json:'{"tracking":"keep"}'}); db.close(); });
  test("permits multiple owned stores and forbids non-owner roles",()=>{const db=migratedFixture(); db.exec(`INSERT INTO merchant(id,owner_user_id,name,website_url,site_origin,currency,created_at,updated_at) VALUES('m2','owner','Second','https://second.example.com','https://second.example.com','TRY',1,1)`); expect(()=>db.exec(`INSERT INTO merchant_membership VALUES('m2','owner','admin',1)`)).toThrow(); db.close();});
 });
+
+describe("additive staff schema", () => {
+ test("preserves owner records and enforces normalized pending uniqueness and cascading access", () => {
+  const db = migratedFixture();
+  try {
+   for (const name of readdirSync(migrationsRoot).filter(name => /^\d{4}.*\.sql$/.test(name) && name > "0007_normalized_catalog.sql" && name < "0016_merchant_staff.sql").sort()) db.exec(readFileSync(new URL(name, migrationsRoot), "utf8"));
+   const owners = db.query("SELECT * FROM merchant_membership ORDER BY merchant_id,user_id").all();
+   db.exec(readFileSync(new URL("0016_merchant_staff.sql", migrationsRoot), "utf8"));
+   expect(db.query("SELECT * FROM merchant_membership ORDER BY merchant_id,user_id").all()).toEqual(owners);
+   db.exec("INSERT INTO user(id,name,email,created_at,updated_at) VALUES('staff','Staff','staff@example.com',1,1)");
+   db.exec("INSERT INTO merchant_staff_access VALUES('m','staff',7)");
+   expect(() => db.exec("INSERT INTO merchant_staff_access VALUES('m','staff',8)")).toThrow();
+   const insert = db.query("INSERT INTO merchant_staff_invitation(id,merchant_id,email,created_at,expires_at,state,delivery_attempt_id,delivery_attempted_at,delivery_state) VALUES(?,'m',?,1,2,'pending','attempt',1,'sending')");
+   insert.run("first", "staff@example.com");
+   expect(() => insert.run("duplicate", "staff@example.com")).toThrow();
+   expect(() => insert.run("noncanonical", " STAFF@example.com ")).toThrow();
+   db.exec("UPDATE merchant_staff_invitation SET state='declined',decided_at=2 WHERE id='first'");
+   insert.run("fresh", "staff@example.com");
+   db.exec("DELETE FROM user WHERE id='staff'");
+   expect(db.query("SELECT * FROM merchant_staff_access").all()).toEqual([]);
+   db.exec("INSERT INTO merchant(id,owner_user_id,name,website_url,site_origin,currency,created_at,updated_at) VALUES('cascade','owner','Cascade','https://cascade.example.com','https://cascade.example.com','TRY',1,1)");
+   db.exec("INSERT INTO merchant_staff_invitation(id,merchant_id,email,created_at,expires_at,state,delivery_attempt_id,delivery_attempted_at,delivery_state) VALUES('cascade','cascade','another@example.com',1,2,'pending','attempt',1,'sending')");
+   db.exec("DELETE FROM merchant WHERE id='cascade'");
+   expect(db.query("SELECT id FROM merchant_staff_invitation WHERE id='cascade'").get()).toBeNull();
+  } finally { db.close(); }
+ });
+});
 describe("catalog inputs",()=>{
  test("accepts single products and retains metadata",()=>expect(parseProduct({id,name:"Çay",priceMinor:4990,status:"active",metadata:{sku:"C"}})).toMatchObject({id,metadata:{sku:"C"}}));
  test("limits pages rather than total catalog",()=>{expect(parseProductQuery(new URLSearchParams("limit=100&q=çay")).limit).toBe(100); expect(()=>parseProductQuery(new URLSearchParams("limit=101"))).toThrow();});
  test("validates mapping-only save and rejects duplicate positions",()=>{const b={kind:"existing" as const,id,productId:id,target:{pathname:"/a",selector:"#buy"}}; expect(parseBindings([b],"/a")).toEqual([b]); expect(()=>parseBindings([b,{...b,id:"22222222-2222-4222-8222-222222222222"}],"/a")).toThrow();});
 });
 describe("atomic catalog authority and publication",()=>{
- test("zero-row admissions gate every dependent write",async()=>{const {db,env,authority}=activeFixture();const admitted=await guardedBatch(env,{...authority,userId:'intruder'},7,g=>[env.prepare("UPDATE catalog_product SET price_minor=1 WHERE EXISTS(SELECT 1 FROM catalog_write_gate WHERE id=?)").bind(g)]);expect(admitted).toBe(false);expect(db.query("SELECT price_minor FROM catalog_product WHERE channel='draft'").get()).toEqual({price_minor:100});db.close();});
+ test("zero-row admissions gate every dependent write",async()=>{const {db,env,authority}=activeFixture();const admitted=await guardedBatch(env, {...authority,userId:'intruder'}, "owner", 7, g=>[env.prepare("UPDATE catalog_product SET price_minor=1 WHERE EXISTS(SELECT 1 FROM catalog_write_gate WHERE id=?)").bind(g)]);expect(admitted).toBe(false);expect(db.query("SELECT price_minor FROM catalog_product WHERE channel='draft'").get()).toEqual({price_minor:100});db.close();});
  test("expired sessions and removed membership cannot mutate",async()=>{const {db,env,authority}=activeFixture();db.exec("UPDATE session SET expires_at=1");expect(await publishCatalog(env,authority,7,2)).toBe(false);db.exec("UPDATE session SET expires_at=9999999999999;DELETE FROM merchant_membership");expect(await publishCatalog(env,authority,7,2)).toBe(false);db.close();});
  test("mapping saves preserve prices, product metadata and live channel",async()=>{const {db,env,authority}=activeFixture();const binding={kind:'existing' as const,id:draftBindingId,productId:id,target:{pathname:'/a',selector:'#changed'}};expect(await saveMapping(env,authority,7,'/a',[binding])).toBe(true);expect(db.query("SELECT price_minor,metadata_json FROM catalog_product WHERE channel='draft'").get()).toEqual({price_minor:100,metadata_json:'{\"sku\":\"sku-a\"}'});expect(db.query("SELECT selector,metadata_json FROM catalog_binding WHERE channel='draft'").get()).toEqual({selector:'#changed',metadata_json:'{\"tracking\":\"keep\"}'});expect(db.query("SELECT selector FROM catalog_binding WHERE channel='live'").get()).toEqual({selector:'#buy'});db.close();});
  test("publication and rollback retain three complete revisions without appearance coupling",async()=>{const {db,env,authority}=activeFixture();for(let r=7;r<=10;r++){if(r>7)db.query("UPDATE merchant SET draft_revision=?").run(r);db.query("UPDATE catalog_product SET price_minor=? WHERE channel='draft'").run(r*100);expect(await publishCatalog(env,authority,r,2)).toBe(true);}expect(db.query("SELECT count(*) AS n FROM catalog_publication").get()).toEqual({n:3});expect(await publishCatalog(env,authority,10,2,8)).toBe(true);expect(db.query("SELECT price_minor FROM catalog_product WHERE channel='live'").get()).toEqual({price_minor:800});expect(db.query("SELECT cart_appearance_revision,live_revision,draft_revision FROM merchant").get()).toEqual({cart_appearance_revision:9,live_revision:11,draft_revision:11});db.close();});
@@ -266,9 +293,9 @@ describe("cart and product mappings", () => {
    try {
      const metadata = JSON.stringify({ retained: { value: 1 }, cartBindings: [cartBinding()] });
      db.query("UPDATE catalog_state SET metadata_json=?").run(metadata);
-     expect(await guardedBatch(env, authority, 6, gate => clearDraftMappings(env, "m", gate))).toBe(false);
+     expect(await guardedBatch(env, authority, "owner", 6, gate => clearDraftMappings(env, "m", gate))).toBe(false);
      expect(db.query("SELECT metadata_json FROM catalog_state WHERE channel='draft'").get()).toEqual({ metadata_json: metadata });
-     expect(await guardedBatch(env, authority, 7, gate => clearDraftMappings(env, "m", gate))).toBe(true);
+     expect(await guardedBatch(env, authority, "owner", 7, gate => clearDraftMappings(env, "m", gate))).toBe(true);
      expect((await catalogDocument(env, "m", "draft", "/a")).bindings).toEqual([]);
      expect(db.query("SELECT metadata_json FROM catalog_state WHERE channel='draft'").get()).toEqual({ metadata_json: '{"retained":{"value":1}}' });
      expect(db.query("SELECT metadata_json FROM catalog_state WHERE channel='live'").get()).toEqual({ metadata_json: metadata });

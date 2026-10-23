@@ -12,12 +12,14 @@ import { initializeDevelopment } from "./development";
 import "./style.css";
 import "./dashboard.css";
 
+import { hasPendingChanges } from "./ui/application";
 const AuthScreen = lazy(() => import("./auth-page").then(module => ({ default: module.AuthScreen })));
 const loadWorkspace = () => import("./workspace");
 const Workspace = lazy(() => loadWorkspace().then(module => ({ default: module.Workspace })));
 const EmailAttachmentGate = lazy(() => loadWorkspace().then(module => ({ default: module.EmailAttachmentGate })));
+const InvitationInbox = lazy(() => import("./invitation-inbox").then(module => ({ default: module.InvitationInbox })));
 const CheckoutPage = lazy(() => import("./checkout-page").then(module => ({ default: module.CheckoutPage })));
-const prefetchWorkspace = () => { void loadWorkspace().then(module => module.preloadWorkspace(location.pathname === "/login" ? "dashboard" : undefined)).catch(() => {}); };
+const prefetchWorkspace = () => { void loadWorkspace().then(module => module.preloadWorkspace("dashboard")).catch(() => {}); };
 type AuthenticatedWorkspace = Extract<WorkspaceResponse, { kind: "authenticated" }>;
 type BootstrapState = { kind: "loading" } | { kind: "error" } | { kind: "ready"; data: WorkspaceResponse; refreshFailed: boolean };
 
@@ -29,16 +31,21 @@ class ApplicationBoundary extends Component<PropsWithChildren, { failed: boolean
 
 function AuthenticatedSession({ workspace, refreshSession }: { workspace: AuthenticatedWorkspace; refreshSession: () => Promise<void> }) {
   const [storesReload, setStoresReload] = useState(0);
+  const [inboxOpen, setInboxOpen] = useState(workspace.invitations.length > 0);
+  const [acceptedStore, setAcceptedStore] = useState("");
   const stores = useRemote<MerchantsResponse>("/api/merchants", storesReload);
   if (workspace.account.user.requiresEmailAttachment) return <Suspense fallback={<main className="session-state"><Loading /></main>}><EmailAttachmentGate refreshSession={refreshSession} /></Suspense>;
-  return <Suspense fallback={<main className="session-state"><Loading /></main>}><Workspace username={workspace.session.user.name} email={workspace.session.user.email} avatarSrc={workspace.session.user.image} refreshSession={refreshSession} stores={stores} reload={storesReload} setReload={setStoresReload} /></Suspense>;
+  return <Suspense fallback={<main className="session-state"><Loading /></main>}>{inboxOpen
+    ? <InvitationInbox refreshSession={refreshSession} onContinue={() => setInboxOpen(false)} onAccepted={merchantId => { history.replaceState(null, "", `/?merchant=${encodeURIComponent(merchantId)}&panel=dashboard`); setAcceptedStore(merchantId); setStoresReload(value => value + 1); setInboxOpen(false); }} />
+    : <Workspace key={`${acceptedStore}:${workspace.stores.merchants.map(store => `${store.id}:${store.role}`).join(",")}`} onOpenInvitations={() => { if (!hasPendingChanges() && document.documentElement.dataset.unsaved !== "true") setInboxOpen(true); }} username={workspace.session.user.name} email={workspace.session.user.email} avatarSrc={workspace.session.user.image} refreshSession={refreshSession} stores={stores} reload={storesReload} setReload={setStoresReload} />}</Suspense>;
 }
 
 function WorkspaceScope({ workspace, refreshSession }: { workspace: AuthenticatedWorkspace; refreshSession: () => Promise<void> }) {
   const seeds = useMemo(() => {
     const entries: [string, unknown][] = [["/api/account", workspace.account], ["/api/merchants", workspace.stores]];
     if (workspace.initial) {
-      entries.push([storePath(workspace.initial.merchantId, "/overview"), workspace.initial.overview], [storePath(workspace.initial.merchantId, "/payments"), workspace.initial.payments]);
+      entries.push([storePath(workspace.initial.merchantId, "/overview"), workspace.initial.overview]);
+      if (workspace.initial.role === "owner") entries.push([storePath(workspace.initial.merchantId, "/payments"), workspace.initial.payments]);
     }
     return entries;
   }, [workspace]);
@@ -64,11 +71,15 @@ function SessionApp() {
   }, []);
   const refreshSession = useCallback(() => load(refreshWorkspace()), [load]);
   useEffect(() => {
-    if (location.search && location.pathname !== "/login") prefetchWorkspace();
+    if (location.search && location.pathname !== "/login") void loadWorkspace();
     void load(readWorkspace());
     const restore = (event: PageTransitionEvent) => { if (event.persisted) void refreshSession(); };
+    const refreshAuthority = () => { if (!hasPendingChanges() && document.documentElement.dataset.unsaved !== "true") void refreshSession(); };
+    const authorityChanged = () => { void refreshSession(); };
+    window.addEventListener("focus", refreshAuthority);
+    window.addEventListener("workspace-authority-changed", authorityChanged);
     window.addEventListener("pageshow", restore);
-    return () => { request.current = null; window.removeEventListener("pageshow", restore); };
+    return () => { request.current = null; window.removeEventListener("pageshow", restore); window.removeEventListener("focus", refreshAuthority); window.removeEventListener("workspace-authority-changed", authorityChanged); };
   }, [load, refreshSession]);
   const authRoute = location.pathname === "/login";
   const anonymous = bootstrap.kind === "ready" && bootstrap.data.kind === "anonymous";

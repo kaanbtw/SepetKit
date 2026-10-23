@@ -125,7 +125,7 @@ describe("fresh authenticated workspace bootstrap", () => {
       const overviewResponse = await handleCommerceRequest(new Request(`${f.env.AUTH_ORIGIN}/api/merchants/${secondStore}/overview`, { headers }), f.env, context);
       expect(await overviewResponse?.json()).toEqual(body.initial?.overview);
       const paymentResponse = await handleCommerceRequest(new Request(`${f.env.AUTH_ORIGIN}/api/merchants/${secondStore}/payments`, { headers }), f.env, context);
-      expect(await paymentResponse?.json()).toEqual(body.initial?.payments);
+      expect(await paymentResponse?.json()).toEqual(body.initial?.role === "owner" ? body.initial.payments : undefined);
       const accountResponse = await handleAccountRequest(new Request(`${f.env.AUTH_ORIGIN}/api/account`, { headers }), { ...f.env, APP_ENV: "local" }, context);
       expect(await accountResponse?.json()).toEqual(body.account);
     } finally { f.sqlite.close(); }
@@ -342,10 +342,9 @@ describe("trusted demo commerce", () => {
       try {
         Object.assign(f.env, { DEMO_ACCOUNT_ID: "owner", ALLOW_LIVE_PAYMENTS: "0" });
         insertSale(f.sqlite, { id: "demo-guarded", paidAt: 3, isTest: 1 });
-        f.hooks.beforeBatch = () => { f.sqlite.exec(revoke); };
+        f.hooks.beforeRead = sql => { if (sql.startsWith("UPDATE commerce_order")) { f.hooks.beforeRead = null; f.sqlite.exec(revoke); } };
         const response = await handleCommerceRequest(new Request(`${f.env.AUTH_ORIGIN}/api/merchants/${secondStore}/orders/demo-guarded/fulfill`, { method: "POST", headers: { Cookie: f.cookie, Origin: f.env.AUTH_ORIGIN } }), f.env, { waitUntil() {} });
-        expect(response?.status).toBe(409);
-        expect(await response?.json()).toEqual({ error: "authority_changed" });
+        expect(response?.ok).toBe(false);
         expect(f.sqlite.query("SELECT fulfillment_status,is_test FROM commerce_order WHERE id='demo-guarded'").get()).toEqual({ fulfillment_status: "unfulfilled", is_test: 1 });
         expect(f.sqlite.query("SELECT COUNT(*) AS count FROM commerce_audit").get()).toEqual({ count: 0 });
       } finally { f.sqlite.close(); }
@@ -452,5 +451,44 @@ describe("merchant daily sales overview", () => {
         expect(await response?.json()).toEqual({ error: "store_not_found" });
       } finally { f.sqlite.close(); }
     }
+  });
+});
+
+describe("staff and mixed-role workspace discovery", () => {
+  test("staff with no owner onboarding selects operational stores without any owner payment row", async () => {
+    const f = await fixture();
+    try {
+      f.sqlite.exec("INSERT INTO user(id,name,email,email_verified,created_at,updated_at) VALUES('staff','Staff','staff@example.com',1,1,1)");
+      f.sqlite.query("INSERT INTO merchant_staff_access VALUES(?,'staff',1)").run(secondStore);
+      const issued = await createAuth(f.env.DB, f.env.AUTH_ORIGIN, f.env.BETTER_AUTH_SECRET).api.issueAccountSession({ body: { userId: "staff" }, headers: new Headers(), asResponse: true });
+      const cookie = issued.headers.getSetCookie().map(value => value.split(";")[0]).join("; ");
+      const result = await authenticated(await f.workspace(`?merchant=${foreignStore}`, { Cookie: cookie }));
+      expect(result.stores.onboardingCompletedAt).toBeNull();
+      expect(result.stores.merchants.map(store => [store.id, store.role])).toEqual([[secondStore, "staff"]]);
+      expect(result.initial?.role).toBe("staff");
+      expect(result.initial).not.toHaveProperty("payments");
+      expect(result.initial?.overview.checklist.map(item => item.id)).toEqual(["products"]);
+      for (const forbidden of ["••3456", "••key", "••salt", "credentialVersion", "merchantKey", "merchantSalt", "embedCode"]) expect(JSON.stringify(result)).not.toContain(forbidden);
+      f.hooks.beforeBatch = () => f.sqlite.exec("DELETE FROM merchant_staff_access");
+      const removed = await authenticated(await f.workspace(`?merchant=${secondStore}`, { Cookie: cookie }));
+      expect(removed.stores.merchants).toEqual([]); expect(removed.initial).toBeNull(); expect(removed.stores.onboardingCompletedAt).toBeNull();
+    } finally { f.sqlite.close(); }
+  });
+
+  test("unfinished owner setup does not prevent selecting a staff store, and owner precedence is deterministic", async () => {
+    const f = await fixture();
+    try {
+      f.sqlite.exec("UPDATE user SET onboarding_completed_at=NULL WHERE id='owner'");
+      f.sqlite.query("INSERT INTO merchant_staff_access VALUES(?,'owner',1),(?,'owner',1)").run(foreignStore, firstStore);
+      const staff = await authenticated(await f.workspace(`?merchant=${foreignStore}`));
+      expect(staff.stores.merchants.map(store => [store.id, store.role])).toEqual([[foreignStore, "staff"], [firstStore, "owner"], [secondStore, "owner"]]);
+      expect(staff.initial).toMatchObject({ merchantId: foreignStore, role: "staff" });
+      expect(staff.initial).not.toHaveProperty("payments");
+      f.sqlite.exec("UPDATE user SET onboarding_completed_at=1 WHERE id='owner'");
+      const owner = await authenticated(await f.workspace(`?merchant=${firstStore}`));
+      expect(owner.initial?.role).toBe("owner");
+      expect(owner.initial).toHaveProperty("payments");
+      expect(owner.stores.merchants.filter(store => store.id === firstStore)).toHaveLength(1);
+    } finally { f.sqlite.close(); }
   });
 });

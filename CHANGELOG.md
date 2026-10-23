@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add owner-managed staff invitations by email with a seven-day expiry, explicit verified-recipient acceptance/decline, delivery status, resend cooldown, cancellation and confirmed staff removal. Give staff operational products, orders, overview and filtered history without owner onboarding, publication, team administration or payment configuration. Recheck current session and membership in SQL; prevent accepted-invitation replay after removal. Preserve owner memberships and add migration `0016_merchant_staff.sql`. Verify native Worker/D1 consent, delivery failure, role isolation and same-session revocation with `bun run check:team` and an isolated browser fixture.
 - Replace both theme logos with `güncel siyah.png` and `güncel beyaz.png`, preserving their updated mascot-to-wordmark proportions. Regenerate compact mascots and replace previous source and build artwork.
 - Replace the light-theme logo and compact mascot with `siyah logo yeni.png`, preserving the white eyes and leaving the dark-theme white artwork unchanged.
 - Update both theme logos from the replacement `siyah logo.png` and `beyaz logo.png` artwork. Regenerate compact mascots, share the hashed mascot asset on login, and delete the five obsolete public logo/mascot files.

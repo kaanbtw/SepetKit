@@ -1,6 +1,6 @@
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { activityCategories, type ActivitiesResponse, type ActivityCategory, type ActivityEntry, type ActivityKind } from "@sepetkit/contracts/activity";
-import { json, ownerGuard, ownedMerchantQuery, record, sqlNow, type Authority } from "./contracts";
+import { json, operationalGuard, operationalMerchantQuery, record, sqlNow, type Authority } from "./contracts";
 
 type StoredActivityKind = Exclude<ActivityKind, "payment.settings_updated" | "payment.paid" | "payment.failed" | "order.fulfilled">;
 const categories = {
@@ -46,11 +46,11 @@ export async function handleActivities(db: D1Database, authority: Authority, par
   let query: ActivityQuery;
   try { query = parseActivityQuery(params, authority.merchantId); }
   catch (error) {
-    const allowed = await db.prepare(`SELECT id FROM merchant WHERE id=? AND ${ownerGuard}`).bind(authority.merchantId, authority.userId, authority.sessionId).first();
+    const allowed = await db.prepare(`SELECT id FROM merchant WHERE id=? AND ${operationalGuard}`).bind(authority.merchantId, authority.userId, authority.sessionId).first();
     if (!allowed) return json({ error: "merchant_forbidden" }, 403);
     throw error;
   }
-  const selected = ownedMerchantQuery(authority), { cursor, category, limit } = query;
+  const selected = operationalMerchantQuery(authority), { cursor, category, limit } = query;
   const [authorityResult, page] = await db.batch([
     db.prepare(selected.sql).bind(...selected.bindings),
     db.prepare(`WITH selected AS (${selected.sql}), activities AS (
@@ -66,9 +66,11 @@ export async function handleActivities(db: D1Database, authority: Authority, par
         LEFT JOIN commerce_order o ON o.id=a.order_id AND o.merchant_id=a.merchant_id
       WHERE a.merchant_id=(SELECT id FROM selected) AND a.action IN('payment_settings_changed','payment_paid','payment_failed','order_fulfilled')
     ) SELECT * FROM activities WHERE (?='' OR category=?)
+      AND (kind IN ('product.created','product.updated','product.archived','payment.paid','payment.failed','order.fulfilled')
+        OR EXISTS(SELECT 1 FROM merchant_membership mm JOIN session s ON s.user_id=mm.user_id WHERE mm.merchant_id=? AND mm.user_id=? AND mm.role='owner' AND s.id=? AND s.expires_at>${sqlNow}))
       ${cursor ? "AND (createdAt<? OR (createdAt=? AND id<?))" : ""}
       ORDER BY createdAt DESC,id DESC LIMIT ?`)
-      .bind(...selected.bindings, category, category, ...(cursor ? [cursor.createdAt, cursor.createdAt, cursor.id] : []), limit + 1),
+      .bind(...selected.bindings, category, category, authority.merchantId, authority.userId, authority.sessionId, ...(cursor ? [cursor.createdAt, cursor.createdAt, cursor.id] : []), limit + 1),
   ]);
   if (!authorityResult.results.length) return json({ error: "merchant_forbidden" }, 403);
   // Both projections select only this contract's columns; D1 represents SQLite booleans as numbers.

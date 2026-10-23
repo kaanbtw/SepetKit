@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CommerceFixture, runInjectedCommerceAcceptance } from "./commerce-acceptance.ts";
 import { repositoryPaths } from "./repository-paths";
-import { createCommerceHandlers, type CommerceEnv } from "../../../apps/api/src/commerce";
-import { createPaytrPaymentProvider } from "../../../apps/api/src/payment-provider";
+import { createCommerceHandlers, type CommerceEnv } from "@sepetkit/api/tooling/commerce";
+import { createPaytrPaymentProvider } from "@sepetkit/api/tooling/payment-provider";
 import { sendEmail } from "@sepetkit/api/tooling/mailer";
 
 const scriptPath = process.argv[2];

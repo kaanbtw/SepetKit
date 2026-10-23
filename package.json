@@ -25,6 +25,7 @@
     "bundle:native": "wrangler deploy --config wrangler.dev.jsonc --dry-run --outdir .wrangler/smoke",
     "check:worker": "turbo run acceptance:native --framework-inference=false",
     "acceptance:native": "node --import tsx packages/integration/src/check-worker.ts .wrangler/smoke/worker.js",
+    "check:team": "bun run dev:bundle && node --import tsx packages/integration/src/check-team.ts .wrangler/local-demo-bundle/worker.js",
     "acceptance:development": "node --import tsx packages/integration/src/check-development.ts",
     "db:generate": "drizzle-kit generate --config drizzle.config.ts",
     "db:local": "wrangler d1 migrations apply sepet-local-auth --local --config wrangler.dev.jsonc",

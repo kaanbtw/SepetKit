@@ -78,7 +78,7 @@ export class DevelopmentProviders {
     const plain = text(message.text);
     const html = text(message.html);
     const key = text(request.headers.get("Idempotency-Key"));
-    requireCondition(/^(?:(?:otp|enrollment):[A-Za-z0-9_-]{43}|sepetkit-paid-[0-9a-f-]+-(?:customer_paid|merchant_paid))$/.test(key), "Invalid email idempotency key");
+    requireCondition(/^(?:(?:otp|enrollment):[A-Za-z0-9_-]{43}|sepetkit-paid-[0-9a-f-]+-(?:customer_paid|merchant_paid)|team-invite:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.test(key), "Invalid email idempotency key");
     const previous = await this.db.prepare("SELECT id,body FROM development_message WHERE idempotency_key=?").bind(key).first<{ id: string; body: string }>();
     if (previous) return previous.body === body ? Response.json({ id: previous.id }) : Response.json({ message: "Conflicting local email idempotency key" }, { status: 409 });
     const id = `local-email-${Array.from(await digest(key), byte => byte.toString(16).padStart(2, "0")).join("")}`;

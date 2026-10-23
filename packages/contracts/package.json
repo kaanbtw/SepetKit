@@ -10,6 +10,7 @@
     "./workspace": "./src/workspace.ts",
     "./catalog": "./src/catalog.ts",
     "./activity": "./src/activity.ts",
+    "./team": "./src/team.ts",
     "./date-time": "./src/date-time.ts",
     "./cart-appearance": { "types": "./src/cart-appearance.d.ts", "default": "./src/cart-appearance.js" }
   },
