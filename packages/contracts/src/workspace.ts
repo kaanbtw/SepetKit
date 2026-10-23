@@ -1,5 +1,10 @@
 import type { OverviewResponse, PaymentSettingsResponse } from "./commerce-contracts";
 import type { MerchantsResponse } from "./merchant";
+import type { PendingStaffInvitation } from "./team";
+
+export type WorkspaceInitial =
+  | { role: "owner"; merchantId: string; overview: OverviewResponse; payments: PaymentSettingsResponse }
+  | { role: "staff"; merchantId: string; overview: OverviewResponse };
 
 export type WorkspaceAccount = {
   user: {
@@ -21,9 +26,6 @@ export type WorkspaceResponse =
       };
       account: WorkspaceAccount;
       stores: MerchantsResponse;
-      initial: {
-        merchantId: string;
-        overview: OverviewResponse;
-        payments: PaymentSettingsResponse;
-      } | null;
+      invitations: PendingStaffInvitation[];
+      initial: WorkspaceInitial | null;
     };

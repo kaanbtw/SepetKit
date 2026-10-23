@@ -1,7 +1,7 @@
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { isUuid, type Binding, type CartBinding, type Product, type StoreDocument, type DraftSummary } from "@sepetkit/contracts/editor-document";
 import type { ProductPage, ProductCommandResponse } from "@sepetkit/contracts/catalog";
-import { inputJson, json, ownerGuard, record, revision, sqlNow, type Authority } from "./contracts";
+import { inputJson, json, ownerGuard, operationalGuard, record, revision, sqlNow, type Authority } from "./contracts";
 import { gatedActivity } from "./activity";
 
 export type CatalogRow = {
@@ -152,13 +152,15 @@ export function parseProductQuery(params: URLSearchParams): ProductQuery {
   return { channel, sort, limit, q, cursor: params.get("cursor") };
 }
 
-export async function draftSummary(db: D1Database, merchantId: string): Promise<DraftSummary> {
+export function draftSummary(db: D1Database, merchantId: string): Promise<DraftSummary>;
+export function draftSummary(db: D1Database, merchantId: string, authority: Authority): Promise<DraftSummary | null>;
+export async function draftSummary(db: D1Database, merchantId: string, authority?: Authority): Promise<DraftSummary | null> {
   const row = await db.prepare(`SELECT draft_revision AS draftRevision,
     (SELECT count(*) FROM catalog_product WHERE merchant_id=merchant.id AND channel='draft' AND status!='archived') AS productCount,
     (SELECT count(*) FROM catalog_binding WHERE merchant_id=merchant.id AND channel='draft') AS bindingCount,
     (SELECT metadata_json FROM catalog_state WHERE merchant_id=merchant.id AND channel='draft') AS metadataJson
-    FROM merchant WHERE id=?`).bind(merchantId).first<{ draftRevision: number; productCount: number; bindingCount: number; metadataJson: string | null }>();
-  if (!row) throw new Error("merchant_not_found");
+    FROM merchant WHERE id=? ${authority ? `AND ${operationalGuard}` : ""}`).bind(merchantId, ...(authority ? [authority.userId, authority.sessionId] : [])).first<{ draftRevision: number; productCount: number; bindingCount: number; metadataJson: string | null }>();
+  if (!row) { if (authority) return null; throw new Error("merchant_not_found"); }
   if (row.metadataJson === null) throw new Error("catalog_missing");
   const { metadataJson, ...summary } = row;
   const bindingCount = row.bindingCount + parseStoredCartBindings(metadataJson).length;
@@ -168,6 +170,7 @@ export async function draftSummary(db: D1Database, merchantId: string): Promise<
 export async function guardedBatch(
   db: D1Database,
   authority: Authority,
+  operation: "owner" | "products",
   expected: number,
   writes: (gate: string) => D1PreparedStatement[],
   extra = "",
@@ -176,7 +179,7 @@ export async function guardedBatch(
   const gate = crypto.randomUUID();
   const admitted = db.prepare(`INSERT INTO catalog_write_gate(id,merchant_id,admitted_revision,created_at)
     SELECT ?,id,draft_revision,${sqlNow} FROM merchant
-    WHERE id=? AND draft_revision=? AND ${ownerGuard} ${extra}`)
+    WHERE id=? AND draft_revision=? AND ${operation === "owner" ? ownerGuard : operationalGuard} ${extra}`)
     .bind(gate, authority.merchantId, expected, authority.userId, authority.sessionId, ...extraValues);
   const results = await db.batch([
     admitted,
@@ -236,6 +239,7 @@ export async function handleProducts(
   productId?: string,
   allowLocalImages = false,
 ): Promise<Response> {
+  try {
   if (request.method === "GET") {
     let query: ProductQuery;
     let cursor: { revision: number; value: string | number; id: string } | null = null;
@@ -254,7 +258,7 @@ export async function handleProducts(
         }
       }
     } catch (error) {
-      const allowed = await db.prepare(`SELECT id FROM merchant WHERE id=? AND ${ownerGuard}`)
+      const allowed = await db.prepare(`SELECT id FROM merchant WHERE id=? AND ${operationalGuard}`)
         .bind(authority.merchantId, authority.userId, authority.sessionId).first();
       if (!allowed) return json({ error: "merchant_forbidden" }, 403);
       throw error;
@@ -263,11 +267,11 @@ export async function handleProducts(
     const escapedSearch = query.q.replace(/[\\%_]/g, "\\$&");
     const [state, page] = await db.batch([
       db.prepare(`SELECT draft_revision AS draftRevision,live_revision AS liveRevision,site_revision AS siteRevision
-        FROM merchant WHERE id=? AND ${ownerGuard}`).bind(authority.merchantId, authority.userId, authority.sessionId),
+        FROM merchant WHERE id=? AND ${operationalGuard}`).bind(authority.merchantId, authority.userId, authority.sessionId),
       db.prepare(`SELECT ${productColumns} FROM catalog_product
-        WHERE merchant_id=? AND channel=? AND status!='archived' AND name LIKE ? ESCAPE '\\'
+        WHERE merchant_id=(SELECT merchant.id FROM merchant WHERE merchant.id=? AND ${operationalGuard}) AND channel=? AND status!='archived' AND name LIKE ? ESCAPE '\\'
         ${productId ? "AND id=?" : ""} ${cursor ? `AND (${order}>? OR (${order}=? AND id>?))` : ""}
-        ORDER BY ${order},id LIMIT ?`).bind(authority.merchantId, query.channel, `%${escapedSearch}%`,
+        ORDER BY ${order},id LIMIT ?`).bind(authority.merchantId, authority.userId, authority.sessionId, query.channel, `%${escapedSearch}%`,
           ...(productId ? [productId] : []), ...(cursor ? [cursor.value, cursor.value, cursor.id] : []), query.limit + 1),
     ]);
     const row = state.results[0] as { draftRevision: number; liveRevision: number; siteRevision: number } | undefined;
@@ -294,8 +298,15 @@ export async function handleProducts(
   const expected = revision(body.expectedDraftRevision);
   const id = productId ?? crypto.randomUUID();
   if (!isUuid(id)) throw new TypeError("invalid_product");
-  const current = productId ? await db.prepare(`SELECT ${productColumns} FROM catalog_product
-    WHERE merchant_id=? AND channel='draft' AND id=?`).bind(authority.merchantId, id).first<CatalogRow>() : null;
+  let current: CatalogRow | null = null;
+  if (productId) {
+    const [admission, rows] = await db.batch([
+      db.prepare(`SELECT id FROM merchant WHERE id=? AND ${operationalGuard}`).bind(authority.merchantId, authority.userId, authority.sessionId),
+      db.prepare(`SELECT ${productColumns} FROM catalog_product WHERE merchant_id=(SELECT merchant.id FROM merchant WHERE merchant.id=? AND ${operationalGuard}) AND channel='draft' AND id=?`).bind(authority.merchantId, authority.userId, authority.sessionId, id),
+    ]);
+    if (!admission.results.length) return json({ error: "merchant_forbidden" }, 403);
+    current = rows.results[0] ? rows.results[0] as CatalogRow : null;
+  }
   if (productId && !current) return json({ error: "product_not_found" }, 404);
   const supplied = request.method === "DELETE" ? {} : record(body.product);
   if (Object.keys(supplied).some(key => !["id", "name", "priceMinor", "imageUrl", "status", "metadata", "description", "sku"].includes(key))) {
@@ -306,7 +317,7 @@ export async function handleProducts(
   const extra = { ...JSON.parse(current?.extraJson ?? "{}"),
     ...(product.description !== undefined ? { description: product.description } : {}),
     ...(product.sku !== undefined ? { sku: product.sku } : {}) };
-  const saved = await guardedBatch(db, authority, expected, gate => [
+  const saved = await guardedBatch(db, authority, "products", expected, gate => [
     db.prepare(`INSERT INTO catalog_product(merchant_id,channel,id,name,price_minor,image_url,status,metadata_json,extra_json,created_at,updated_at)
       SELECT ?,'draft',?,?,?,?,?,?,?,?,${sqlNow} WHERE EXISTS(SELECT 1 FROM catalog_write_gate WHERE id=?)
       ON CONFLICT(merchant_id,channel,id) DO UPDATE SET name=excluded.name,price_minor=excluded.price_minor,
@@ -318,14 +329,17 @@ export async function handleProducts(
       gatedActivity(db, authority, gate, !current ? "product.created" : product.status === "archived" && current.status !== "archived" ? "product.archived" : "product.updated", product.name, expected + 1),
     ]),
   ]);
-  if (!saved) {
-    const active = await db.prepare(`SELECT id FROM merchant WHERE id=? AND ${ownerGuard}`)
-      .bind(authority.merchantId, authority.userId, authority.sessionId).first();
-    return active ? json({ error: "stale_draft", draftSummary: await draftSummary(db, authority.merchantId) }, 409)
-      : json({ error: "merchant_forbidden" }, 403);
-  }
-  const summary = await draftSummary(db, authority.merchantId);
+  const summary = await draftSummary(db, authority.merchantId, authority);
+  if (!summary) return json({ error: "merchant_forbidden" }, 403);
+  if (!saved) return json({ error: "stale_draft", draftSummary: summary }, 409);
   return json({ item: product, revision: summary.draftRevision, draftSummary: summary } satisfies ProductCommandResponse, request.method === "POST" ? 201 : 200);
+  } catch (error) {
+    if (error instanceof TypeError || error instanceof SyntaxError || error instanceof RangeError) {
+      const allowed = await db.prepare(`SELECT id FROM merchant WHERE id=? AND ${operationalGuard}`).bind(authority.merchantId, authority.userId, authority.sessionId).first();
+      if (!allowed) return json({ error: "merchant_forbidden" }, 403);
+    }
+    throw error;
+  }
 }
 
 export async function saveMapping(
@@ -346,7 +360,7 @@ export async function saveMapping(
   const products = JSON.stringify(bindings.filter(binding => binding.kind === "existing")
     .map(binding => ({ ...binding, metadataJson: metadata.get(binding.id) ?? "{}" })));
   const encodedCarts = JSON.stringify(carts);
-  return guardedBatch(db, authority, expected, gate => [
+  return guardedBatch(db, authority, "owner", expected, gate => [
     db.prepare(`DELETE FROM catalog_binding WHERE merchant_id=? AND channel='draft' AND pathname=?
       AND EXISTS(SELECT 1 FROM catalog_write_gate WHERE id=?)`).bind(authority.merchantId, path, gate),
     db.prepare(`INSERT INTO catalog_binding(merchant_id,channel,id,product_id,pathname,selector,metadata_json)

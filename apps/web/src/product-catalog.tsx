@@ -18,7 +18,7 @@ import { SurfaceDialog } from "./ui/surface-dialog";
 import "./product-catalog.css";
 
 type Action = { kind: "none" } | { kind: "edit"; product: Product | null; expectedDraftRevision: number } | { kind: "archive"; product: Product; expectedDraftRevision: number };
-export function ProductCatalog({ merchant, disabled, onPendingChange, onSaved }: { merchant: MerchantView; disabled: boolean; onPendingChange: (pending: boolean) => void; onSaved: (summary: DraftSummary) => void }) {
+export function ProductCatalog({ merchant, disabled, onPendingChange, onSaved, role = "owner" }: { merchant: MerchantView; disabled: boolean; onPendingChange: (pending: boolean) => void; onSaved: (summary: DraftSummary) => void; role?: "owner" | "staff" }) {
   const [query, setQuery] = useState(""); const [search, setSearch] = useState(""); const [sort, setSort] = useState("name"); const [cursor, setCursor] = useState(""); const [history, setHistory] = useState<string[]>([]); const [reload, setReload] = useState(0);
   const [action, setAction] = useState<Action>({ kind: "none" }); const [name, setName] = useState(""); const [price, setPrice] = useState(""); const [imageUrl, setImageUrl] = useState(""); const [status, setStatus] = useState("active"); const [pending, setPending] = useState(false); const [error, setError] = useState(""); const [notice, setNotice] = useState(""); const [stale, setStale] = useState(false); const busy = useRef(false);
   const [discard, setDiscard] = useState<"cancel" | "reload" | null>(null);
@@ -61,7 +61,7 @@ export function ProductCatalog({ merchant, disabled, onPendingChange, onSaved }:
   function cancel() { if (busy.current || disabled || discard !== null) return; if (dirty) { setDiscard("cancel"); return; } discardChanges("cancel"); }
   function reloadCatalog() { if (busy.current || disabled || discard !== null) return; if (dirty) { setDiscard("reload"); return; } discardChanges("reload"); }
   return <section className="merchant-panel product-catalog dashboard-page" aria-label="Ürünler">
-    <div className="merchant-section-heading"><p>Fiyat ve durum değişiklikleri, yayına alana kadar sitenizde görünmez.</p></div>
+    <div className="merchant-section-heading"><p>Fiyat ve durum değişiklikleri, yayına alana kadar sitenizde görünmez.{role === "staff" && " Taslak değişikliklerini mağaza sahibi yayına almalıdır."}</p></div>
     <div className="ui-toolbar dashboard-product-toolbar">
       <Field><FieldLabel htmlFor="product-search">Ürün ara</FieldLabel><Input id="product-search" type="search" placeholder="Ürün adına göre ara" value={query} disabled={disabled || pending || discard !== null || action.kind === "archive"} onChange={event => setQuery(event.target.value)} /></Field>
       <Choice label="Sıralama" value={sort} disabled={disabled || pending || discard !== null || action.kind === "archive"} onChange={value => { setSort(value); setCursor(""); setHistory([]); }} options={[{ id: "name", label: "Ürün adı" }, { id: "price", label: "Fiyat" }, { id: "created", label: "Oluşturulma" }]} />

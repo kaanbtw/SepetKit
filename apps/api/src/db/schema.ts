@@ -242,6 +242,37 @@ export const merchantMembership = sqliteTable("merchant_membership", {
   role: text("role", { enum: ["owner"] }).notNull().default("owner"),
   createdAt: integer("created_at").notNull(),
 }, t => [primaryKey({ columns: [t.merchantId, t.userId] }), check("membership_owner", sql`${t.role}='owner'`), index("merchant_membership_user_idx").on(t.userId, t.merchantId)]);
+export const merchantStaffAccess = sqliteTable("merchant_staff_access", {
+  merchantId: text("merchant_id").notNull().references(() => merchant.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  createdAt: integer("created_at").notNull(),
+}, t => [primaryKey({ columns: [t.merchantId, t.userId] }), index("merchant_staff_user_idx").on(t.userId, t.merchantId)]);
+
+export const merchantStaffInvitation = sqliteTable("merchant_staff_invitation", {
+  id: text("id").primaryKey(),
+  merchantId: text("merchant_id").notNull().references(() => merchant.id, { onDelete: "cascade" }),
+  email: text("email").notNull(),
+  invitedByUserId: text("invited_by_user_id").references(() => user.id, { onDelete: "set null" }),
+  createdAt: integer("created_at").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+  state: text("state", { enum: ["pending", "accepted", "declined", "cancelled", "expired"] }).notNull(),
+  decidedByUserId: text("decided_by_user_id").references(() => user.id, { onDelete: "set null" }),
+  decidedAt: integer("decided_at"),
+  deliveryAttemptId: text("delivery_attempt_id").notNull(),
+  deliveryAttemptedAt: integer("delivery_attempted_at").notNull(),
+  deliveryState: text("delivery_state", { enum: ["sending", "sent", "failed"] }).notNull(),
+  sentAt: integer("sent_at"),
+}, t => [
+  check("staff_invitation_email", sql`${t.email}=lower(trim(${t.email}))`),
+  check("staff_invitation_expiry", sql`${t.expiresAt}>${t.createdAt}`),
+  check("staff_invitation_state", sql`${t.state} IN ('pending','accepted','declined','cancelled','expired')`),
+  check("staff_invitation_decision", sql`(${t.state}='pending' AND ${t.decidedAt} IS NULL) OR (${t.state}!='pending' AND ${t.decidedAt} IS NOT NULL)`),
+  check("staff_invitation_delivery", sql`${t.deliveryState} IN ('sending','sent','failed')`),
+  check("staff_invitation_sent", sql`(${t.deliveryState}='sent' AND ${t.sentAt} IS NOT NULL) OR (${t.deliveryState}!='sent' AND ${t.sentAt} IS NULL)`),
+  uniqueIndex("staff_invitation_pending").on(t.merchantId, t.email).where(sql`${t.state}='pending'`),
+  index("staff_invitation_inbox").on(t.email, t.state, t.expiresAt),
+  index("staff_invitation_team").on(t.merchantId, t.state, t.createdAt),
+]);
 export const catalogState = sqliteTable("catalog_state", {
   merchantId: text("merchant_id").notNull().references(() => merchant.id, { onDelete: "cascade" }),
   channel: text("channel", { enum: ["draft", "live"] }).notNull(),

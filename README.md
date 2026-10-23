@@ -4,13 +4,13 @@ SepetKit mevcut bir web sitesine ürün eşleme ve sepet ekler; PayTR ödeme ent
 
 React 19, Tailwind CSS 4, HeroUI 3, Cloudflare Workers/D1, Drizzle, Better Auth ve Alchemy korunur. Dashboard kontrolleri HeroUI kullanır; auth yerleşimi ve dekoratif PatternWaves ayrı görsel sınırdır. `data-sepet-*`, `sepet-theme` ve mevcut altyapı kaynak kimlikleri değişmez.
 
-Dashboard menüsünde ürünler, siparişler ve site işlemleri doğrudan görünür. **Ekip** şimdilik yalnızca sayfa başlığı bulunan boş ekranı açar. **Activities**, seçili mağazanın gerçek işlem geçmişini kategori filtreleri, yenileme ve 25 kayıtlık sayfalarla gösterir; işlemler mağazanın saat diliminde günlere ayrılır. Doğrudan bağlantı, daraltılmış menü ve mobil gezinme desteklenir. **Site ve satış** grubu site düzenleme, **Bağlantı ve yayın** ve **Ödemeler** ekranlarını içerir. Mağaza ayarları ve ekranlara geçiş sağlayan kurulum rehberi menünün altındadır. Tamamlanan kurulum listesi genel bakışta kapalı gelir; eksik adımlar varsa açık gösterilir. **Tamamlanmayı bekleyen** sayacı yalnızca ödenmiş, canlı ve tamamlanmamış siparişleri açar. API bu kuyruğu `status=awaiting_fulfillment` ile sayfalamadan önce süzer.
+Dashboard menüsünde ürünler, siparişler ve site işlemleri role göre görünür. **Ekip**, mağaza sahibine üye listesi ve e-posta ile personel davet yönetimi sunar. **Activities**, seçili mağazanın gerçek işlem geçmişini kategori filtreleri, yenileme ve 25 kayıtlık sayfalarla gösterir; işlemler mağazanın saat diliminde günlere ayrılır. Doğrudan bağlantı, daraltılmış menü ve mobil gezinme desteklenir. **Site ve satış** grubu site düzenleme, **Bağlantı ve yayın** ve **Ödemeler** ekranlarını içerir ve yalnızca mağaza sahibine açıktır. Mağaza ayarları ve ekranlara geçiş sağlayan kurulum rehberi menünün altındadır. Tamamlanan kurulum listesi genel bakışta kapalı gelir; eksik adımlar varsa açık gösterilir. **Tamamlanmayı bekleyen** sayacı yalnızca ödenmiş, canlı ve tamamlanmamış siparişleri açar. API bu kuyruğu `status=awaiting_fulfillment` ile sayfalamadan önce süzer.
 
-İşlem geçmişi mağaza oluşturma/bilgi değişikliği, site doğrulaması, ürün ekleme/düzenleme/arşivleme, düğme eşlemelerini kaydetme, katalog yayını ve geri almayı kaydeder. Kayıt, başarılı değişiklikle aynı D1 batch içinde yazılır; reddedilen veya eski sürümle yapılan işlemler başarı kaydı üretmez. Tekrarlanan doğrulama ve site heartbeat'i kayıt eklemez. Mevcut `commerce_audit` üzerinden ödeme ayarı değişiklikleri, doğrulanmış/başarısız ödemeler ve sipariş tamamlama da okunur; yeni ödeme başlatma kapalı kalır. Test siparişleri işaretlenir. `GET /api/merchants/:id/activities`, güncel owner/oturum kontrolü, kategoriye ve mağazaya bağlı cursor ile çalışır; yanıt `private, no-store` taşır. Kayıtlarda işlem yapanın görünen adı, ürün/mağaza adı veya siparişin genel kimliği ve varsa sürüm bulunur; anahtar, parola, müşteri bilgisi veya istek gövdesi tutulmaz. Migration `0015_merchant_activities.sql` eklemelidir; geçmiş katalog işlemleri uydurulup doldurulmaz.
+İşlem geçmişi mağaza oluşturma/bilgi değişikliği, site doğrulaması, ürün ekleme/düzenleme/arşivleme, düğme eşlemelerini kaydetme, katalog yayını ve geri almayı kaydeder. Kayıt, başarılı değişiklikle aynı D1 batch içinde yazılır; reddedilen veya eski sürümle yapılan işlemler başarı kaydı üretmez. Tekrarlanan doğrulama ve site heartbeat'i kayıt eklemez. Mevcut `commerce_audit` üzerinden ödeme ayarı değişiklikleri, doğrulanmış/başarısız ödemeler ve sipariş tamamlama da okunur; yeni ödeme başlatma kapalı kalır. Test siparişleri işaretlenir. `GET /api/merchants/:id/activities`, güncel sahip/personel yetkisi ve oturum kontrolü, kategoriye ve mağazaya bağlı cursor ile çalışır; yanıt `private, no-store` taşır. Personel yalnızca ürün, ödeme sonucu ve sipariş tamamlama olaylarını görür; sahip yönetim olayları sayfalamadan önce süzülür. Kayıtlarda işlem yapanın görünen adı, ürün/mağaza adı veya siparişin genel kimliği ve varsa sürüm bulunur; anahtar, parola, müşteri bilgisi veya istek gövdesi tutulmaz. Migration `0015_merchant_activities.sql` eklemelidir; geçmiş katalog işlemleri uydurulup doldurulmaz.
 
 **Genel bakış**, [UIArc LineChart](https://uiarc.dev/components/line-chart) ile son 7/30 günlük gerçek ödeme gelirini, [UIArc DonutChart](https://uiarc.dev/components/donut-chart) ile tüm zamanlardaki ödenmiş canlı siparişlerin tamamlanma dağılımını gösterir. TRY/USD/EUR tutarları birbirine eklenmez; grafik para birimi seçimiyle ayrı okunur. Üstteki toplamlar tüm zamanları kapsar; bekleyen ödeme ve son beş sipariş bölümlerinde test kayıtları açıkça belirtilir. Grafikler klavye, dokunma ve hareket azaltma tercihini destekler. MIT kaynakları ve lisans `apps/web/src/components/arc/` altında, bu sayfaya özel token köprüsü ile tutulur; HeroUI'nin genel stillerini değiştirmez.
 
-`GET /api/merchants/:id/overview/sales`, mağazanın IANA saat diliminde bugün dahil son 30 takvim gününü sıralı ve boş günler sıfır olacak şekilde döndürür. Tarih aralığı `from`/`through` dahil yerel ISO günleridir; gelir `paid_at` gününe göre, yalnızca doğrulanmış ödeme event'i bulunan gerçek ödenmiş siparişlerden hesaplanır. Saat dilimi/DST sınırları sunucuda hesaplanır, tutarlar D1 içinde para birimine göre toplanır. Seçim ve toplama sorgularının ikisi de güncel owner/session yetkisini kontrol eder. Grafik ayrı yüklenir; hata olursa özet ve siparişler kullanılabilir kalır, yerinde yeniden deneme sunulur.
+`GET /api/merchants/:id/overview/sales`, mağazanın IANA saat diliminde bugün dahil son 30 takvim gününü sıralı ve boş günler sıfır olacak şekilde döndürür. Tarih aralığı `from`/`through` dahil yerel ISO günleridir; gelir `paid_at` gününe göre, yalnızca doğrulanmış ödeme event'i bulunan gerçek ödenmiş siparişlerden hesaplanır. Saat dilimi/DST sınırları sunucuda hesaplanır, tutarlar D1 içinde para birimine göre toplanır. Seçim ve toplama sorgularının ikisi de güncel sahip/personel yetkisini ve oturumu kontrol eder. Grafik ayrı yüklenir; hata olursa özet ve siparişler kullanılabilir kalır, yerinde yeniden deneme sunulur.
 
 Bu canlı/test ayrımı normal mağazalar içindir. Simülasyon ortamındaki sabit demo hesabının ödemeleri gelir, grafik ve tamamlanmayı bekleyen siparişlere birlikte dahil edilir. Demo paneli test rozeti veya ayrı ödeme modu filtresi göstermez; doğrulanmış demo siparişleri aynı onay ve audit akışıyla tamamlanabilir.
 
@@ -154,13 +154,13 @@ Eski hesap taşımasını denemek için yalnızca manuel yerel modda `LOCAL_TEST
 
 ## Merchant akışı
 
-Yeni hesap doğrulandıktan sonra `/` dashboard adresi açılır. Kurulum bitene kadar normal menü ve dashboard içeriği gösterilmez. Ortadaki iki adımlı ekran önce mağaza adı, web sitesi ve para birimini alır, ardından siteye eklenecek kodu ve bağlantı kontrolünü gösterir. Bağlantı doğrulandıktan sonra **Kurulumu tamamla** ile normal dashboard açılır. Sayfa yenilendiğinde kaydedilmiş mağazadan ikinci adıma devam edilir.
+Yeni hesap doğrulandıktan sonra `/` açılır. Bekleyen personel daveti varsa önce **Davetler** gösterilir. Davet kabul eden personel, mağaza kurmadan yetkili olduğu mağazanın operasyon ekranlarına geçer; hesabın `onboarding_completed_at` alanı değiştirilmez. Sahip olarak ilk mağazasını kuran kullanıcı için kurulum bitene kadar normal menü ve dashboard içeriği gösterilmez. Ortadaki iki adımlı ekran önce mağaza adı, web sitesi ve para birimini alır, ardından siteye eklenecek kodu ve bağlantı kontrolünü gösterir. Bağlantı doğrulandıktan sonra **Kurulumu tamamla** ile normal dashboard açılır. Sayfa yenilendiğinde kaydedilmiş mağazadan ikinci adıma devam edilir.
 
 Site entegrasyonu adımındaki **Mağaza bilgilerine dön**, kayıtlı mağazanın bilgilerini doldurarak ilk adımı yeniden açar. **Kaydet ve devam et** aynı mağazayı günceller; ikinci mağaza oluşturmaz. Site kaynağı değişirse mevcut onay ekranı gösterilir, bağlantı doğrulaması sıfırlanır ve güncel yerleştirme koduyla entegrasyon yeniden doğrulanır. Her iki adımda **Çıkış yap** bulunur; kaydedilmemiş değişiklik varsa çıkış onayında uyarılır, vazgeçilirse girdiler korunur. Kaydetme veya bağlantı testi sürerken çıkış ve geri dönüş engellenir.
 
 Tamamlanma kullanıcı hesabındaki `onboarding_completed_at` alanında saklanır. Site adresinin değiştirilmesi veya başka mağaza eklenmesi ilk kayıt kurulumunu yeniden açmaz. `0014_user_onboarding.sql`, mevcut owner mağazası olan kullanıcıları bu yeni kurulumdan muaf tutar. Bu muafiyet site bağlantısının doğrulandığı anlamına gelmez. Saat dilimi ve hukuki bağlantılar genel ayarlardan düzenlenir.
 
-1. Mağaza adı, HTTPS website, TRY/USD/EUR para birimi ve IANA saat dilimini kaydedin. Varsayılan saat dilimi `Europe/Istanbul` olur. Sipariş kayıtları UTC, dashboard tarihleri ve gün filtreleri mağazanın saat dilimindedir. Bir hesap birden fazla mağazaya sahip olabilir; yetki owner membership ve güncel oturumdan türetilir.
+1. Mağaza adı, HTTPS website, TRY/USD/EUR para birimi ve IANA saat dilimini kaydedin. Varsayılan saat dilimi `Europe/Istanbul` olur. Sipariş kayıtları UTC, dashboard tarihleri ve gün filtreleri mağazanın saat dilimindedir. Bir hesap birden fazla mağazada sahip veya personel olabilir; yetki seçili mağazanın güncel üyeliği ve oturumdan türetilir.
 2. Verilen sürümlü script'i sitenin kapanış `</body>` etiketinden önce ekleyin. Sitenizi açıp bağlantıyı doğrulayın. Eski script sinyali dashboard'da güncelleme uyarısı gösterir.
 3. Dashboard'da ürün ekleyin; fiyatları integer küçük para biriminde saklayın. Liste sunucuda sayfalanır ve aranır; tüm katalog tarayıcıya yüklenmez.
 4. Dashboard'da **Siteyi düzenle** seçeneğine basın. Kayıtlı mağaza siteniz ayrı pencerede açılır. Alttaki floating dock'tan **Butonları eşle** aracını açın. Ürün seçip **Ürün butonu seç** ile mevcut satın alma düğmesini eşleyin. **Sepet butonu seç** ile sitenizdeki mevcut sepet düğmesini eşleyin. Sepet eşlemesi için ürün gerekmez. Birden fazla sepet düğmesini ayrı ayrı eşleyebilirsiniz. Listedeki **Başka buton seç** ve **Eşlemeyi kaldır** eylemleri her iki eşleme türü için çalışır. Eşlemeler pathname ve tekil CSS seçicisine bağlıdır. iframe ve shadow-root içindeki merchant düğmeleri desteklenmez. Paneli kapatıp açmak kaydedilmemiş eşlemeleri silmez.
@@ -177,6 +177,22 @@ Tamamlanma kullanıcı hesabındaki `onboarding_completed_at` alanında saklanı
 Genel ayarlarda kendi gizlilik, satış/kullanım ve iptal/iade metinlerinizin HTTPS bağlantılarını kaydedebilirsiniz. SepetKit hukuki metin üretmez. Checkout, bağlantıları installation token ve güncel yayın/site revizyonlarıyla korunan `POST /api/public/checkout/context` yanıtından alır. URL fragment'inden hukuki metin kabul etmez. Boş bağlantılar gösterilmez; müşteri veri işleme onayı her durumda zorunludur.
 
 Sipariş listesinin `from` UTC millisecond alt sınırı dahil, `to` üst sınırı hariçtir. Dashboard her iki seçilmiş yerel günü kapsayacak sınırları hesaplar. Yaz saati geçişinde bir günü sabit 24 saat saymaz.
+
+### Ekip ve personel davetleri
+
+Mağaza sahibi **Ekip → Personel davet et** ile e-posta adresi girer. Davet yedi gün geçerlidir. Alıcı normal `/login` ekranından aynı e-postasını OTP ile doğrular ve **Davetler** bölümünde açıkça kabul eder veya reddeder. E-posta bağlantısı erişim anahtarı değildir; giriş yapmak tek başına mağaza erişimi vermez.
+
+| İşlem | Sahip | Personel |
+| --- | --- | --- |
+| Genel bakış, satış özeti, ürün taslağı, sipariş okuma ve uygun siparişi tamamlama | Evet | Evet |
+| Ekip, mağaza/site ayarları, eşleme, yayın, önizleme ve ödeme yönetimi | Evet | Hayır |
+| İşlem geçmişi | Tam geçmiş | Ürün, ödeme sonucu ve sipariş tamamlama |
+
+Sahip, bekleyen daveti iptal edebilir veya 60 saniye sonra yeniden gönderebilir. Süresi dolan davet için yeni davet gerekir. Gönderim durumu alıcının kabulünden ayrıdır; e-posta gönderilemese de davet eşleşen doğrulanmış hesabın gelen kutusunda kalır. Resend sağlayıcı kabulü gerçek inbox teslimi garantisi değildir.
+
+**Erişimi kaldır**, yalnızca bu mağazanın personel üyeliğini siler. Sonraki API okumaları ve yazmaları aynı oturumda da reddedilir; diğer mağazalar ve kullanıcı hesabı etkilenmez. Eski kabul isteğini tekrarlamak erişimi geri getirmez. Sahip ekip ekranından çıkarılamaz. Personel ekranı ödeme yapılandırmasını ve gizli anahtar alanlarını almaz; menü, doğrudan bağlantı ve ön yükleme aynı sabit rol politikasını kullanır.
+
+Sahip uçları `/api/merchants/:id/team`, `/team/invitations`, `/team/invitations/:invitationId/resend` ve `/team/members/:userId` altındadır. Alıcı `/api/account/invitations` listesini ve `/:invitationId/accept` veya `/:invitationId/decline` komutunu kullanır. Kabul komutunda rol, kullanıcı veya mağaza seçilemez; güncel doğrulanmış e-posta ve oturum SQL içinde yeniden kontrol edilir.
 
 ### Site güven sınırı
 
@@ -232,7 +248,7 @@ Beş dakikalık cron ödeme/abandoned-session bakımını ve outbox'ı çalışt
 
 ## API ve güvenlik
 
-- Private: `/api/account`, `/api/merchants/:id`, products/editor/appearance/payment/order/overview; exact-origin oturum + SQL owner/session guard.
+- Private API, exact-origin oturum ve SQL yetki kontrolü kullanır. Sahip yönetim uçları `ownerGuard` ile korunur. Ürün, sipariş, genel bakış ve filtrelenmiş geçmiş okumaları ayrı sahip/personel kontrolü kullanır. Davet kabulü güncel doğrulanmış e-posta ve oturumla sınırlıdır.
 - Public: embed read/seen ve checkout; exact-origin sınırlaması, payload sınırları, risk bazlı rate limit ve bağımsız buyer capability.
 - Provider: PayTR callback ve Resend webhook; provider signature, bounded payload, idempotent state admission. Owner cookie veya browser redirect ödeme kanıtı değildir.
 
@@ -241,6 +257,8 @@ Worker safe error code ve request correlation ID verir; loglara raw body, e-post
 ## Migration ve deployment
 
 Schema `apps/api/src/db/schema.ts`, migration SQL ve bağlı snapshot'lar `drizzle/` altındadır. `0007` normalized katalog/membership, `0008` commerce immutable trigger/outbox, `0009` unique verification issuance, `0010` privacy-minimized delivery metadata, `0011` merchant-time retry index, `0012` süreli OTP/rate-limit temizlik index'lerini ekler. `0013`, mevcut mağazaları koruyarak saat dilimi, hukuki bağlantı ve son script sürümü alanlarını ekler. Cron business identity/store/order verilerine dokunmadan batch başına en fazla 500 expired verification ve 500 eski temporary rate-limit kaydını temizler. `0009` yalnızca duplicate temporary verification namespace'lerini temizler.
+
+`0016_merchant_staff.sql`, ayrı `merchant_staff_access` ve `merchant_staff_invitation` tablolarını ekler. Mevcut owner üyelik tablosu, sahip kayıtları ve `CHECK(role='owner')` değişmez. Uygulama yayınlanmadan önce bu eklemeli migration hedef D1 üzerinde uygulanmalıdır.
 
 ```sh
 bun run db:generate
@@ -327,6 +345,15 @@ node --import tsx packages/integration/src/check-worker.ts .wrangler/smoke/worke
 `--dry-run` deployment değildir. Native kabul, runtime ödeme uçlarının `503 payments_unavailable` döndürdüğünü, sipariş/attempt/credential sayılarının değişmediğini ve sağlayıcı çağrılmadığını doğrular. Ayrı enjekte edilmiş commerce harness'i mevcut sağlayıcı, muhasebe, callback, fulfillment, retry ve immutable snapshot kapsamını aynı geçici D1 üzerinde çalıştırır; bu harness uygulamanın ödeme erişimini açmaz. Auth, katalog, sipariş okumaları, callback ve cron/outbox kontrolleri native Worker üzerinden devam eder. Resend ve PayTR ağ sınırları simüle edilir; beklenmeyen dış trafik reddedilir. Yerel secret dosyaları bu fixture'a aktarılmaz.
 
 `--serve` seçeneği fixture'ı `http://127.0.0.1:8788` üzerinde tarayıcıya açar; bu mod local/test-only'dir ve runtime ödeme başlatma yasağını korur. D1 geçicidir; `.wrangler/smoke/` içindeki OTP/dummy-credential/callback fixture dosyalarını paylaşmayın veya commit etmeyin. Frontend yeniden derlendiyse assets manifest'i yenilemek için fixture'ı yeniden başlatın.
+
+Ekip akışını ayrı geçici native Worker/D1 üzerinde çalıştırın:
+
+```sh
+bun run check:team
+node --import tsx packages/integration/src/check-team.ts --serve
+```
+
+`check:team`, gerçek OTP/ad akışı, e-posta bildirimi, açık kabul, personel ürün/sipariş yetkileri, sahip uçlarının reddi, gönderim hatası/yeniden gönderim, davet son durumları ve aynı oturumda erişim kaldırmayı doğrular. Sağlayıcı ağı simüledir; gerçek e-posta göndermez. `--serve`, `http://127.0.0.1:8796` üzerinde izole tarayıcı fixture'ı açar. Sahip oturumu ve yakalanmış test e-postaları yalnızca Git dışındaki, `0600` izinli `.wrangler/team-browser-proof.json` dosyasındadır. Dosyayı paylaşmayın veya commit etmeyin. `Ctrl-C`, fixture'ın geçici verisini ve bu özel dosyayı temizler.
 
 Tarayıcıda gerçek mapping-only entegrasyon için dashboard'dan mağaza ID'sini ve public `data-sepet-token` değerini alın:
 
