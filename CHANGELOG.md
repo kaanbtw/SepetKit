@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Replace the light-theme logo and compact mascot with `siyah logo yeni.png`, preserving the white eyes and leaving the dark-theme white artwork unchanged.
 - Update both theme logos from the replacement `siyah logo.png` and `beyaz logo.png` artwork. Regenerate compact mascots, share the hashed mascot asset on login, and delete the five obsolete public logo/mascot files.
 - Replace the old branding with the supplied glossy SepetKit mascot and wordmark across landing, login, dashboard and checkout. Use the original white artwork in dark mode and black artwork in light mode without inverting the glossy highlights; use cropped mascot assets for compact navigation and the login welcome.
 - Replace the corner cart with a shared-state hover preview and native full-screen dialog. Preserve merchant buttons, quantities, persistence, saved appearance and unavailable payments; restore focus and exact scroll styles on close and inactive teardown. Keep preview placement bounded after storage/image updates and summary controls reachable in short viewports.
