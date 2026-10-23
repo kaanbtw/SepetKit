@@ -201,7 +201,7 @@ code, kbd { border-radius: var(--radius-badge); }
 
 .merchant-shell, .auth-shell { min-height: 100dvh; background: var(--merchant-bg); color: var(--merchant-text); line-height: 1.6; }
 .merchant-brand { display: inline-flex; align-items: center; flex-shrink: 0; min-height: 44px; max-width: 100%; color: var(--merchant-ink); text-decoration: none; line-height: 1; }
-.merchant-logo { display: block; flex-shrink: 0; width: 180px; max-width: 100%; height: 60px; object-fit: contain; }
+.merchant-logo { display: block; flex-shrink: 0; width: 144px; max-width: 100%; height: 48px; object-fit: contain; }
 .merchant-logo-mark { display: none; flex-shrink: 0; width: 40px; height: 40px; object-fit: contain; }
 :root[data-theme="light"] .merchant-logo { content: url("./assets/brand-logo-light.webp"); }
 :root[data-theme="light"] :is(.merchant-logo-mark, .auth-welcome-logo) { content: url("./assets/brand-mark-light.webp"); }

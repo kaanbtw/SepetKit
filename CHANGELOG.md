@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Increase mascot-to-wordmark spacing in both full logo variants by 16px within the 600px source canvas, approximately 4px at the standard displayed size. Preserve displayed logo dimensions and standalone mascots without clipping the artwork.
+- Reduce full wordmark logos by 20% across landing header/footer, mobile landing, login, onboarding, dashboard navigation and checkout. Preserve image proportions and standalone mascot sizes.
 - Replace both theme logos with `güncel siyah.png` and `güncel beyaz.png`, preserving their updated mascot-to-wordmark proportions. Regenerate compact mascots and replace previous source and build artwork.
 - Replace the light-theme logo and compact mascot with `siyah logo yeni.png`, preserving the white eyes and leaving the dark-theme white artwork unchanged.
 - Update both theme logos from the replacement `siyah logo.png` and `beyaz logo.png` artwork. Regenerate compact mascots, share the hashed mascot asset on login, and delete the five obsolete public logo/mascot files.
