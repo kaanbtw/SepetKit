@@ -8,6 +8,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { Loading03Icon, Mail01Icon } from "@hugeicons/core-free-icons";
 import { useLocalDevelopment } from "./development";
 import brandLogo from "./assets/brand-logo.webp";
+import brandMark from "./assets/brand-mark.webp";
 const PatternWaves = lazy(() => import("./components/PatternWaves/PatternWaves"));
 const AuthCodeInput = lazy(() => import("./auth-code-input").then(module => ({ default: module.AuthCodeInput })));
 
@@ -252,7 +253,7 @@ export function AuthScreen({ refreshSession, prefetchWorkspace, sessionCheck }: 
         transition={{ delay: reduced || !challenge || verification.kind !== "code" ? 0 : 0.65, duration: reduced ? 0 : 0.7, ease: [0.22, 1, 0.36, 1] }}
         onAnimationComplete={() => { if (challenge && verification.kind === "code") document.getElementById("otp")?.focus({ preventScroll: true }); }}>
       <header className={challenge ? "merchant-section-heading" : "merchant-section-heading auth-welcome-heading"}>
-        {!challenge && <img className="auth-welcome-logo" src="/basket.png" alt="" width={96} height={96} />}
+        {!challenge && <img className="auth-welcome-logo" src={brandMark} alt="" width={96} height={96} />}
         <h1 id="auth-title" tabIndex={-1}>{challenge ? verification.kind === "name" ? "Seni nasıl tanıyalım?" : "Doğrulama kodu" : "SepetKit’e Hoş Geldin"}</h1>
         <p>{challenge ? verification.kind === "name" ? "E-postan doğrulandı. Hesabını tamamlamak için adını ve soyadını gir." : challenge.email : "Başlamak için e-posta adresini gir."}</p>
       </header>

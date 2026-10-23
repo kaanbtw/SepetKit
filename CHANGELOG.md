@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Update both theme logos from the replacement `siyah logo.png` and `beyaz logo.png` artwork. Regenerate compact mascots, share the hashed mascot asset on login, and delete the five obsolete public logo/mascot files.
+- Replace the old branding with the supplied glossy SepetKit mascot and wordmark across landing, login, dashboard and checkout. Use the original white artwork in dark mode and black artwork in light mode without inverting the glossy highlights; use cropped mascot assets for compact navigation and the login welcome.
 - Replace the corner cart with a shared-state hover preview and native full-screen dialog. Preserve merchant buttons, quantities, persistence, saved appearance and unavailable payments; restore focus and exact scroll styles on close and inactive teardown. Keep preview placement bounded after storage/image updates and summary controls reachable in short viewports.
 - Replace the crowded mapping form with a product-first catalog picker in a right-edge inspector and bounded mobile sheet. Show prices, keep search/pagination explicit, disclose existing mappings and technical targets, and provide keyboard/pointer picking with focused cancel/success feedback. Preserve canonical draft saves and dashboard publication approval; invalidate hover previews when mapped data attributes change.
 - Replace generic page skeletons and overview/activity placeholder blocks with a compact, content-local loading indicator. Keep dashboard navigation and headings visible, suppress brief loader flashes without delaying ready content, and respect reduced motion. Use the login background while its module loads, then reveal the real form with a short fade; preserve editable email entry and session-gated submission.

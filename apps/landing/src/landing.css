@@ -53,8 +53,8 @@ img { max-width: 100%; vertical-align: middle; }
 .landing-container { width: min(100% - 112px, 1280px); margin-inline: auto; }
 .landing-nav { height: 80px; display: flex; align-items: center; gap: 56px; border-bottom: 1px solid var(--landing-line); }
 .landing-brand { display: inline-flex; flex-shrink: 0; width: 130px; }
-.landing-brand img { display: block; width: 100%; height: auto; mix-blend-mode: screen; }
-:root[data-theme="light"] .landing-brand img { filter: invert(1); mix-blend-mode: multiply; }
+.landing-brand img { display: block; width: 100%; height: auto; }
+:root[data-theme="light"] .landing-brand img { content: url("/landing-logo-light.png"); }
 .landing-nav nav { display: flex; align-items: center; gap: 28px; }
 .landing-nav-link, .landing-login { font-size: 14px; white-space: nowrap; }
 .landing-nav-link { color: var(--landing-muted) !important; }
