@@ -76,7 +76,7 @@ function SalesChart({ state, currency, onRetry }: { state: Remote<SalesOverviewR
   </section>;
 }
 
-export function Overview({ merchant, revision, onNavigate, onOpenOrders }: { merchant: MerchantView; revision: number; onNavigate: (panel: string) => void; onOpenOrders: (filter: OrdersFilter) => void }) {
+export function Overview({ merchant, revision, onNavigate, onOpenOrders, role = "owner" }: { merchant: MerchantView; revision: number; onNavigate: (panel: string) => void; onOpenOrders: (filter: OrdersFilter) => void; role?: "owner" | "staff" }) {
   const [reload, setReload] = useState(0);
   const [minimumRefreshing, setMinimumRefreshing] = useState(false);
   useEffect(() => {
@@ -88,7 +88,7 @@ export function Overview({ merchant, revision, onNavigate, onOpenOrders }: { mer
   const state = useCommerceResource(storePath(merchant.id, "/overview"), parseOverviewResponse, requestRevision);
   const sales = useCommerceResource(storePath(merchant.id, "/overview/sales"), parseSalesOverviewResponse, requestRevision);
   const pendingPublication = merchant.status !== "live" || merchant.draftRevision !== merchant.liveRevision;
-  const checklist = state.kind === "ready" ? state.data.checklist.filter(item => item.id !== "payment") : [];
+  const checklist = state.kind === "ready" ? state.data.checklist.filter(item => item.id !== "payment" && (role === "owner" || item.id === "products")) : [];
   const setupComplete = checklist.every(item => item.complete);
   const refreshing = minimumRefreshing || state.kind === "loading" || sales.kind === "loading" || (state.kind === "ready" && state.requestRevision !== requestRevision) || (sales.kind === "ready" && sales.requestRevision !== requestRevision);
   const refresh = () => {
@@ -121,8 +121,7 @@ export function Overview({ merchant, revision, onNavigate, onOpenOrders }: { mer
         </section>
         <section className="overview-card overview-readiness" aria-labelledby="overview-readiness-title">
           <header className="overview-card-heading"><div><h2 id="overview-readiness-title">Mağaza durumu</h2><p>Yayın, ödeme ve kurulum</p></div></header>
-          <dl className="overview-store-status"><div><dt>Yayın</dt><dd>{merchant.liveRevision === 0 ? "Henüz yayınlanmadı" : pendingPublication ? "Değişiklikler bekliyor" : "Değişiklikler yayında"}</dd></div><div><dt>Ödemeler</dt><dd>Şu anda kullanım dışı</dd></div></dl>
-          <p className="overview-test-note">Kurulum için ödeme bağlantısı gerekmez. Yayın, tahsilatı etkinleştirmez.</p>
+          {role === "owner" ? <><dl className="overview-store-status"><div><dt>Yayın</dt><dd>{merchant.liveRevision === 0 ? "Henüz yayınlanmadı" : pendingPublication ? "Değişiklikler bekliyor" : "Değişiklikler yayında"}</dd></div><div><dt>Ödemeler</dt><dd>Şu anda kullanım dışı</dd></div></dl><p className="overview-test-note">Kurulum için ödeme bağlantısı gerekmez. Yayın, tahsilatı etkinleştirmez.</p></> : <p>Personel erişimi. Taslak değişikliklerini mağaza sahibi yayına almalıdır.</p>}
           <details key={`${merchant.id}:${setupComplete}`} className="overview-setup" open={!setupComplete ? true : undefined}>
             <summary><HugeiconsIcon icon={CheckmarkCircle02Icon} size={17} aria-hidden="true" /><span>{setupComplete ? "Kurulum tamamlandı" : "Kurulumu tamamlayın"}</span><span>{checklist.filter(item => item.complete).length}/{checklist.length}</span></summary>
             <ul>{checklist.map(item => <li key={item.id}><span className="overview-step-status" aria-label={item.complete ? "Tamamlandı" : "Bekliyor"}>{item.complete ? "✓" : "○"}</span><span>{item.label}</span>{checklistPanels[item.id] && <Button variant="ghost" aria-label={`${item.label} adımını aç`} onClick={() => onNavigate(checklistPanels[item.id] ?? "site")}>Aç</Button>}</li>)}</ul>

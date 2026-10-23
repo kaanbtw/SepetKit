@@ -15,8 +15,8 @@ export type Authority = Readonly<{
   sessionId: string;
 }>;
 export type SessionAuthority = Pick<Authority, "userId" | "sessionId">;
-export type OwnedMerchantQuery = Readonly<{ sql: string; bindings: readonly (string | null)[] }>;
-export function ownedMerchantQuery(auth: Authority): OwnedMerchantQuery {
+export type MerchantSelection = Readonly<{ sql: string; bindings: readonly (string | null)[] }>;
+export function ownedMerchantQuery(auth: Authority): MerchantSelection {
   return {
     sql: `SELECT merchant.id FROM merchant WHERE merchant.id=? AND ${ownerGuard}`,
     bindings: [auth.merchantId, auth.userId, auth.sessionId],
@@ -32,6 +32,16 @@ export const ownerGuard = `EXISTS (
   WHERE mm.merchant_id = merchant.id AND mm.user_id = ? AND mm.role = 'owner'
     AND s.id = ? AND s.expires_at > ${sqlNow}
 )`;
+
+export const operationalGuard = `EXISTS (
+  SELECT 1 FROM session s WHERE s.user_id=? AND s.id=? AND s.expires_at>${sqlNow}
+  AND (EXISTS(SELECT 1 FROM merchant_membership mm WHERE mm.merchant_id=merchant.id AND mm.user_id=s.user_id AND mm.role='owner')
+    OR EXISTS(SELECT 1 FROM merchant_staff_access staff WHERE staff.merchant_id=merchant.id AND staff.user_id=s.user_id))
+)`;
+export function operationalMerchantQuery(auth: Authority): MerchantSelection {
+  return { sql: `SELECT merchant.id FROM merchant WHERE merchant.id=? AND ${operationalGuard}`,
+    bindings: [auth.merchantId, auth.userId, auth.sessionId] };
+}
 
 export function json(data: unknown, status = 200): Response {
   return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });

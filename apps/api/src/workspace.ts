@@ -5,6 +5,9 @@ import { createAuth } from "./auth";
 import { commerceSnapshot, commerceSnapshotStatements, type CommerceReadEnv, type CommerceSnapshotResults } from "./commerce";
 import { json } from "./contracts";
 import { merchantReadStatements, merchantsResponse, workspaceMerchantQuery, type MerchantReadResults } from "./merchants";
+import { invitationInboxStatement } from "./team";
+import type { PendingStaffInvitation } from "@sepetkit/contracts/team";
+import type { D1Result } from "@cloudflare/workers-types";
 
 type WorkspaceEnv = CommerceReadEnv & { BETTER_AUTH_SECRET: string };
 
@@ -24,10 +27,11 @@ export async function handleWorkspaceRequest(request: Request, env: WorkspaceEnv
   const session = await createAuth(env.DB, env.AUTH_ORIGIN, env.BETTER_AUTH_SECRET).api.getSession({ headers: request.headers, query: { disableCookieCache: true } });
   if (!session) return json({ kind: "anonymous" } satisfies WorkspaceResponse);
   const authority = { userId: session.user.id, sessionId: session.session.id };
-  const [userRows, merchantRows, storeRows, countRows, revenueRows, catalogRows, recentRows] = await env.DB.batch([
+  const [userRows, merchantRows, inboxRows, storeRows, countRows, revenueRows, catalogRows, recentRows, paymentRows] = await env.DB.batch([
     ...merchantReadStatements(env.DB, authority),
-    ...commerceSnapshotStatements(env, workspaceMerchantQuery(authority, requestedMerchantId)),
-  ]) as [...MerchantReadResults, ...CommerceSnapshotResults];
+    invitationInboxStatement(env.DB, authority),
+    ...commerceSnapshotStatements(env, workspaceMerchantQuery(authority, requestedMerchantId), authority),
+  ]) as [...MerchantReadResults, D1Result<PendingStaffInvitation>, ...CommerceSnapshotResults];
   const user = userRows.results[0];
   const stores = merchantsResponse([userRows, merchantRows]);
   if (!user || !stores) return json({ kind: "anonymous" } satisfies WorkspaceResponse);
@@ -41,8 +45,9 @@ export async function handleWorkspaceRequest(request: Request, env: WorkspaceEnv
     },
     account,
     stores: requiresAttachment ? { merchants: [], onboardingCompletedAt: null } : stores,
-    initial: !requiresAttachment && stores.onboardingCompletedAt !== null
-      ? commerceSnapshot(env, [storeRows, countRows, revenueRows, catalogRows, recentRows])
+    invitations: requiresAttachment ? [] : inboxRows.results,
+    initial: !requiresAttachment
+      ? commerceSnapshot(env, [storeRows, countRows, revenueRows, catalogRows, recentRows, paymentRows])
       : null,
   } satisfies WorkspaceResponse);
 }

@@ -7,6 +7,7 @@ import { handleCommerceRequest, runCommerceMaintenance, type CommerceHandlers } 
 import type { MailEnv } from "./mailer";
 import { expireEmailDelivery, handleEmailDeliveryRequest } from "./email-delivery";
 import { handleWorkspaceRequest } from "./workspace";
+import { handleTeamRequest } from "./team";
 import { paymentInitiationBoundary } from "./payment-policy";
 
 export interface WorkerEnv extends MailEnv {
@@ -93,6 +94,8 @@ async function route(request: Request, env: WorkerEnv, ctx: ExecutionContext, co
     if (workspace) return workspace;
     const emailDelivery = await handleEmailDeliveryRequest(request, env);
     if (emailDelivery) return emailDelivery;
+    const team = await handleTeamRequest(request, env);
+    if (team) return team;
     const account = await handleAccountRequest(request, env, ctx);
     if (account) return account;
     const commerce = await commerceHandlers.handleCommerceRequest(request, env, ctx);

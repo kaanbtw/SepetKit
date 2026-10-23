@@ -411,6 +411,7 @@
     & .merchant-workspace-bar { position: static; display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; padding: 10px 18px; gap: 4px 8px; }
     & .merchant-workspace-user { grid-column: 3; grid-row: 1; }
     & .dashboard-store-context { display: block; grid-column: 2; grid-row: 1; min-width: 0; }
+    & .merchant-invitations { grid-column: 1 / -1; grid-row: 2; justify-self: end; }
     & .merchant-workspace { padding: 28px 18px 48px; }
     & .merchant-workspace [id] { scroll-margin-top: 28px; }
     & .dashboard-page-header { margin-bottom: 24px; }

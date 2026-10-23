@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add owner-managed staff invitations by email with a seven-day expiry, explicit verified-recipient acceptance/decline, delivery status, resend cooldown, cancellation and confirmed staff removal. Give staff operational products, orders, overview and filtered history without owner onboarding, publication, team administration or payment configuration. Recheck current session and membership in SQL; prevent accepted-invitation replay after removal. Preserve owner memberships and add migration `0016_merchant_staff.sql`. Verify native Worker/D1 consent, delivery failure, role isolation and same-session revocation with `bun run check:team` and an isolated browser fixture.
 - Increase mascot-to-wordmark spacing in both full logo variants by 16px within the 600px source canvas, approximately 4px at the standard displayed size. Preserve displayed logo dimensions and standalone mascots without clipping the artwork.
 - Reduce full wordmark logos by 20% across landing header/footer, mobile landing, login, onboarding, dashboard navigation and checkout. Preserve image proportions and standalone mascot sizes.
 - Replace both theme logos with `güncel siyah.png` and `güncel beyaz.png`, preserving their updated mascot-to-wordmark proportions. Regenerate compact mascots and replace previous source and build artwork.

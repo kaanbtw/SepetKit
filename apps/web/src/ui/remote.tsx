@@ -29,6 +29,10 @@ export function invalidateMerchantReads(merchantId: string): void {
   for (const cache of activeCaches) cache.invalidate(path => path === "/api/merchants" || path === prefix || path.startsWith(`${prefix}/`));
 }
 
+export function invalidateInvitations(): void {
+  for (const cache of activeCaches) cache.invalidate(path => path === "/api/account/invitations" || path === "/api/merchants");
+}
+
 export class ApiError extends Error { constructor(public status: number, message: string, public code?: string) { super(message); } }
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(path, { ...options, credentials: "same-origin", cache: "no-store", headers: { ...(options.body ? { "Content-Type": "application/json" } : {}), ...options.headers } });
@@ -41,13 +45,16 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
 }
 async function readResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
+    if (typeof window !== "undefined" && (response.status === 401 || response.status === 403)) window.dispatchEvent(new Event("workspace-authority-changed"));
     let code: string | undefined;
     try {
       const body: unknown = await response.json();
       if (body && typeof body === "object" && "error" in body && typeof body.error === "string" && /^[a-z_]{1,80}$/.test(body.error)) code = body.error;
     } catch {}
+    if (typeof window !== "undefined" && code === "store_not_found") window.dispatchEvent(new Event("workspace-authority-changed"));
     throw new ApiError(response.status, code === "payments_unavailable" || code === "live_payments_disabled" ? "Ödemeler şu anda kullanım dışı. Yeni ödeme işlemi başlatılamaz." : response.status === 409 ? "Bilgiler başka bir oturumda değişti. Girdileriniz korundu; güncel bilgileri yükleyin." : response.status === 401 ? "Oturumunuz sona erdi. Yeniden giriş yapın." : response.status === 403 ? "Bu mağazada işlem yapma yetkiniz yok." : response.status === 400 ? "Girdiğiniz bilgileri kontrol edin." : "İşlem tamamlanamadı. Bağlantınızı kontrol edip tekrar deneyin.", code);
   }
+  if (response.status === 204) return undefined as T;
   return response.json();
 }
 export function storePath(id: string, suffix = ""): string { return `/api/merchants/${encodeURIComponent(id)}${suffix}`; }

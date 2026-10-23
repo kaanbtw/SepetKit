@@ -29,6 +29,8 @@ export function activitiesPath(merchantId: string, { category = '', cursor = '' 
   return storePath(merchantId, `/activities?${params}`);
 }
 
+export function teamPath(merchantId: string): string { return storePath(merchantId, "/team"); }
+
 type PanelModuleState<Module> = { kind: 'loading' } | { kind: 'ready'; module: Module } | { kind: 'error'; error: unknown };
 
 export function createPanelModule<Module extends object>(importModule: () => Promise<Module>) {
