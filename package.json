@@ -7,7 +7,7 @@
   "workspaces": ["apps/*", "packages/*"],
   "scripts": {
     "memo": "uv run --no-project --python 3.12 .optmem/run.py",
-    "dev": "bun run dev:bundle && node --import tsx packages/integration/src/dev.ts",
+    "dev": "node --import tsx packages/integration/src/dev.ts",
     "dev:bundle": "turbo run bundle:local --framework-inference=false",
     "dev:check": "turbo run acceptance:development --framework-inference=false",
     "dev:strict": "bun run db:local && bun run build && wrangler dev --local --config wrangler.dev.jsonc --ip 127.0.0.1 --port 8787",

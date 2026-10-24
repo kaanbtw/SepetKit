@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { Readable } from "node:stream";
+import { execFile } from "node:child_process";
 import { bootstrapDevelopment, DEMO_EMAIL, DEMO_USER_ID, issueDevelopmentSession, object, text } from "@sepetkit/api/tooling/development-bootstrap";
 import { applyDevelopmentMigrations } from "./development-migrations";
 import { DevelopmentProviders } from "@sepetkit/api/tooling/development-providers";
@@ -16,6 +17,7 @@ import type { ViteDevServer } from "vite";
 import { repositoryPaths } from "./repository-paths";
 import { SADE_SOURCE_URL } from "@sepetkit/api/tooling/sade-store";
 import { paymentInitiationBoundary } from "@sepetkit/api/tooling/payment-policy";
+import { printDevelopmentBanner, startDevelopmentSpinner } from "./dev-banner";
 
 const EMBED_ASSET_PATHS = new Set(["/embed.js", "/cart-appearance.js", "/cart-view.js"]);
 const LOCAL_EMBED_MARKER = "<!-- SEPET_LOCAL_EMBED -->";
@@ -186,6 +188,7 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
       frontend = await createViteServer({
         root: repositoryPaths.webRoot,
         configFile: repositoryPaths.webConfigFile,
+        logLevel: "warn",
         server: {
           middlewareMode: true,
           hmr: { server },
@@ -203,6 +206,7 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
       landingFrontend = await createViteServer({
         root: repositoryPaths.landingRoot,
         configFile: repositoryPaths.landingConfigFile,
+        logLevel: "warn",
         server: {
           middlewareMode: true,
           hmr: { server, path: "__hmr" },
@@ -391,8 +395,24 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const host = await startDevelopmentHost({ frontend: true });
-  console.log(`Local demo ready at ${host.origin}; store ${host.storeUrl}; simulated inbox ${host.inboxUrl}. No real providers are contacted.`);
+  const stopLoading = startDevelopmentSpinner();
+  let host: DevelopmentHost;
+  try {
+    const bundle = Promise.withResolvers<void>();
+    execFile("bun", ["run", "--silent", "dev:bundle"], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+      if (error) {
+        stopLoading();
+        process.stderr.write(stdout);
+        process.stderr.write(stderr);
+        bundle.reject(error);
+      } else bundle.resolve();
+    });
+    await bundle.promise;
+    host = await startDevelopmentHost({ frontend: true });
+  } finally {
+    stopLoading();
+  }
+  printDevelopmentBanner(host.origin);
   const shutdown = Promise.withResolvers<void>();
   process.once("SIGINT", shutdown.resolve);
   process.once("SIGTERM", shutdown.resolve);

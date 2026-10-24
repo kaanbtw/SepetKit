@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Clear terminal scrollback and the visible screen before showing a centered ASCII loading spinner throughout asynchronous development bundling and host startup. Stop the animation before the final mascot or startup errors; keep redirected output free of animation escapes.
+- Center the development mascot at its original size in a full-terminal startup layout, with the English heading and URL underneath. Keep redirected output plain and avoid scaling or cropping the artwork.
+- Quiet the default development startup: capture successful build logs, suppress Vite informational output and print an English local-development heading, URL and mascot ASCII art. Preserve failed-build diagnostics, nonzero exits and runtime warnings/errors; keep `dev:bundle` available for verbose builds.
 - Add 16px between the team action buttons and their status message without changing spacing on other dashboard panels.
 - Add owner-managed staff invitations by email with a seven-day expiry, explicit verified-recipient acceptance/decline, delivery status, resend cooldown, cancellation and confirmed staff removal. Give staff operational products, orders, overview and filtered history without owner onboarding, publication, team administration or payment configuration. Recheck current session and membership in SQL; prevent accepted-invitation replay after removal. Preserve owner memberships and add migration `0016_merchant_staff.sql`. Verify native Worker/D1 consent, delivery failure, role isolation and same-session revocation with `bun run check:team` and an isolated browser fixture.
 - Increase mascot-to-wordmark spacing in both full logo variants by 16px within the 600px source canvas, approximately 4px at the standard displayed size. Preserve displayed logo dimensions and standalone mascots without clipping the artwork.
