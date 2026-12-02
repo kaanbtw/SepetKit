@@ -7,7 +7,6 @@ import { signToken, verifyToken } from "./token";
 import { bootstrapDevelopment, DEMO_EMAIL, DEMO_USER_ID, initializeDevelopmentBootstrap, object, text } from "./development/bootstrap";
 import { DevelopmentProviders } from "./development/providers";
 import { randomCapability, sameSecret } from "./development/crypto";
-import { SADE_SOURCE_URL } from "./development/sade-store";
 import storeTemplate from "./development/sade-store.html";
 import { paymentInitiationBoundary } from "./payment-policy";
 
@@ -174,7 +173,7 @@ export default {
         const embed = `<script src="/embed.js?v=2" data-sepet-merchant="${escapeHtml(store.id)}" data-sepet-token="${token}" defer></script>`;
         const result = response(storeTemplate.replace("<!-- SEPET_LOCAL_EMBED -->", `<small class="wrap" style="display:block;padding-block:12px">Demo site revizyonu ${store.siteRevision}, yayın ${store.liveRevision}</small>${embed}`), 200, "text/html; charset=utf-8");
         result.headers.set("Referrer-Policy", "same-origin");
-        result.headers.set("Content-Security-Policy", `default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline' ${new URL("styles.css", SADE_SOURCE_URL).href} https://fonts.googleapis.com; img-src 'self' ${new URL("images/", SADE_SOURCE_URL).href} data:; font-src 'self' https://fonts.gstatic.com; frame-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'self'`);
+        result.headers.set("Content-Security-Policy", `default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data:; font-src 'self' https://fonts.gstatic.com; frame-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'self'`);
         return result;
       }
       if (url.pathname === "/dev/inbox" && request.method === "GET") {

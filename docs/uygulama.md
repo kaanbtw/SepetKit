@@ -50,8 +50,6 @@ Yalnızca izole Cloudflare demo Worker'ı, mevcut D1'in ENAM bölgesine yakın `
 
 Cloudflare demo ölçümleri 150 ms gecikme, 200.000 bayt/sn indirme, 4 kat CPU yavaşlatma ve kapalı tarayıcı önbelleğiyle yapıldı. Son giriş karşılaştırmasında OTP doğrulama yanıtından dashboard metriklerinin görünmesine kadar süre 4,66 sn'den 0,65 sn'ye; demo giriş düğmesinden tüm akış 17,36 sn'den 2,10 sn'ye indi. Giriş aynı HTML belgesinde tamamlandı ve doğrulamadan sonra yalnızca `/api/workspace` istendi. Oturum açık tam sayfa yenilemesinde üç koşunun ortancası 3,17 sn'den 2,97 sn'ye indi; soğuk yüklemede JS indirme/çalıştırma maliyeti sürüyor. Önceki panel-geçiş ölçümünde genel bakış 38 ms, ürünler 81 ms sürdü. Bunlar tek istemcinin laboratuvar ölçümleridir; gerçek kullanıcı yüzdelikleri veya her bağlantı için garanti değildir.
 
-Current implementation status, verified evidence, and the remaining staging/provider acceptance steps are recorded in the English [AI handoff report](docs/ai-handoff.md).
-
 ## Ajan hafızası
 
 [OptMem](https://github.com/VictorTaelin/OptMem), kodlama ajanının proje kararlarını ve doğrulanmış sonuçları oturumlar arasında saklar. Uygulama, Worker ve müşteri veritabanıyla bağlantısı yoktur.
@@ -112,7 +110,7 @@ Yerel ve hosted simülatörler sabit demo kullanıcı kimliğini `DEMO_ACCOUNT_I
 
 Yerel demo, `localhost` üzerinden açılan sayfaları aynı porttaki `127.0.0.1` adresine yönlendirir. Böylece panel ve demo sitesi aynı origin üzerinde kalır; editör penceresi cross-site engeline takılmaz. API origin, capability ve cross-site kontrolleri korunur.
 
-`/dev/store`, [Sade sitesinden](https://sade-ecommerce-demo.alsokaan.workers.dev/) 9 Ekim 2026 tarihinde alınan HTML görüntüsünü yerel SepetKit ile sunar; canlı senkronizasyon değildir. Özgün ürün düğmeleri ve düzeni korunur. Özgün CSS ve beş vitrin görseli `apps/web/public/demo-store/` altında saklanır ve aynı origin'deki `/demo-store/` yolundan sunulur; dış Sade servisi kapalı olsa da stil ve görseller yüklenir. Google Fonts erişilemezse sistem fontu kullanılır. Yerel Vite, production asset paketi ve hosted demo build'i aynı dosyaları içerir. Production SDK kurulumu ve dışarıdaki site değiştirilmez.
+`/dev/store`, Sade sitesinden 9 Ekim 2026 tarihinde alınan HTML görüntüsünü yerel SepetKit ile sunar; canlı senkronizasyon değildir. Özgün ürün düğmeleri ve düzeni korunur. Özgün CSS ve beş vitrin görseli `apps/web/public/demo-store/` altında saklanır ve aynı origin'deki `/demo-store/` yolundan sunulur; dış Sade servisi kapalı olsa da stil ve görseller yüklenir. Google Fonts erişilemezse sistem fontu kullanılır. Yerel Vite, production asset paketi ve hosted demo build'i aynı dosyaları içerir. Production SDK kurulumu ve dışarıdaki site değiştirilmez.
 
 Eski yerel demo kurulumu ilk yeniden başlatmada Sade kataloğuna geçirilir. Eski ürünler, siparişler, profil, ödeme kimliği ve sepet görünümü korunur; geçerli sahip eşlemeleri yeni varsayılanlardan önce gelir. Arşivlenen ürünlerin geçersiz taslak eşlemeleri kaldırılır, ürün kayıtları ve canlı belge korunur. Önceden bekleyen taslak varsa otomatik yayın yapılmaz: ürün ve düğme eşlemelerini panelden yayınlayın. Geçiş tamamlandıktan sonraki yeniden başlatmalar yeniden tohumlama veya yayın yapmaz.
 
@@ -275,14 +273,14 @@ Custom SQL trigger'lar ve backfill'ler Drizzle snapshot'ında temsil edilmez. Ge
 
 ### Kalıcı Cloudflare geliştirme demosunu yayınla
 
-Demo adresi: https://sepet-dev.alsokaan.workers.dev. Ayrı `wrangler.hosted-dev.jsonc` dosyasındaki `dev` ortamı `sepet-dev` Worker'ını ve `sepet-dev-db` D1 veritabanını kullanır. Veritabanı kimliği `d6e97609-4a8c-4466-9bbb-a70b5622e8c0` değeridir. Üretim Alchemy yapılandırması ve yerel `wrangler.dev.jsonc` değiştirilmez.
+Ayrı `wrangler.hosted-dev.jsonc` dosyasındaki `dev` ortamı `sepet-dev` Worker'ını ve `sepet-dev-db` D1 veritabanını kullanır. Cloudflare hesap kimliği ve D1 veritabanı kimliği repoda tutulmaz; `bun run deploy:dev` bunları `CLOUDFLARE_ACCOUNT_ID` ve kayıtlı yayın durumundan yazar. Üretim Alchemy yapılandırması ve yerel `wrangler.dev.jsonc` değiştirilmez.
 
 Node 22 ve kilitli Bun bağımlılıkları gerekir. API token'ını güvenli bir environment dosyasından yükleyin; token değerini terminale yazdırmayın. Bu checkout için yeniden yayınlama komutu:
 
 ```sh
-source /tmp/cf-dev.env
-export CLOUDFLARE_ACCOUNT_ID=bb9a023338c336f22ea9e49e4f669c81
-PATH="/tmp/sepet-node/node_modules/.bin:$PATH" bun run deploy:dev
+export CLOUDFLARE_API_TOKEN=<your-cloudflare-api-token>
+export CLOUDFLARE_ACCOUNT_ID=<your-cloudflare-account-id>
+bun run deploy:dev
 ```
 
 Token, seçilen hesapta Account Read, Workers Scripts Edit ve D1 Edit yetkilerine sahip olmalıdır. Hesapta workers.dev subdomain'i yoksa Workers Subdomain Edit gerekir. Komut mevcut subdomain'i korur; yalnızca kayıt yoksa `kaanbtw` veya yakın bir varyant kaydeder.
@@ -313,7 +311,7 @@ Alchemy için `.env.example` içindeki gerekli değerleri Git dışında `.env` 
 
 `bun run infra:plan` ve `bun run infra:deploy` artık `dev` aşamasını seçer; aşama adı tek başına güvenlik veya deployment onayı değildir. Mevcut local ortam yapılandırması deployment'ı reddeder. Deploy migration ve Worker değişikliklerini uzak kaynaklara uygular; yalnızca ayrı açık onayla çalıştırın. Yerel `wrangler.dev.jsonc` ile üretim deploy yapmayın.
 
-2026-10-05 tarihinde kullanıcı onayıyla mevcut [Sepet Worker](https://sepet-website-prod-mvzt4zuqqi26s3kg.alsokaan.workers.dev) güncellendi; sürüm `25125fee-857f-4d25-b51d-2fbc2209ee03`. Mevcut D1 ve Better Auth secret korundu. Remote SQL yedeği geri yüklenip 13 bekleyen migration yerelde denenerek mevcut hesap kayıtlarının korunduğu doğrulandı; uzak veritabanına tüm 15 migration uygulandı. Alchemy'nin `d1_migrations` tablosu timestamp default'u içermediğinden Wrangler migration komutu uyumsuzdur; kayıt geçmişini değiştirmeden Alchemy'nin mevcut `applyMigrationsWith` yürütücüsü kullanıldı.
+2026-10-05 tarihinde kullanıcı onayıyla mevcut üretim Worker güncellendi. Mevcut D1 ve Better Auth secret korundu. Remote SQL yedeği geri yüklenip 13 bekleyen migration yerelde denenerek mevcut hesap kayıtlarının korunduğu doğrulandı; uzak veritabanına tüm 15 migration uygulandı. Alchemy'nin `d1_migrations` tablosu timestamp default'u içermediğinden Wrangler migration komutu uyumsuzdur; kayıt geçmişini değiştirmeden Alchemy'nin mevcut `applyMigrationsWith` yürütücüsü kullanıldı.
 
 Bu yayında `APP_ENV=production`, `ALLOW_LIVE_PAYMENTS=0`, `LOCAL_TEST_ACCOUNT=0`; gerçek para ödemeleri kapalıdır. Worker ve assets Wrangler ile mevcut kaynak üzerine yayınlandı; Alchemy kaynak etiketleri korundu, Alchemy state değiştirilmedi. Sonraki Alchemy güncellemesinde doğru `prod` stage ve uzak secret'larla planı inceleyin; yerel anahtarları uzak auth/encryption anahtarlarının üzerine yazmayın. Bu bilgisayardaki yayın yapılandırması `.wrangler/releases/sepet-release.json`, özel secret kaydı `.wrangler/releases/sepet-secrets.json`, yayın öncesi özel veritabanı yedeği `.wrangler/backups/sepet-before-2026-10-05.sql` içindedir. Secret ve SQL yedeğini paylaşmayın veya commit etmeyin; güvenli yedekleyin.
 

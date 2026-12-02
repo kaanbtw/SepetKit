@@ -51,8 +51,8 @@
         {
           "binding": "DB",
           "database_name": "sepet-dev-db",
-          "migrations_dir": "drizzle",
-          "database_id": "d6e97609-4a8c-4466-9bbb-a70b5622e8c0"
+          "migrations_dir": "drizzle"
+          // database_id is written by `bun run deploy:dev` from saved state
         }
       ],
       "ratelimits": [
@@ -90,7 +90,7 @@
         }
       ],
       "vars": {
-        "AUTH_ORIGIN": "https://sepet-dev.alsokaan.workers.dev",
+        "AUTH_ORIGIN": "https://your-worker.workers.dev",
         "APP_ENV": "staging",
         "HOSTED_DEMO": "1",
         "ALLOW_LIVE_PAYMENTS": "0",
@@ -101,8 +101,8 @@
         "PAYMENT_CREDENTIALS_KEY_VERSION": "hosted-demo-1",
         "PAYMENT_CREDENTIALS_PREVIOUS_KEYS": "{}"
       },
-      "account_id": "bb9a023338c336f22ea9e49e4f669c81"
+      // account_id is supplied at deploy time via CLOUDFLARE_ACCOUNT_ID
     }
-  },
-  "account_id": "bb9a023338c336f22ea9e49e4f669c81"
+  }
+  // account_id is supplied at deploy time via CLOUDFLARE_ACCOUNT_ID
 }

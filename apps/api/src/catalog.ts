@@ -41,10 +41,13 @@ export function parseProduct(input: unknown, allowLocalImages = false): Product 
   let imageUrl: string | null = null;
   if (product.imageUrl !== undefined && product.imageUrl !== null && product.imageUrl !== "") {
     if (typeof product.imageUrl !== "string" || product.imageUrl.length > 2048) throw new TypeError("invalid_product");
-    const image = new URL(product.imageUrl);
-    const local = allowLocalImages && image.protocol === "http:" && ["localhost", "127.0.0.1"].includes(image.hostname);
-    if ((image.protocol !== "https:" && !local) || image.username || image.password) throw new TypeError("invalid_product");
-    imageUrl = image.href;
+    if (/^\/demo-store\/images\/[A-Za-z0-9._-]+$/.test(product.imageUrl)) imageUrl = product.imageUrl;
+    else {
+      const image = new URL(product.imageUrl);
+      const local = allowLocalImages && image.protocol === "http:" && ["localhost", "127.0.0.1"].includes(image.hostname);
+      if ((image.protocol !== "https:" && !local) || image.username || image.password) throw new TypeError("invalid_product");
+      imageUrl = image.href;
+    }
   }
   if (product.description !== undefined && (typeof product.description !== "string" || product.description.length > 4000) ||
       product.sku !== undefined && (typeof product.sku !== "string" || product.sku.length > 120)) {

@@ -9,7 +9,6 @@ import { repositoryPaths } from "./repository-paths.ts";
 const WORKER = "sepet-dev";
 const DATABASE = "sepet-dev-db";
 const CONFIG = "wrangler.hosted-dev.jsonc";
-const DEFAULT_ACCOUNT = "bb9a023338c336f22ea9e49e4f669c81";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const root = repositoryPaths.repositoryRoot;
 const configPath = join(root, CONFIG);
@@ -300,8 +299,8 @@ async function smoke(origin: string, authSecret: string): Promise<void> {
 async function main(): Promise<void> {
   const token = process.env.CLOUDFLARE_API_TOKEN;
   if (!token || token.length > 4096 || /\s/.test(token)) throw new DeploymentFailure("CLOUDFLARE_API_TOKEN is missing or malformed. Export an API token with Account Read, Workers Scripts Edit, Workers Subdomain Edit, and D1 Edit permissions. No files, secrets, or remote resources were written.");
-  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID ?? DEFAULT_ACCOUNT;
-  if (!/^[0-9a-f]{32}$/.test(accountId)) throw new DeploymentFailure("CLOUDFLARE_ACCOUNT_ID must be the exact 32-character account ID. No writes occurred.");
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+  if (!accountId || !/^[0-9a-f]{32}$/.test(accountId)) throw new DeploymentFailure("CLOUDFLARE_ACCOUNT_ID must be the exact 32-character account ID from your Cloudflare account. No writes occurred.");
   const api = cloudflare(token, accountId);
   let verifiedToken: ApiResponse;
   try { verifiedToken = await api.api("/user/tokens/verify"); }

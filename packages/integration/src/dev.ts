@@ -15,7 +15,6 @@ import { escapeHtml } from "@sepetkit/api/tooling/mailer";
 import { createServer as createViteServer } from "vite";
 import type { ViteDevServer } from "vite";
 import { repositoryPaths } from "./repository-paths";
-import { SADE_SOURCE_URL } from "@sepetkit/api/tooling/sade-store";
 import { paymentInitiationBoundary } from "@sepetkit/api/tooling/payment-policy";
 import { printDevelopmentBanner, startDevelopmentSpinner } from "./dev-banner";
 
@@ -263,7 +262,7 @@ export async function startDevelopmentHost(options: DevelopmentHostOptions = {})
     const worker = await workerRuntime.getWorker();
     const merchantId = await bootstrapDevelopment({ db, runtime: worker, origin, secret: keys.authSecret });
     const storeTemplate = await readFile(new URL(import.meta.resolve("@sepetkit/api/tooling/sade-store.html")), "utf8");
-    const storePolicy = `default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline' ${new URL("styles.css", SADE_SOURCE_URL).href} https://fonts.googleapis.com; img-src 'self' ${new URL("images/", SADE_SOURCE_URL).href} data:; font-src 'self' https://fonts.gstatic.com; frame-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'self'`;
+    const storePolicy = `default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data:; font-src 'self' https://fonts.gstatic.com; frame-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'self'`;
     const maintenance = (): Promise<void> => {
       scheduled ??= (async () => {
         const result = await worker.scheduled({ cron: "*/5 * * * *", scheduledTime: new Date() });
